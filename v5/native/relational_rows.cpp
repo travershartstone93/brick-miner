@@ -1080,4 +1080,17 @@ Path qualify_running_total(const Path &package, const std::string &pin,
        "Exact positions, original fields, signed decimal sums and failure outcomes.",
        "totals", "calls_per_total", "partition_running_total", "history"});
 }
+
+Path qualify_filter_membership(const Path &package, const std::string &pin,
+                               const Path &registry,
+                               const std::string &registry_pin) {
+  return qualify_rows(
+      package, pin, registry, registry_pin,
+      {"filter_membership", "retained-filter-membership", "filter-membership", "rows",
+       "src/execution/operator/join/physical_hash_join.cpp",
+       array({"column", "pool", "values", "mode"}),
+       "Detached keep and exclude fixtures for local JSON-list and whole-input column membership.",
+       "Exact matching and preserved rows, positions, multiplicity and encounter order.",
+       "memberships", "calls_per_membership", "exact_row_membership", "sequences"});
+}
 } // namespace v5

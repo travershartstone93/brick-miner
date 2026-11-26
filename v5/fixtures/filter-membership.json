@@ -1,0 +1,65 @@
+{
+  "binding":{"component_id":"miner_filter_membership","binding_id":"filter_membership","from":"rows","to":"rows"},
+  "rows":[
+    [23,["X","A","early"]],[-3,["A","Z","second"]],[23,["x","Z","case"]],
+    [7,["","X","empty"]],[0,["01","B","zero"]],[9,["1","","one"]],
+    [1,["café","01","accent"]],[-9,["nul\u0000x","A","embedded"]],[11,["nul","W","prefix"]],
+    [9,["X","A","same key"]],[4,["O'Reilly","C","quote"]],[23,["X","A","early"]],
+    [2,["cafe\u0301","D","decomposed"]]
+  ],
+  "direct":[
+    {"name":"keep-list","column":0,"pool":"list","values":"[\"X\",\"\",\"01\",\"café\",\"nul\\u0000x\",\"O'Reilly\",\"X\"]","mode":"keep","indices":[0,3,4,6,7,9,10,11]},
+    {"name":"exclude-list","column":0,"pool":"list","values":"[\"X\",\"\",\"01\",\"café\",\"nul\\u0000x\",\"O'Reilly\",\"X\"]","mode":"exclude","indices":[1,2,5,8,12]},
+    {"name":"keep-column","column":0,"pool":"column","values":"1","mode":"keep","indices":[0,1,3,4,9,11]},
+    {"name":"exclude-column","column":0,"pool":"column","values":"1","mode":"exclude","indices":[2,5,6,7,8,10,12]},
+    {"name":"keep-empty-list","column":0,"pool":"list","values":"[]","mode":"keep","indices":[]},
+    {"name":"exclude-empty-list","column":0,"pool":"list","values":"[]","mode":"exclude","indices":[0,1,2,3,4,5,6,7,8,9,10,11,12]},
+    {"name":"exclude-self-column","column":1,"pool":"column","values":"1","mode":"exclude","indices":[]},
+    {"name":"empty-input","column":0,"pool":"column","values":"1","mode":"keep","rows":[],"indices":[]},
+    {"name":"column-contains-embedded-nul","column":0,"pool":"column","values":"1","mode":"keep","rows":[[4,["a\u0000x","z"]],[6,["a","a\u0000x"]],[4,["a\u0000y","q"]]],"indices":[0]}
+  ],
+  "errors":[
+    {"name":"unknown-mode","column":0,"pool":"list","values":"[]","mode":"include","error":"invalid_argument"},
+    {"name":"unknown-pool","column":0,"pool":"rows","values":"[]","mode":"keep","error":"invalid_argument"},
+    {"name":"truncated-list","column":0,"pool":"list","values":"[\"X\"","mode":"keep","error":"invalid_argument"},
+    {"name":"wrong-json-shape","column":0,"pool":"list","values":"{\"X\":true}","mode":"keep","error":"invalid_argument"},
+    {"name":"nonstring-list-value","column":0,"pool":"list","values":"[\"X\",1]","mode":"keep","error":"invalid_argument"},
+    {"name":"negative-pool-column","column":0,"pool":"column","values":"-1","mode":"keep","error":"invalid_argument"},
+    {"name":"pool-column-with-trailing-delimiter","column":0,"pool":"column","values":"1,","mode":"keep","error":"invalid_argument"},
+    {"name":"pool-column-limit","column":0,"pool":"column","values":"2147483647","mode":"keep","error":"invalid_argument"},
+    {"name":"selected-column-limit","column":2147483647,"pool":"list","values":"[\"X\"]","mode":"keep","error":"invalid_argument"},
+    {"name":"missing-selected-field","column":0,"pool":"list","values":"[\"X\"]","mode":"keep","rows":[[1,["X"]],[2,[]]],"error":"missing column"},
+    {"name":"missing-pool-field","column":0,"pool":"column","values":"1","mode":"exclude","rows":[[1,["X","A"]],[2,["A"]]],"error":"missing column"}
+  ],
+  "controls":[
+    {"name":"invert-membership","witness":"keep-list","field":"mode","value":"exclude","indices":[1,2,5,8,12]},
+    {"name":"case-sensitive-list","witness":"keep-list","field":"values","value":"[\"x\",\"\",\"01\",\"café\",\"nul\\u0000x\",\"O'Reilly\"]","indices":[2,3,4,6,7,10]},
+    {"name":"use-different-pool-column","witness":"keep-column","field":"values","value":"0","indices":[0,1,2,3,4,5,6,7,8,9,10,11,12]},
+    {"name":"match-pool-column-instead","witness":"keep-column","field":"column","value":1,"indices":[0,1,2,3,4,5,6,7,8,9,10,11,12]}
+  ],
+  "ordinary":[
+    {"name":"saved-file-kinds","fields":"pos,0,1,2","parameters":{"column":1,"pool":"list","values":"[\"cpp\",\"hpp\"]","mode":"keep"},
+     "cases":[
+       {"name":"exact-file-kinds","input":"a.cpp\tcpp\t0\nb.CPP\tCPP\t0\nc.hpp\thpp\t1\na.cpp\tcpp\t0\nd.cppx\tcppx\t0\n","output":"1\ta.cpp\tcpp\t0\n3\tc.hpp\thpp\t1\n4\ta.cpp\tcpp\t0\n"},
+       {"name":"empty-input","input":"","output":""},
+       {"name":"missing-selected-field","input":"a.cpp\tcpp\t0\nb.txt\n","error":true}]},
+    {"name":"saved-uri-schemes","fields":"pos,0,1,2","parameters":{"column":2,"pool":"list","values":"[\"http\",\"https\"]","mode":"keep"},
+     "cases":[
+       {"name":"exact-uri-schemes","input":"a\thttp://a/\thttp\nb\tftp://b/\tftp\na\thttps://a/\thttps\na\thttp://a/\thttp\n","output":"1\ta\thttp://a/\thttp\n3\ta\thttps://a/\thttps\n4\ta\thttp://a/\thttp\n"},
+       {"name":"no-matches","input":"b\tftp://b/\tftp\n","output":""}]},
+    {"name":"saved-exclude-left","fields":"pos,0,1,2","parameters":{"column":0,"pool":"column","values":"1","mode":"exclude"},
+     "cases":[
+       {"name":"whole-original-right-column","input":"X\tA\tearly\nA\tZ\tsecond\nx\tX\tlate-supplier\nX\tZ\trepeated\n01\t1\tdecimal-spelling\n","output":"3\tx\tX\tlate-supplier\n5\t01\t1\tdecimal-spelling\n"},
+       {"name":"missing-pool-field","input":"X\tA\tearly\nA\n","error":true},
+       {"name":"empty-input","input":"","output":""}]},
+    {"name":"saved-exclude-right","fields":"pos,0,1,2","parameters":{"column":1,"pool":"column","values":"0","mode":"exclude"},
+     "cases":[
+       {"name":"whole-original-left-column","input":"X\tA\tearly\nA\tZ\tsecond\nx\tX\tlate-supplier\nX\tZ\trepeated\n01\t1\tdecimal-spelling\n","output":"2\tA\tZ\tsecond\n4\tX\tZ\trepeated\n5\t01\t1\tdecimal-spelling\n"}]},
+    {"name":"keep-from-column","fields":"pos,0,1,2","parameters":{"column":0,"pool":"column","values":"1","mode":"keep"},
+     "cases":[
+       {"name":"late-value-and-empty-cell","input":"X\tA\tearly\nA\tZ\tsecond\nx\tX\tlate-supplier\n\tZ\tempty-key\nX\t\tempty-donor\n","output":"1\tX\tA\tearly\n2\tA\tZ\tsecond\n4\t\tZ\tempty-key\n5\tX\t\tempty-donor\n"}]},
+    {"name":"exclude-exact-list","fields":"pos,0,1,2","parameters":{"column":0,"pool":"list","values":"[\"\",\"café\",\"01\",\"O'Reilly\",\"a\\u0000b\"]","mode":"exclude"},
+     "cases":[
+       {"name":"byte-exact-selectors","input":"\tx\tempty\ncafé\tx\taccented\ncafe\u0301\tx\tdecomposed\n01\tx\tleading-zero\n1\tx\tdigit\nO'Reilly\tx\tquote\na\u0000b\tx\tembedded\na\tx\tprefix\n","output":"3\tcafe\u0301\tx\tdecomposed\n5\t1\tx\tdigit\n8\ta\tx\tprefix\n"}]}
+  ]
+}

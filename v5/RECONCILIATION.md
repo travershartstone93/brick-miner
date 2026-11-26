@@ -1,6 +1,8 @@
 # V5 reconciliation and handoff
 
-The H1b worker qualified `first_items` at five supplied requests. Five ordinary count variants passed 18 executions per catalog arm, and exact removal blocked every plan. The next ranked binding is `filter_membership` at four. [Prefix selection qualification](#h1b-ordered-prefix-selection)
+The H1b worker qualified `filter_membership` at four supplied requests. Six ordinary TSV-input variants passed 22 executions per catalog arm, and exact removal blocked every plan. The next ranked binding is `first_matching_field` at four. [Membership qualification](#h1b-exact-row-membership)
+
+The H1b worker qualified `first_items` at five supplied requests. Five ordinary count variants passed 18 executions per catalog arm, and exact removal blocked every plan. [Prefix selection qualification](#h1b-ordered-prefix-selection)
 
 The H1b worker qualified `running_total` at 6 supplied requests. Both ordinary TSV programs passed 32 executions per catalog arm, including signed bounds and overflow with later cancellation. [Running-total qualification](#h1b-checked-running-totals)
 
@@ -1093,3 +1095,24 @@ registry="$r/v5-first-items-XXb58VpY/stage/sources.json"
 The primary and clean replay took 72.81 and 85.60 wall seconds. Both reproduced all 18 files and manifest SHA-256 `ad852c70ca16af7ecbf0d40b67ca91562791e6b0a3879451821044b5f8fbcd44`, including contract `ad7ecbd008358541994ffdd9217a19e24a03ec078105253bd36be3c28448fe11` and the SQLite binding lookup. Each kept eleven program digests and released scratch executables. The ordinary verifier rejected the detached schema. The running-total manifest reproduced. C++ language, cross-file and capability-gap checks passed. [Primary manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-XXb58VpY/stage/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-XXFCqYgG/stage/manifest.json) · [Running-total regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-running-total-XX7eSktY/stage/manifest.json) · [Gap regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXNyBHhX/controls.json)
 
 The ranked check accepted the exact binding and selected `filter_membership` at four supplied requests. Omitting the higher-ranked running-total scope stopped advancement. [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-controls-yOFu6qhg/controls.json)
+
+## H1b exact row membership
+
+The frozen usage ranking selected `filter_membership` after twenty-three reviewed predecessor scopes. It occurs in H065, H073, H081 and H082. The worker verified the retained adapter and table helper against Git, matched the extracted `PhysicalHashJoin::ExecuteInternal` to the signed Arch debug source, and verified the linked DuckDB library against the signed binary archive. The literal-pool parser uses yyjson through this retained DuckDB runtime. The inputs were local. [Ranked selection](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/selection.json) · [Source evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/source.json)
+
+The direct C++ client reproduced nine successful cases, eleven failure cases and four substitutions in two fresh processes. It checked complete rows, duplicate rows and duplicate positions, encounter order, both list modes, both column modes, and the empty pool. The whole-input case required a value from a later row that was rejected by the filter. The comparison fixtures distinguished case, leading zeros, Unicode normalization forms and embedded NUL. Invalid parameters failed before input enumeration. The tested missing fields failed during result visitation before emitting a row. [Frozen cases](fixtures/filter-membership.json) · [Standalone results](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/standalone.json)
+
+Six ordinary TSV-input programs covered all four replayed parameter tuples and both remaining mode and pool combinations. They passed 22 executions per catalog arm, with byte-identical binaries. On the tested missing-field failures the programs preserved an existing destination or left an absent one absent. Exact binding removal blocked all six plans. The ordinary verifier rejected the detached schema. This scope adds zero production activations and establishes zero additional passing archived requests. [Ordinary and removal evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/integration.json)
+
+```sh
+make .build/v5-inventory
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+pkg="$r/v5-queue-XXH5XMi9/stage/package"
+registry="$r/v5-filter-membership-XXPUC8CM/stage/sources.json"
+.build/v5-inventory --qualify-filter-membership "$pkg" d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63 \
+  --source-registry "$registry" 655a8cb644083cf4f83fde74eeb826d4c1512d2dce5d6bb249fb0bda7a750489
+```
+
+The ranked check accepted the exact detached binding and selected `first_matching_field` at four supplied requests. Omitting the preceding `first_items` scope blocked advancement. [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-controls-y1dVlUi8/controls.json)
+
+The primary and clean replay took 96.84 and 65.89 wall seconds. Both reproduced all 24 files and manifest SHA-256 `857cf23223b8cc6a8afdbce1c59dcb66eff67a3a87aedea263580a4bc6faeffd`, including contract `552ee9f6d4b3e6f9a210e2d278db9d6a3d0f5878e4ec8b510bce72ae6ca49771` and domain `10de5dfe0eed399e9e44ce9f07565a0bf8c43f4c16c29246a76683b6bf87867e`. Each kept thirteen program digests and released scratch executables. The `first_items` manifest reproduced. The C++ language, cross-file and capability-gap regressions passed. [Primary manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XX0NM1yI/stage/manifest.json) · [Prefix regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-XXf6mpJX/stage/manifest.json) · [Gap regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7E3PKg/controls.json)
