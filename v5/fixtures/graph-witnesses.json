@@ -1,0 +1,54 @@
+{
+  "binding":{"component_id":"miner_graph_witnesses","binding_id":"graph_witnesses","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"diamond-exact-two","parameters":{"source":0,"target":1,"length":"2"},"rows":[[19,["C","D"]],[-4,["A","C"]],[19,["B","D"]],[2,["A","B"]],[0,["A","D"]],[-1,["A","B"]]]},
+    {"name":"diamond-closure","parameters":{"source":0,"target":1,"length":"closure"},"rows":[[19,["C","D"]],[-4,["A","C"]],[19,["B","D"]],[2,["A","B"]],[0,["A","D"]],[-1,["A","B"]]]},
+    {"name":"diamond-exact-one","parameters":{"source":0,"target":1,"length":"1"},"rows":[[19,["C","D"]],[-4,["A","C"]],[19,["B","D"]],[2,["A","B"]],[0,["A","D"]],[-1,["A","B"]]]},
+    {"name":"cycle-exact-three","parameters":{"source":0,"target":1,"length":"3"},"rows":[[19,["B","A"]],[-4,["A","B"]],[19,["A","A"]],[2,["A","B"]]]},
+    {"name":"cycle-leading-zero-count","parameters":{"source":0,"target":1,"length":"02"},"rows":[[19,["B","A"]],[-4,["A","B"]],[19,["A","A"]],[2,["A","B"]]]},
+    {"name":"mixed-cycles-closure","parameters":{"source":0,"target":1,"length":"closure"},"rows":[[19,["B","A"]],[-4,["A","B"]],[19,["A","A"]],[2,["A","B"]],[0,["Q","Q"]],[-1,["A","T"]],[5,["T","Z"]]]},
+    {"name":"empty-input","parameters":{"source":0,"target":1,"length":"closure"},"rows":[]},
+    {"name":"no-long-walks","parameters":{"source":0,"target":1,"length":"2"},"rows":[[19,["X","Y"]],[-4,["X","Z"]]]},
+    {"name":"swapped-edge-columns","parameters":{"source":1,"target":0,"length":"closure"},"rows":[[19,["C","D"]],[-4,["A","C"]],[19,["B","D"]],[2,["A","B"]],[0,["A","D"]],[-1,["A","B"]]]},
+    {"name":"shifted-edge-columns","parameters":{"source":2,"target":1,"length":"2"},"rows":[[19,["ignore","B","A"]],[-4,["unused","C","B"]]]},
+    {"name":"utf8-empty-and-nul","parameters":{"source":0,"target":1,"length":"closure"},"rows":[[19,["a\u0000","a"]],[-4,["a","β"]],[19,["β","a\u0000"]],[2,["","a"]],[0,["Z",""]],[-1,["β","β"]]]},
+    {"name":"same-endpoint-column","parameters":{"source":0,"target":0,"length":"closure"},"rows":[[19,["x","y"]],[-4,["y","z"]],[19,["x","x"]]]}
+  ],
+  "errors":[
+    {"name":"zero-length","parameters":{"source":0,"target":1,"length":"0"},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"negative-length","parameters":{"source":0,"target":1,"length":"-1"},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"numeric-trailing-space","parameters":{"source":0,"target":1,"length":"2 "},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"unknown-length","parameters":{"source":0,"target":1,"length":"all"},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"selector-limit","parameters":{"source":2147483647,"target":1,"length":"2"},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"length-int32-limit","parameters":{"source":0,"target":1,"length":"2147483647"},"rows":[[19,["C","D"]]],"error":"invalid_argument"},
+    {"name":"missing-target","parameters":{"source":0,"target":1,"length":"closure"},"rows":[[19,["C","D"]],[-4,["missing"]]],"error":"missing column"},
+    {"name":"missing-source","parameters":{"source":1,"target":0,"length":"closure"},"rows":[[19,["C","D"]],[-4,["missing"]]],"error":"missing column"}
+  ],
+  "controls":[
+    {"name":"closure-instead-of-exact","witness":"diamond-exact-two","field":"length","value":"closure"},
+    {"name":"wrong-exact-length","witness":"diamond-exact-two","field":"length","value":"1"},
+    {"name":"swap-direction-before-closure","witness":"diamond-closure","field":"source","value":1,"also":{"target":0}},
+    {"name":"collapse-destination-to-source","witness":"diamond-exact-two","field":"target","value":0}
+  ],
+  "ordinary":[
+    {"name":"saved-exact-two","parameters":{"source":0,"target":1,"length":"2"},"fields":"pos,0,1,2,3",
+     "cases":[
+       {"name":"diamond-witnesses-direct-flags","input":"C\tD\nA\tC\nB\tD\nA\tB\nA\tD\nA\tB\n","output":"1\tA\tB\tD\t1\n2\tA\tC\tD\t1\n"},
+       {"name":"positive-cycle-self-witness","input":"B\tA\nA\tB\nA\tA\nA\tB\n","output":"1\tA\tA\tA\t1\n2\tA\tA\tB\t1\n3\tA\tB\tA\t1\n4\tB\tA\tA\t1\n5\tB\tA\tB\t0\n"},
+       {"name":"no-two-edge-walk","input":"X\tY\nX\tZ\n","output":""},
+       {"name":"missing-target","input":"C\tD\nmissing\n","error":true}
+     ]},
+    {"name":"saved-closure","parameters":{"source":0,"target":1,"length":"closure"},"fields":"pos,0,1,2,3",
+     "cases":[
+       {"name":"diamond-closure-without-reflexive-seed","input":"C\tD\nA\tC\nB\tD\nA\tB\nA\tD\nA\tB\n","output":"1\tA\tB\tB\t1\n2\tA\tB\tD\t1\n3\tA\tC\tC\t1\n4\tA\tC\tD\t1\n5\tA\tD\tD\t1\n6\tB\tD\tD\t1\n7\tC\tD\tD\t1\n"},
+       {"name":"two-cycle-and-self-loop","input":"B\tA\nA\tB\nA\tA\nA\tB\nQ\tQ\n","output":"1\tA\tA\tA\t1\n2\tA\tA\tB\t1\n3\tA\tB\tA\t1\n4\tA\tB\tB\t1\n5\tB\tA\tA\t1\n6\tB\tA\tB\t0\n7\tQ\tQ\tQ\t1\n"},
+       {"name":"empty-input","input":"","output":""},
+       {"name":"missing-target","input":"C\tD\nmissing\n","error":true}
+     ]},
+    {"name":"reversed-edge-columns","parameters":{"source":1,"target":0,"length":"closure"},"fields":"pos,0,1,2,3",
+     "cases":[
+       {"name":"reversed-diamond","input":"C\tD\nA\tC\nB\tD\nA\tB\nA\tD\nA\tB\n","output":"1\tB\tA\tA\t1\n2\tC\tA\tA\t1\n3\tD\tA\tA\t1\n4\tD\tB\tA\t1\n5\tD\tB\tB\t1\n6\tD\tC\tA\t1\n7\tD\tC\tC\t1\n"},
+       {"name":"missing-source","input":"C\tD\nmissing\n","error":true}
+     ]}
+  ]
+}

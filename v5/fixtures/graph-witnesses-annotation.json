@@ -1,0 +1,32 @@
+{
+  "description":"Enumerate distinct directed walk witnesses with their first hop and direct-edge flag.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows interpreted as directed edges between text labels.",
+    "semantic_output":"Rows of source, first hop, destination and direct-edge flag in lexical tuple order, with one-based output ranks.",
+    "parameters":{"source":"Zero-based source-label field","target":"Zero-based destination-label field","length":"A positive decimal edge count or closure for all positive lengths"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","graphs","directed walk witnesses"],
+    "application":["dependency analysis","reciprocal edge reports","positive reachability"],
+    "construction_role":["transform"],"abstraction":["positioned rows to ranked witness rows"],
+    "implementation_form":["retained C++ adapter with linked DuckDB recursive CTE operator"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_decisions","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes the input and result. Recursive search cost depends on graph size and exact length. The helper sets one DuckDB thread and a 64MB database memory setting. Peak process memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply existing endpoint fields and a positive decimal length below INT32_MAX or the token closure. The fixture uses bounded small graphs and lengths.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"The tested outputs matched the independent C++ graph reference. Each source, first-hop and destination tuple appeared once with its direct-edge flag and a one-based lexical rank.","evidence":["standalone.json","integration.json","client.cpp"]},
+    "refinements":{"status":"observed","detail":"Exact two-edge witnesses differed from one-edge and closure witnesses. Tested cycles yielded positive self-reachability. The acyclic closure contained no reflexive seed rows.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The emitted file programs preserved the destination state after tested missing-endpoint errors. File I/O belongs to the surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Duplicate input edges and repeated input positions did not duplicate witness tuples. Different first hops were retained. Test cases with reversed or shifted endpoint columns matched the reference.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General termination and complexity bounds are unproved for the admitted implementation and runtime.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached contract records executable observations on bounded fixtures.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Invalid graph selectors failed before reading the source. Missing endpoint fields failed on visitation before any witness was delivered. Repeat visits rebuilt the graph from the source.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. Source captures must remain valid during visitation.","evidence":["original/adapter.cpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent construction and visitation were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter constructs a DuckDB recursive CTE over distinct edges and witnesses, then attaches a flag by joining each source and destination to the original edge relation.","evidence":["original/adapter.cpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which fields define edge direction, and should the report use an exact edge count or every positive length?","evidence":["spec.json"]}
+  }
+}

@@ -1118,10 +1118,19 @@ Path qualify_detached_row(const std::string &target, const Path &package,
        "Detached text and integer comparisons with independently checked branch values.",
        "Selected field or literal, signed decimal boundaries and preserved row positions.",
        "branches", "calls_per_branch", "conditional_row_field", "decisions"};
+  static const RowScope graph{
+      "graph_witnesses", "retained-graph-witnesses", "graph-witnesses",
+      "rows", "src/execution/operator/set/physical_recursive_cte.cpp",
+      array({"source", "target", "length"}),
+      "Detached bounded fixtures for exact-length directed walks and positive closure.",
+      "Distinct source, first hop and destination, direct-edge flags, and lexical ranks.",
+      "witnesses", "calls_per_graph", "directed_walk_witnesses", "decisions"};
   if (target == first_matching.operation)
     return qualify_rows(package, pin, registry, registry_pin, first_matching, work);
-  check(target == conditional.operation, "Unknown registered detached-row qualification");
-  return qualify_rows(package, pin, registry, registry_pin, conditional, work);
+  if (target == conditional.operation)
+    return qualify_rows(package, pin, registry, registry_pin, conditional, work);
+  check(target == graph.operation, "Unknown registered detached-row qualification");
+  return qualify_rows(package, pin, registry, registry_pin, graph, work);
 }
 
 Path qualify_first_matching_field(const Path &package, const std::string &pin,

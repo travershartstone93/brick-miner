@@ -11,6 +11,10 @@ using namespace miner;
 using Clock = std::chrono::steady_clock;
 const Path bwrap = "/usr/bin/bwrap";
 constexpr int config_limit = 1024 * 1024;
+const std::map<std::string, std::string> detached_families{
+    {"first_matching_field", "windows"},
+    {"conditional_field", "branches"},
+    {"graph_witnesses", "witnesses"}};
 
 bool pin(const std::string &value) {
   return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;
@@ -113,8 +117,7 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
     check(spec["oracle"]["id"] == "miner.detached_row.frozen_observations",
           "Unsupported detached-row oracle");
     fields_only(inputs, {"qualification", "parent", "source_registry", "fixtures"});
-    check(inputs["qualification"] == "first_matching_field" ||
-              inputs["qualification"] == "conditional_field",
+    check(detached_families.contains(text_field(inputs, "qualification")),
           "Unsupported registered detached-row worker");
     validate_reference(inputs["parent"]);
     validate_reference(inputs["source_registry"]);
@@ -332,7 +335,7 @@ void observe_detached_row(const TestCase &test, const Result &process, const Pat
           "Detached worker verdict does not pin " + name);
   const auto &trials = integrated["trials"];
   const auto &removals = integrated["removed"]["gaps"];
-  const auto family = key == "conditional_field" ? "branches" : "windows";
+  const auto &family = detached_families.at(key.asString());
   const auto &observed = direct["observations"];
   check(direct["fresh_processes"] == 2 && !spec["direct"].empty() &&
             observed[family].size() == spec["direct"].size() &&
