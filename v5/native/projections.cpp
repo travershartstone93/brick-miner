@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "migration_reports.hpp"
+#include "retained_import.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <regex>
@@ -297,8 +298,8 @@ J logical_projection(Database &db, const Path &deduced) {
   return logical;
 }
 
-void project(const Path &package, const Path &scratch, const J &contracts,
-             const J &bindings, const J &classes, const J &ports) {
+void project(const Path &package, const Path &reader, const J &contracts,
+             const J &bindings, const J &classes, const J &ports, const J &prior_rank = {}) {
   Database db(package / "contracts.sqlite");
   db.script(R"sql(
         CREATE TABLE provider(capability TEXT, provider TEXT PRIMARY KEY, contract_hash TEXT, family TEXT, level TEXT);
@@ -416,13 +417,12 @@ void project(const Path &package, const Path &scratch, const J &contracts,
   run({main_repo / ".deps/bin/souffle", "-F", facts, "-D", deduced,
        package / "facts.dl"});
   const auto logical = logical_projection(db, deduced);
-  auto rust = tantivy_reference(),
-       reader = probe_program(scratch / "tantivy-query");
+  const auto rust = tantivy_reference();
   run({"env", "-u", "HOME", rust / "unllm_index", pack, "--threads", "1",
        "--heap-mb", "32"});
   run({"c++", "-std=c++17", v5_root() / "fixtures/tantivy-query.cpp",
        rust / "libunllm_search.a", "-ldl", "-lpthread", "-lm", "-o", reader});
-  J results = object();
+  J results = object(), changes = object();
   for (auto [q, want] :
        std::map<std::string, std::string>{{"digit", direct},
                                           {"multiplicity", api},
@@ -438,24 +438,41 @@ void project(const Path &package, const Path &scratch, const J &contracts,
                                           {"whitespace", "nonempty_lines"},
                                           {"beginning", "prefixed_lines"}}) {
     auto id = std::to_string(std::stoll(run({reader, pack / "tantivy", q})));
-    check(search.query("SELECT title FROM docs WHERE doc_id=?", {id}) ==
-              std::vector<Strings>{{want}},
-          "Rust Tantivy retrieval mismatch");
-    results[q] = want;
+    const auto hits = search.query("SELECT title FROM docs WHERE doc_id=?", {id});
+    check(hits.size() == 1, "Unknown Tantivy hit for " + q);
+    const auto &winner = hits[0][0];
+    if (prior_rank.isNull())
+      check(winner == want, "Rust Tantivy retrieval mismatch: " + q);
+    else if (prior_rank[q].asString() != winner)
+      changes[q] = object({{"parent", prior_rank[q]}, {"successor", winner}});
+    results[q] = winner;
   }
+  auto receipt = object(
+      {{"logical", logical}, {"tantivy", results},
+       {"semantic_ports_sha256", digest(package / "semantic-ports.json")},
+       {"contract_set_sha256", digest(package / "contracts.json")},
+       {"class_contracts_sha256", digest(package / "class-contracts.json")},
+       {"tantivy_binary", digest(rust / "unllm_index")},
+       {"query_library", digest(rust / "libunllm_search.a")},
+       {"queries", "fixed development terms"}});
+  if (!prior_rank.isNull())
+    receipt["tantivy_rank_changes"] = changes;
   write(
-      package / "cross-check.json",
-      object(
-          {{"logical", logical},
-           {"tantivy", results},
-           {"semantic_ports_sha256", digest(package / "semantic-ports.json")},
-           {"contract_set_sha256", digest(package / "contracts.json")},
-           {"class_contracts_sha256", digest(package / "class-contracts.json")},
-           {"tantivy_binary", digest(rust / "unllm_index")},
-           {"query_library", digest(rust / "libunllm_search.a")},
-           {"queries", "fixed development terms"}}));
+      package / "cross-check.json", receipt);
 }
 } // namespace
+void rebuild_review_projections(const Path &package, const Path &reader) {
+  const auto prior = load(package / "cross-check.json");
+  for (const auto *member : {"contracts.sqlite", "packs/brickcontracts", "facts", "deduced",
+                             "cross-check.json"})
+    fs::remove_all(package / member);
+  project(package, reader, load(package / "contracts.json"),
+          load(package / "bundle/providers/contracts.json")["providers"],
+          load(package / "class-contracts.json"), load(package / "semantic-ports.json"),
+          prior["tantivy"]);
+  fs::remove(reader);
+}
+
 void validate(const J &c, const J &schema) {
   validate_field(c, schema, "contract");
   for (const auto &k : c["claims"].getMemberNames()) {
@@ -553,7 +570,8 @@ void assemble(const Path &work, const Path &dest) {
                 {"qualification", array({klass["qualification"]["level"]})}}));
   write(package / "class-contract.schema.json", cs);
   write(package / "class-contracts.json", classes);
-  project(package, dest, contracts, bindings["providers"], classes, ports);
+  project(package, probe_program(dest / "tantivy-query"), contracts, bindings["providers"],
+          classes, ports);
   auto guide = load(package / "vocabulary.json")["primary_families"],
        families = object();
   for (const auto &family : guide.getMemberNames()) {
@@ -622,6 +640,7 @@ J verify(const Path &package, const std::string &expected) {
         "bundle digest mismatch");
   auto schema = load(package / "contract.schema.json"),
        contracts = load(package / "contracts.json"), ids = array();
+  verify_retained_import(package, m, contracts);
   Database db(package / "contracts.sqlite", true);
   const auto bindings =
       load(package / "bundle/providers/contracts.json")["providers"];

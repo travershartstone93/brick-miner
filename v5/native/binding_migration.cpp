@@ -1,6 +1,7 @@
 #include "database.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "retained_import.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -261,11 +262,17 @@ J reconcile_active_bindings(const Path &package, const std::string &pin,
 }
 
 Path review_staged_bindings(const Path &package, const std::string &pin,
-                            const Path &registry, const std::string &registry_pin) {
+                            const Path &registry, const std::string &registry_pin,
+                            const Path &parent) {
   verify(package, pin);
+  const auto manifest = load(package / "manifest.json");
+  const bool successor = manifest["interfaces"].isMember("retained_binding_import");
+  check(successor == !parent.empty(), "Retained successor preflight requires the pinned parent package");
+  const auto imported = successor ? load(package / retained_import_record) : J{};
   const auto work = fresh_run("v5-staged-binding-preflight");
   auto projections = review_projected_contracts(package, work);
-  const auto active = reconcile_active_bindings(package, pin, registry, registry_pin);
+  const auto active = reconcile_active_bindings(successor ? parent : package,
+      successor ? imported["parent_sha256"].asString() : pin, registry, registry_pin);
 
   std::map<std::string, Json::ArrayIndex> positions;
   auto &entries = projections["entries"];
@@ -283,6 +290,7 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
   auto dispositions = array();
   auto counts = object({{"regular-stage-active", 0}, {"detached-evidence-only", 0},
                         {"earlier-parent-evidence", 0}, {"pending-qualification", 0}});
+  bool accounted_for_import = false;
   for (const auto &row : active["active_bindings"]) {
     const auto &binding = row["binding"];
     const auto found = positions.find(binding["logical_id"].asString());
@@ -290,7 +298,18 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
     auto item = object({{"binding", binding}, {"ledger_revision", row["ledger_revision"]},
                         {"source_disposition", status}, {"evidence", row["evidence"]}});
     std::string verdict, reason;
-    if (status == "isolated-stage") {
+    if (successor && binding["logical_id"] == imported["binding"]["logical_id"]) {
+      check(!accounted_for_import && status == current_scope && found != positions.end() &&
+                entries[found->second]["binding"] == binding &&
+                entries[found->second]["contract_sha256"] == imported["projected_contract_sha256"] &&
+                row["evidence"]["manifest_sha256"] == imported["detached_manifest_sha256"] &&
+                row["evidence"]["contract_sha256"] == imported["original_contract_sha256"],
+            "Projected retained import does not match the exact reconciled binding");
+      verdict = "imported-active";
+      entries[found->second]["scope"] = verdict;
+      item["projected_contract_sha256"] = imported["projected_contract_sha256"];
+      accounted_for_import = true;
+    } else if (status == "isolated-stage") {
       check(found != positions.end(), "Qualified active binding is absent from candidate projections");
       auto &entry = entries[found->second];
       check(entry["binding"] == binding &&
@@ -318,8 +337,9 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
     counts[verdict] = counts[verdict].asUInt() + 1;
     dispositions.append(item);
   }
+  check(accounted_for_import == successor, "Missing imported binding in active reconciliation");
 
-  const auto fields = object({{"schema", "unllm.h1b-staged-review/1"},
+  auto fields = object({{"schema", "unllm.h1b-staged-review/1"},
                               {"package_sha256", pin}, {"active_manifest_sha256", base_hash},
                               {"registry_sha256", registry_pin},
                               {"reconciliation_sha256", sha(dump(active))},
@@ -327,9 +347,79 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
                               {"projections", projections}, {"activation_performed", false},
                               {"scope", "Exact regular package and reconciled active row bindings. "
                                         "Review preflight with detached evidence excluded."}});
+  if (successor) {
+    fields["retained_import"] = imported;
+    fields["scope"] = "Exact successor and reconciled active row bindings. "
+                      "The pinned retained import is included in all three projections.";
+  }
   write(work / ".receipt.json", fields);
   const auto out = work / "receipt.json";
   fs::rename(work / ".receipt.json", out);
   return out;
+}
+
+Path stage_reviewed_binding(const Path &parent, const std::string &pin,
+                            const Path &registry, const std::string &registry_pin,
+                            const std::string &target) {
+  const auto active = reconcile_active_bindings(parent, pin, registry, registry_pin);
+  const auto registry_bytes = bytes(registry);
+  check(sha(registry_bytes) == registry_pin, "Reviewed binding registry pin mismatch");
+  const auto profile = parse(registry_bytes)["qualification_batches"]["text-trim"];
+  check(profile["rules"] == array({target}) && target == "trim_lines",
+        "Only the reviewed trim binding is authorized for this successor");
+  J evidence;
+  for (const auto &row : active["active_bindings"]) {
+    if (row["binding"]["key"]["binding_id"].asString() != target)
+      continue;
+    check(evidence.isNull() && row["disposition"] == current_scope,
+          "Staged import requires unique current-parent detached evidence");
+    evidence = row["evidence"];
+  }
+  check(evidence.isObject() && !evidence.isMember("domain_sha256") &&
+            !evidence.isMember("record_scope") && !evidence.isMember("alias_of"),
+        "Unsupported selector or restricted evidence for staged import");
+  const auto original = project_file(runs, evidence["manifest"].asString()).parent_path();
+  const auto source = load(original / "source.json");
+  check(source["source_id"] == profile["source"] && source["probe_schema"] == profile["probe_schema"],
+        "Detached binding differs from approved import profile");
+
+  const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";
+  fs::create_directory(stage);
+  fs::copy(parent, package, fs::copy_options::recursive);
+  fs::copy_file(parent / "manifest.json", package / retained_import_manifest);
+  fs::copy(original, package / retained_import_archive, fs::copy_options::recursive);
+  const auto imported = describe_retained_import(package, pin, evidence["manifest_sha256"].asString());
+  check(imported.record["original_contract_sha256"] == evidence["contract_sha256"],
+        "Imported contract differs from reviewed active evidence");
+  write(package / retained_import_record, imported.record);
+
+  auto manifest = imported.parent_manifest;
+  auto contracts = load(package / "contracts.json");
+  contracts.append(imported.contract);
+  write(package / "contracts.json", contracts);
+  auto ports = load(package / "semantic-ports.json");
+  for (const auto &port : imported.ports)
+    ports.append(port);
+  write(package / "semantic-ports.json", ports);
+  auto coverage = load(package / "coverage.json");
+  auto &family = coverage["families"][imported.contract["primary_family"].asString()];
+  check(family.isObject(), "Imported capability has no established counting family");
+  family["staged_capabilities"].append(imported.contract["capability_id"]);
+  family["tested_typed_programs"] = family["tested_typed_programs"].asUInt() + 1;
+  coverage["retained_import_evidence"] = retained_import_record;
+  write(package / "coverage.json", coverage);
+  rebuild_review_projections(package, work / "projection-reader");
+
+  manifest["interfaces"]["retained_binding_import"] = retained_import_interface();
+  fs::remove(package / "manifest.json");
+  manifest["files"] = tree_hashes(package);
+  write(package / "manifest.json", manifest);
+  const auto verified = review_staged_bindings(package, digest(package / "manifest.json"),
+                                               registry, registry_pin, parent);
+  fs::copy_file(verified, work / "review.json");
+  run({"sync", "-f", package});
+  const auto published = stage / "package";
+  fs::rename(package, published);
+  return published / "manifest.json";
 }
 } // namespace v5

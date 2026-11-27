@@ -297,9 +297,18 @@ J count_by(Database &db, const std::string &sql) {
 } // namespace
 int main(int argc, char **argv) try {
   if (argc >= 2 && std::string_view(argv[1]) == "--review-staged-bindings") {
-    check(argc == 7 && std::string_view(argv[4]) == "--source-registry",
-          "Expected --review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256");
-    const auto out = review_staged_bindings(fs::canonical(argv[2]), argv[3], argv[5], argv[6]);
+    check((argc == 7 || (argc == 9 && std::string_view(argv[7]) == "--parent")) &&
+              std::string_view(argv[4]) == "--source-registry",
+          "Expected --review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE]");
+    const auto out = review_staged_bindings(fs::canonical(argv[2]), argv[3], argv[5], argv[6],
+                                           argc == 9 ? fs::canonical(argv[8]) : Path{});
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
+  if (argc >= 2 && std::string_view(argv[1]) == "--stage-reviewed-binding") {
+    check(argc == 8 && std::string_view(argv[5]) == "--source-registry",
+          "Expected --stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256");
+    const auto out = stage_reviewed_binding(fs::canonical(argv[3]), argv[4], argv[6], argv[7], argv[2]);
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
@@ -436,7 +445,8 @@ int main(int argc, char **argv) try {
       "SNAPSHOT LEDGER_SHA256], --replay-usage SNAPSHOT LEDGER_SHA256, "
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
-      "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
+      "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
+      "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, --qualify-read-lines, "
       "--qualify-recursive-files "

@@ -2113,3 +2113,28 @@ p="$r/v5-queue-XXH5XMi9/stage/package"
 Language, capability-gap and XML-domain checks passed. A clean mining pilot completed in 129.2 seconds and verified all 1,228 package pins. The executable manifest, lexical shard, retrieval results and logic inputs and outputs reproduced the previous shared-API stage. The preflight added no qualifications or published capabilities. Main received the exact review candidate for protected-delivery checks. Combined generation and rollback checks remain open. [Clean pilot regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXgM6jpE/stage/package/manifest.json)
 
 The first proposed successor input is the detached `trim_lines` evidence for exact x13. A rehashed disposable copy that appended the unchanged detached contract failed at `stale source record`. Both registry snapshots hold the same canonical approved source entry, with different full snapshot hashes. Successor intake needs to preserve both provenance pins and join the exact binding and its recorded scope before rebuilding its projections. [Trim evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-backfill-XXHaOoBJ/qualify-trim_lines/stage/manifest.json) · [Import refusal](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-review-verify-UdLVfsaK/trim-as-is.err)
+
+### H1b isolated retained trim successor
+
+The successor manifest SHA-256 is `6c6b9e364b9f07a1108e22943306313ee650d6c6d42aad5293d4952e75348b6e` and its pinned regular parent is `d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63`. Its `unllm.retained-binding-import/1` record ties exact x13 to both registry snapshots, the approved source entry, the original detached contract, and the generated projected contract. It carries the original detached archive and parent manifest. The generated record points to the original evidence inside the package and uses the identical approved source entry in the parent registry. Qualification scope, claim statuses and fingerprints carry through unchanged. The executable bundle and all earlier row and class contracts are identical to the parent. [Successor manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXeOjjcZ/stage/package/manifest.json) · [Lineage record](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXeOjjcZ/stage/package/evidence/retained-import.json)
+
+The preflight verified 13 row bindings and one class across live Tantivy, SQLite and a fresh Soufflé run. All 105 active rows have dispositions. Ten are included, 67 remain detached, and 28 remain pending. Importing x13 adds two explicit unknown semantic ports, which keeps all existing semantic rows and introduces zero positive role, unit or cardinality claims. The original fixed retrieval check refused a change in the first result for “whitespace.” The successor records `trim_lines` ahead of `nonempty_lines` and verifies that both documents are individually retrievable. No other fixed top hit changed. [Review receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXeOjjcZ/review.json) · [Retrieval comparison](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-trim-import-verify-Cb0UdJJp/first-ranking.tsv)
+
+~~~sh
+make .build/v5-inventory .build/v5-miner
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-queue-XXH5XMi9/stage/package"
+reg=$(sha256sum v5/sources.json | cut -d ' ' -f1)
+.build/v5-inventory --stage-reviewed-binding trim_lines "$p" \
+  d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63 \
+  --source-registry v5/sources.json "$reg"
+c="$r/v5-queue-XXeOjjcZ/stage/package"
+.build/v5-inventory --review-staged-bindings "$c" \
+  6c6b9e364b9f07a1108e22943306313ee650d6c6d42aad5293d4952e75348b6e \
+  --source-registry v5/sources.json "$reg" --parent "$p"
+~~~
+
+The staged build took 16.3 seconds and the clean repeat took 10.7 seconds. The independent builds reproduced every file outside the Tantivy index, plus all tested live retrieval and logic results. Tantivy generated different segment identifiers, giving each complete package its own manifest pin. Native contract lookup added only `trim_lines` for strings-to-strings. The ordinary route emitted the same C++ and binary as the archived qualification, and all eight executions reproduced the pinned output bytes across both destination states. Language, capability-gap and XML-domain checks passed. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XX8XJCQa/stage/package/manifest.json) · [Ordinary replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-trim-import-verify-Cb0UdJJp/ordinary/receipt.json)
+
+Rehashed controls refused altered approved source metadata, a widened qualification scope, an asserted unit, and missing lineage. The regular parent preflight reproduced its frozen receipt. This checkpoint moved one retained qualification into an isolated synchronized candidate. It added zero distinct acquired capabilities and activated nothing. The next batch candidates are the five detached path transforms, whose pinned approvals match the regular parent source entry. [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-trim-import-verify-Cb0UdJJp)
