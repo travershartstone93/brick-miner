@@ -1,0 +1,28 @@
+{
+  "binding":{"component_id":"x38","binding_id":"text_column","from":"in:application/vnd.sqlite3","to":"strings"},
+  "cases":[
+    {"name":"upstream-song-label","db":"historical.db","parameters":{"table":"song","column":"label"},"expected":["b","a"],"ordinary":true},
+    {"name":"signed-rowids-and-duplicates","db":"fixture.db","parameters":{"table":"scans","column":"depot"},"expected":["west","north","dock","dock"],"ordinary":true},
+    {"name":"quoted-identifiers","db":"fixture.db","parameters":{"table":"scan \"log","column":"depot \"tag"},"expected":["","é"],"ordinary":true},
+    {"name":"empty-table","db":"fixture.db","parameters":{"table":"empties","column":"value"},"expected":[],"ordinary":true},
+    {"name":"embedded-nul-text","db":"fixture.db","parameters":{"table":"bytes","column":"value"},"expected":["","a\u0000b"],"ordinary":true},
+    {"name":"shadowed-rowid","db":"fixture.db","parameters":{"table":"shadow","column":"value"},"expected":["second-in-insertion-order","first-in-insertion-order"]},
+    {"name":"non-text-integer","db":"fixture.db","parameters":{"table":"numeric_bad","column":"value"},"error":"runtime_error","message":"Expected text"},
+    {"name":"non-text-null","db":"fixture.db","parameters":{"table":"null_bad","column":"value"},"error":"runtime_error","message":"Expected text","ordinary":true},
+    {"name":"non-text-real","db":"fixture.db","parameters":{"table":"real_bad","column":"value"},"error":"runtime_error","message":"Expected text"},
+    {"name":"non-text-blob","db":"fixture.db","parameters":{"table":"blob_bad","column":"value"},"error":"runtime_error","message":"Expected text"},
+    {"name":"missing-table","db":"fixture.db","parameters":{"table":"absent","column":"value"},"error":"runtime_error","message":"no such table","ordinary":true},
+    {"name":"missing-column","db":"fixture.db","parameters":{"table":"scans","column":"absent"},"error":"runtime_error","message":"no such column"},
+    {"name":"without-rowid","db":"fixture.db","parameters":{"table":"keyed","column":"value"},"error":"runtime_error","message":"no such column: rowid"},
+    {"name":"missing-database","parameters":{"table":"scans","column":"depot"},"error":"runtime_error","message":"SQLite open failed","ordinary":true},
+    {"name":"malformed-database","db":"malformed.db","parameters":{"table":"scans","column":"depot"},"error":"runtime_error","message":"not a database","ordinary":true},
+    {"name":"nul-table","db":"fixture.db","parameters":{"table":"scans\u0000","column":"depot"},"error":"invalid_argument","message":"Invalid identifier"},
+    {"name":"nul-column","db":"fixture.db","parameters":{"table":"scans","column":"depot\u0000"},"error":"invalid_argument","message":"Invalid identifier"}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-table","parameters":{"column":"depot"}},
+    {"name":"missing-column","parameters":{"table":"scans"}},
+    {"name":"numeric-column","parameters":{"table":"scans","column":1}}
+  ],
+  "table_reader":{"name":"user-tables","db":"fixture.db","expected":["blob_bad","bytes","empties","keyed","null_bad","numeric_bad","real_bad","scan \"log","scans","shadow"]}
+}

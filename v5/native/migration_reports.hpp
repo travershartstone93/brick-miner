@@ -81,6 +81,9 @@ miner::J emit_json_file_suite(const miner::Path &work, const miner::Path &catalo
                                const miner::J &chain, const miner::J &tests);
 miner::Path qualify_schedule(const miner::Path &package, const std::string &pin,
                               const miner::Path &registry, const std::string &registry_pin);
+miner::Path qualify_text_column(const miner::Path &package, const std::string &pin,
+                                 const miner::Path &registry,
+                                 const std::string &registry_pin);
 miner::J path_client_environment(const miner::Path &exe, miner::J tools);
 miner::Path qualify_parent_paths(const miner::Path &package,
                                const std::string &pin,

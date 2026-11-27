@@ -1,0 +1,31 @@
+{
+  "description":"Read exact TEXT values from one named SQLite column in the tested rowid order.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A readable SQLite path, a table name and a column name.",
+    "semantic_output":"An owned ordered sequence of the column's text values.",
+    "parameters":{"table":"text","column":"text"}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","SQLite projection readers"],"application":["database export","ordered text reports"],
+    "construction_role":["file reader"],"abstraction":["tabular column to ordered text values"],
+    "implementation_form":["retained C++ wrapper over SQLite"],"platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned SQLite 3.54.1","Qt6Core headers for the shared source unit"],
+    "resources":["Accumulates the selected column in memory. Time and space scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable SQLite database and exact table and column names without NUL. Selected values must have SQLite TEXT storage class. The hidden-rowid ordering claim requires a rowid table with an unshadowed rowid name.","evidence":["source.json","original/headers/sql_ops.hpp"]},
+    "postconditions":{"status":"observed","detail":"Returned the tested TEXT values in ascending rowid order, including negative and noncontiguous rowids. Duplicate values, empty strings, and embedded NUL were preserved.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested user column named rowid changed the SQL order key. WITHOUT ROWID, missing identifiers, malformed and missing database files, and non-TEXT SQLite values were refused in the tested cases.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"The tested read-only calls left the database bytes and fixture directory unchanged. The emitted chain preserved both destination states on tested input failures.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Quoting preserved the tested identifier spellings. Empty tables returned an empty sequence. A non-TEXT value after a valid row returned no partial result.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No general proof of query-order portability or resource bounds was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The exact SQLite fixtures and independent direct probe establish bounded observations.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"Each call opens a local read-only connection and releases it at return.","evidence":["original/headers/sql_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows path and selector strings and returns an owning vector of strings.","evidence":["client.cpp","original/headers/sql_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent writes and WAL or journal scenarios were not tested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned example projects song.label. H029 selected scans.depot and then an independent last-items step.","evidence":["source.json","saved-use.json"]},
+    "specification_question":{"status":"declared","detail":"Which table and text column should be read, and does the intended order mean the hidden rowid or another key?","evidence":["spec.json","standalone.json"]}
+  }
+}

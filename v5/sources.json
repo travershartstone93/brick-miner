@@ -1499,6 +1499,79 @@
         "files":{"usr/include/archive.h":"7c1f9a5858cf11b4097e61489eb498ea955067287a9f754312c60cce3a3e54de","usr/include/archive_entry.h":"0f76dc1de6cd51be76c946c27ab5af0e9b29b3f0991d50a498cf17e0ee0c2ffc","usr/lib/libarchive.so.13.8.11":"f4483e37053d5322132793f5badde9a08c0877f72b1044a107efe39d3644db13","usr/share/licenses/libarchive/BSD-2-Clause.txt":"0f9c97a2f7a75d3303d6b3cbf61d782a5f242ca7f510deaf220b4ba3e89952eb","usr/share/licenses/libarchive/BSD-4-Clause-UC.txt":"e2d8e88f20fc73195792b45502399fa7c012a91bf07ec6c9ee015b5f78a8b709"}}
     },
     {
+      "id": "retained-text-column",
+      "family": "retained project provider",
+      "upstream": "../unllm-upgrade",
+      "revision": "6ba6c9245392545fd6f685538ebece88e96ee28c",
+      "method": "reviewed-local-git-archive",
+      "archive": "/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-text-column-preflight-s9ydsk6B/x38-source.tar",
+      "sha256": "865e05d83fe69ef95d4fb95cb0eea462b64409a58f4cce7930f3f4c67bf8e19e",
+      "members": {
+        "headers/sql_ops.hpp": [
+          "experiments/boilerplate/component-trial/expanded/sql_ops.hpp",
+          "b61302250217a465db8fb61f571dede20ea2a9094db86f0f4a64fcd9c77aee11"
+        ]
+      },
+      "symbols": [
+        "bricks::sql::values"
+      ],
+      "families": [
+        "files_storage"
+      ],
+      "documentation": "experiments/boilerplate/component-trial/expanded/operations.tsv",
+      "documentation_sha256": "15459d1462e44736ce30c63c82ded87d5f6188b69390a6e7aaedab6a13316599",
+      "examples": "experiments/boilerplate/component-trial/expanded/behavior-fixtures.json",
+      "examples_revision": "a13caea53e2db128e4a2b62ffd1d38c3ae3a709a",
+      "examples_sha256": "22cb518edc2902235202a3c8830ddb738d2b5298e6e71bab64e7354f7ffdabe7",
+      "tests": "v5/fixtures/text-column.json",
+      "dependencies": [
+        "C++17 standard library",
+        "SQLite 3.54.1",
+        "Qt6Core headers for the shared header unit"
+      ],
+      "rights": {
+        "scope": "Local H1b requalification of exact x38 on the checked installed environment.",
+        "upstream_files": "Retained project source is MIT. Installed SQLite is LicenseRef-Sqlite and the Qt6Core header dependency uses the Qt6 base package terms.",
+        "redistribute": "Local staging with the project and installed dependency notices.",
+        "notice_sha256": "8c0715f164dad8db85ddd3d9fc0bc8c89af92bf59a9a8db1f97f7da34fe72c0e"
+      },
+      "runtimes": {
+        "sqlite": {
+          "archive": "/var/cache/pacman/pkg/sqlite-3.54.1-1-x86_64_v3.pkg.tar.zst",
+          "sha256": "3874f8d10c0bef98eb9a79554a84331d0a173d467a297ac35a0c3bf6d879aa1d",
+          "signature_sha256": "d8c9e1c50269a64c0aec55db3d22cf6a2c2a202665350595e02a90366625c95e",
+          "signer": "882DCFE48E2051D48E2562ABF3B607488DB35A47",
+          "version": "3.54.1",
+          "pkgver": "3.54.1-1",
+          "files": {
+            "usr/include/sqlite3.h": "59114192eef65d9428279ec4a4a433631f50d3ca20c202acdd49d2a6bb94fb39",
+            "usr/lib/libsqlite3.so.3.54.1": "c4878edbd659d520b383767db52fabb3f572adbcbb5c980d599cd8ada8b0632f",
+            "usr/share/licenses/sqlite/license.txt": "4e57d9ac979f1c9872e69799c2597eeef4c6ce7224f3ede0bf9dc8d217b1e65d"
+          }
+        },
+        "qt": {
+          "archive": "/var/cache/pacman/pkg/qt6-base-6.12.0-5.1-x86_64_v3.pkg.tar.zst",
+          "sha256": "a71be33abc20d7602a7fdddf30a4aa158e1df3b34c7daae5ad2fcbe21e1da2a4",
+          "signature_sha256": "b006b7e8ef06a65d3cca4cd881360fc6cb320ad6908dc14ffd4c1a3ea2b51e3a",
+          "signer": "882DCFE48E2051D48E2562ABF3B607488DB35A47",
+          "version": "6.12.0",
+          "pkgver": "6.12.0-5.1",
+          "files": {
+            "usr/lib/libQt6Core.so.6.12.0": "cd9b9a3e18251ff16d77b1379c933fc98e14e1ed43aeeaa7f74978f3c15853ce",
+            "usr/include/qt6/QtCore/qdir.h": "faf2e861954da08a83ac8ef93223f16abf8b40f9780246b3bfa389519b8c06d2",
+            "usr/include/qt6/QtCore/qfileinfo.h": "f83853e07dbfbdb2bfb80d911907113fb4382e8fafcdb29da0c3765988811b2c",
+            "usr/include/qt6/QtCore/qtemporaryfile.h": "63f99a098bd79f38b3ad5149cadb8ab186872f2a13ea0f4f4cf588fbaa191f02",
+            "usr/share/licenses/qt6-base/LGPL-3.0-only.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+            "usr/share/licenses/qt6-base/GPL-3.0-only.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+            "usr/share/licenses/qt6-base/Qt-GPL-exception-1.0.txt": "40678d338ce53cd93f8b22b281a2ecbcaa3ee65ce60b25ffb0c462b0530846b2",
+            "usr/share/licenses/qt6-base/LicenseRef-Qt-Commercial.txt": "9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700"
+          }
+        }
+      },
+      "approval": "local-pilot",
+      "approval_reference": "Project-owned MIT scope and signed local packages reviewed in the x38 preflight."
+    },
+    {
       "id":"retained-dependency-waves","family":"retained project provider","upstream":"../unllm-upgrade",
       "revision":"6ba6c9245392545fd6f685538ebece88e96ee28c","method":"reviewed-local-git-archive",
       "archive":"/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-schedule-source-BfRfWqwv/dependency-waves.tar",
@@ -1547,6 +1620,24 @@
     }
   ],
   "jobs": [
+    {
+      "source": "retained-text-column",
+      "route": "direct",
+      "target": "text_column",
+      "callable": "bricks::sql::values",
+      "tests": "v5/fixtures/text-column.json",
+      "stream": "foundational",
+      "priority": {
+        "path": "v5-active-binding-review-XXyYDGWD/report.json",
+        "sha256": "ffd53c1406dce787a92b4e007de3cca8b2d192850fe6686ad01424919b5bf186"
+      },
+      "preflight": {
+        "path": "v5-text-column-preflight-s9ydsk6B/preflight.json",
+        "sha256": "ab38b844f56be97633b60339d90467986572eeceab1a0e4ed4a06be78d3d3487",
+        "files_sha256": "4179b23ca893fbeb17d3279111663aa0fdbb1d6b8f214c6a0257ea7dc6992a4a",
+        "malformed_sha256": "11626154acb504b3d0f0358f9e67e428cd1abcd10671466137e2f78ba761576c"
+      }
+    },
     {
       "source":"retained-dependency-waves","route":"direct","target":"schedule",
       "callable":"unllm::dependency_waves","tests":"v5/fixtures/schedule.json","stream":"foundational",
@@ -3425,6 +3516,11 @@
         "binding_id": "schedule",
         "manifest": "v5-schedule-XXn87VHp/stage/manifest.json",
         "sha256": "9a22b29f56b8f5126cd87cdbd3643046977868b4dc41111ef85d06f32e13f05e"
+      },
+      {
+        "binding_id": "text_column",
+        "manifest": "v5-text-column-XXAGgXXp/stage/manifest.json",
+        "sha256": "d47cc2bb50439805fdc18df46426587080ca2065dd90edad5f4908a97add5123"
       }
     ]
   },
