@@ -2529,3 +2529,22 @@ timeout --signal=KILL 552s .build/v5-inventory --qualify-retained-file-values \
 ~~~
 
 All three SQLite readers passed on the pinned `libsqlite3.so.0`. The shared verifier rejected an incorrect digest and a different pinned library whose SONAME the SQLite executable does not need. The joined result has six detached passes, 27 direct fixtures run twice, 54 ordinary file checks and six exact removals preserving 107 sibling rows each. All 24 ordinary input-failure checks preserved the destination. Four separate writer-limit controls left the one-byte prefix `[`. Evidence is limited to the packet's synthetic USTAR and SQLite domains. The resumed qualification ran only the three SQLite bindings in 46.20 seconds. The two candidate-bearing runs used 93.36 seconds of wall time and 89.22 CPU seconds. There were zero per-binding edits or new fixtures during qualification. Six inherited oracle tables and two fixture groups were hand-authored during preparation. Manual review time remains unmeasured. Catalog staging and distinct acquisition yield were zero. Proposed next track is independent scope review and preparation of the six detached records for the existing staged-catalog review process. [Joined receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-retained-file-value-qualification-XXIHzTfC/receipt.json)
+
+### H1b installed picker inventory on candidate 6f61746d
+
+The migration runner joins the installed picker catalog, payload and provenance manifests by card ID, hashes each declared file, and checks that the payload tree contains exactly the manifest's files. Each card's implementation identity combines the payload map digest with a digest of its declared origin, selector and verified local donor file map. The card revision also binds the original card row digest. The original documents remain content-addressed in the snapshot. The `picker_inventory` view exposes the revision and its disposition, and `picker_file` records the verified paths and file hashes. All cards retain explicit pending reasons for rendering, dependency and rights scope, and independent construction qualification. [Candidate-bound ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXwdrETU/snapshot/ledger.sqlite) · [Ledger summary](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXwdrETU/snapshot/summary.json)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+w="$r/v5-picker-migration-verify-wu7odxAC"
+.build/v5-inventory "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6 \
+  --frozen "$r/v5-migration-XXZ54mW8/snapshot" \
+  304356b713d780760d05a075031901c6bedec7181f8970ffcfc26de9fbf12b40 \
+  --picker-library "$w/inputs.json" \
+  474db5c1b6f2aa1fe7acd56e1a5f51f89d0594243292ad8433ba1d74ee3f29d5
+~~~
+
+The ledger accounts for 32 cards, 82 payload files and 64 donor references across 57 distinct donor paths. Independent readback reproduced every new revision and preserved all 32 original card row hashes. Clean and upgraded frozen replays produced the same SQLite digest `dd611b6694994f5422f7d752c187ed69c03a8fd4271d00cb6c969019847df492`. A changed payload, missing provenance document and changed donor file all refused in isolated copies. SQLite integrity, foreign-key and language checks passed. The six prior detached reader receipts remain available. There were zero activations. Proposed next track is main's independent candidate-bound inventory readback before another H1b exit decision. Historic compressed and nonstandard inventory remains outside this check. [Recomputed revisions](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-picker-migration-verify-wu7odxAC/recomputed-revisions.tsv) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-picker-migration-verify-wu7odxAC/evidence.sha256)
