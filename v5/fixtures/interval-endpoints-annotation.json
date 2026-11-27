@@ -1,0 +1,32 @@
+{
+  "description":"Expand valid half-open intervals into ordered departure and arrival events within each key.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows containing a text key and signed decimal minute endpoints.",
+    "semantic_output":"Two rows per interval with original position, key, canonical decimal minute and signed change.",
+    "parameters":{"key":"Zero-based text key field","start":"Zero-based inclusive start field","stop":"Zero-based exclusive stop field"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","intervals","ordered endpoint expansion"],
+    "application":["scheduling","occupancy reports","uptime summaries"],
+    "construction_role":["transform"],"abstraction":["positioned interval rows to positioned event rows"],
+    "implementation_form":["retained C++ adapter with linked DuckDB unnest operator"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_sequences","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes the input and results. The helper sets one DuckDB thread and a 64MB database memory setting. Peak process memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply existing selected fields and signed decimal int64 endpoints with start strictly before stop.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"The tested rows matched the independent C++ event oracle. Each interval yielded an arrival with change 1 and a departure with change -1 at its respective minute.","evidence":["standalone.json","integration.json","client.cpp"]},
+    "refinements":{"status":"observed","detail":"The tested minutes retained signed boundaries and normalized equivalent decimal spellings, including negative zero. Key text retained exact bytes in the tested UTF-8 and embedded-NUL cases.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The emitted file programs preserved destination state on tested missing fields, invalid integers, overflow and nonpositive ranges. File I/O belongs to the surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Events retained input positions and duplicate occurrences. They were ordered by key, numeric minute, departure before arrival, and encounter order for equal key, minute and event kind.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General equivalence and resource complexity are unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached scope records bounded executable observations.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Invalid selectors failed before source enumeration. Tested invalid rows failed during visitation before emitting an event. Repeated visitation reproduced the event stream.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. Its captures must remain valid during visitation.","evidence":["original/adapter.cpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent construction and visitation were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter constructs a validated endpoint relation and unnests paired minutes and changes before ordering and rendering.","evidence":["original/adapter.cpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which fields identify each key and its inclusive start and exclusive stop?","evidence":["spec.json"]}
+  }
+}

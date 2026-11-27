@@ -1269,3 +1269,24 @@ d=$(mktemp -d "$r/v5-uri-reader-replay-XXXXXXXX")
 The registered run took 9.66 seconds and reproduced manifest SHA-256 `b5f97aeee513c2c7bcd587d7a7a43921af933214b24aeb1fbe59cff916f8737d`. Both runs retained five program digests and released their executables. The reader receipt records scoped qualification with `application_delivered: false`.
 
 The legacy command on its original parent reproduced all 16 files and its original manifest. The registered interval regression reproduced its earlier manifest. The language, harness and capability-gap checks passed, and the active catalog hash still matches the T0 baseline. [Legacy reader regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-uri-reader-XXxAOvNL/stage/manifest.json) · [Interval regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-uri-interval-regression-jMqVkYbg/intervals/receipt.json) · [Capability-gap controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXUfFfE8/controls.json)
+
+### H1b ordered interval endpoints
+
+The frozen ranking selected `interval_endpoints` after twenty-nine reviewed scopes. H094 and H100 both use key column 1, start column 2 and stop column 3. The worker matched the retained adapter and table helper to Git, checked the extracted `PhysicalUnnest::ExecuteInternal` against the signed Arch debug source, and checked the DuckDB runtime against the signed binary package. All inputs were local. [Frozen cases](fixtures/interval-endpoints.json) · [Source evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-direct-FRmygUzg/qualification/stage/source.json)
+
+An independent C++ oracle expanded and sorted events for eight direct cases. Both fresh processes reproduced those cases, ten errors and three alternate reference controls. The cases distinguished departures before arrivals, numeric minute sorting, and encounter order for equal key, minute and change even when input positions were out of order or repeated. They also checked original positions, duplicate intervals, int64 limits, canonical zero and exact UTF-8 and embedded-NUL keys. [Oracle](fixtures/interval-endpoints-client.cpp) · [Standalone observations](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-direct-FRmygUzg/qualification/stage/standalone.json)
+
+Two emitted programs used the shared replay selector and a shifted-column control. Both catalog arms passed 22 executions each with matching binaries. Tested missing, malformed, overflowing, zero-length and inverted interval errors preserved a pre-existing destination or left an absent one absent. Exact binding removal blocked both plans. The receipt records scoped binding qualification with `application_delivered: false`. [Ordinary and removal evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-direct-FRmygUzg/qualification/stage/integration.json)
+
+```sh
+make .build/v5-harness
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+d=$(mktemp -d "$r/v5-interval-endpoints-replay-XXXXXXXX")
+.build/v5-harness run v5/test-registry.json 6c46459ae36ef0b3b11e6b2b87b044653d8dfdfe763a9edbcb5607c85c3cdf42 \
+  "$d/endpoints" --test miner.detached_row.interval_endpoints
+```
+
+The registered run took 45.21 seconds and reproduced all 24 files and direct manifest SHA-256 `970a1c5a0c2dda67c85053206069b9b9a5d8f3ea31ffaf0327c5afeb1d2db26c`. Both runs retained five program digests and released their scratch executables. [Registered receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-harness-90HIemX2/endpoints/receipt.json) · [Direct manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-direct-FRmygUzg/qualification/stage/manifest.json)
+
+The canonical verifier rejected the detached schema. The ranking accepted the endpoint scope, rejected omission of the GIR reader and advanced to `reachable_nodes` at two replay uses. The GIR and interval-pair regressions reproduced their previous manifests. The language, harness and capability-gap checks passed. The active catalog hash still matches the T0 baseline. [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-interval-endpoints-controls-Zgk2KkUW/controls.json) · [GIR regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-endpoints-predecessor-regression-2A72hqA5/uri/receipt.json) · [Interval-pair regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-endpoints-pair-regression-F14G1Lfk/pairs/receipt.json) · [Capability-gap controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXdwb96e/controls.json)

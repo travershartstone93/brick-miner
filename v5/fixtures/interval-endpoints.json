@@ -1,0 +1,49 @@
+{
+  "binding":{"component_id":"miner_interval_endpoints","binding_id":"interval_endpoints","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"saved-interleaved-endpoints","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["l","b","+002","4","active"]],[41,["A","a","-2","2","active"]],[11,["B","a","2","10","active"]],[-3,["C","a","2","8","active"]],[41,["D","a","-5","02","active"]],[-8,["E","a","-0","+2","active"]],[2,["F","a","10","12","active"]],[0,["G","a","2","3","active"]]]},
+    {"name":"same-ties-reversed-encounter","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["G","a","2","3","active"]],[41,["F","a","10","12","active"]],[11,["E","a","-0","+2","active"]],[-3,["D","a","-5","02","active"]],[41,["C","a","2","8","active"]],[-8,["B","a","2","10","active"]],[2,["A","a","-2","2","active"]],[0,["l","b","+002","4","active"]]]},
+    {"name":"signed-int64-endpoints","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["hi","b","0","9223372036854775807"]],[41,["lo","b","-9223372036854775808","-0"]],[11,["all","a","-9223372036854775808","9223372036854775807"]]]},
+    {"name":"shifted-endpoint-fields-and-duplicates","parameters":{"key":0,"start":2,"stop":1},"rows":[[50,["k","3","1"]],[41,["k","5","3"]],[11,["k","3","1"]],[-3,["a","9","-1"]]]},
+    {"name":"exact-utf8-nul-and-empty-keys","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["id","é","1","3"]],[41,["id","a\u0000","2","4"]],[11,["id","a","3","5"]],[-3,["id","","0","1"]],[41,["id","Z","1","4"]]]},
+    {"name":"canonical-decimal-output","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["x","k","-0005","+000"]],[41,["x","k","-000","+0002"]],[11,["x","k","00002","00003"]]]},
+    {"name":"one-interval","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["solo","k","-5","7"]]]},
+    {"name":"empty","parameters":{"key":1,"start":2,"stop":3},"rows":[]}
+  ],
+  "errors":[
+    {"name":"key-int32-limit","parameters":{"key":2147483647,"start":2,"stop":3},"rows":[[50,["l","b","+002","4","active"]]],"error":"invalid_argument"},
+    {"name":"endpoint-int32-limit","parameters":{"key":1,"start":2,"stop":2147483647},"rows":[[50,["l","b","+002","4","active"]]],"error":"invalid_argument"},
+    {"name":"same-endpoint-selector","parameters":{"key":1,"start":2,"stop":2},"rows":[[50,["l","b","+002","4","active"]]],"error":"nonpositive interval"},
+    {"name":"zero-length-after-valid","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["zero","a","-0","+0"]]],"error":"nonpositive interval"},
+    {"name":"inverted-range-after-valid","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["bad","b","9","2"]]],"error":"nonpositive interval"},
+    {"name":"missing-stop","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["short","b","2"]]],"error":"missing column"},
+    {"name":"fractional-minute","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["fraction","a","0.5","4"]]],"error":"invalid integer"},
+    {"name":"whitespace-minute","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["space","a","0","4 "]]],"error":"invalid integer"},
+    {"name":"overflow-positive-end","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["overflow","b","0","9223372036854775808"]]],"error":"Could not convert"},
+    {"name":"overflow-negative-start","parameters":{"key":1,"start":2,"stop":3},"rows":[[50,["A","a","-2","2","active"]],[41,["overflow","b","-9223372036854775809","0"]]],"error":"Could not convert"}
+  ],
+  "controls":[
+    {"name":"arrivals-before-departures","witness":"saved-interleaved-endpoints","alternative":"arrivals_first"},
+    {"name":"lexical-minute-order","witness":"saved-interleaved-endpoints","alternative":"lexical_minute"},
+    {"name":"source-position-breaks-encounter-ties","witness":"saved-interleaved-endpoints","alternative":"position_ties"}
+  ],
+  "ordinary":[
+    {"name":"saved-endpoint-selector","parameters":{"key":1,"start":2,"stop":3},"fields":"pos,0,1,2",
+     "cases":[
+       {"name":"numeric-order-and-tied-departures","input":"l\tb\t+002\t4\tactive\nA\ta\t-2\t2\tactive\nB\ta\t2\t10\tactive\nC\ta\t2\t8\tactive\nD\ta\t-5\t02\tactive\nE\ta\t-0\t+2\tactive\nF\ta\t10\t12\tactive\nG\ta\t2\t3\tactive\n","output":"5\ta\t-5\t1\n2\ta\t-2\t1\n6\ta\t0\t1\n2\ta\t2\t-1\n5\ta\t2\t-1\n6\ta\t2\t-1\n3\ta\t2\t1\n4\ta\t2\t1\n8\ta\t2\t1\n8\ta\t3\t-1\n4\ta\t8\t-1\n3\ta\t10\t-1\n7\ta\t10\t1\n7\ta\t12\t-1\n1\tb\t2\t1\n1\tb\t4\t-1\n"},
+       {"name":"signed-boundaries-with-canonical-zero","input":"hi\tb\t0\t9223372036854775807\nlo\tb\t-9223372036854775808\t-0\nall\ta\t-9223372036854775808\t9223372036854775807\n","output":"3\ta\t-9223372036854775808\t1\n3\ta\t9223372036854775807\t-1\n2\tb\t-9223372036854775808\t1\n2\tb\t0\t-1\n1\tb\t0\t1\n1\tb\t9223372036854775807\t-1\n"},
+       {"name":"empty","input":"","output":""},
+       {"name":"same-start-and-stop-after-valid","input":"A\ta\t-2\t2\tactive\nbad\ta\t-0\t+0\n","error":true},
+       {"name":"inverted-interval-after-valid","input":"A\ta\t-2\t2\tactive\nbad\tb\t9\t2\n","error":true},
+       {"name":"malformed-start-after-valid","input":"A\ta\t-2\t2\tactive\nbad\ta\t2.5\t5\n","error":true},
+       {"name":"overflowed-stop-after-valid","input":"A\ta\t-2\t2\tactive\nbad\ta\t1\t9223372036854775808\n","error":true}
+     ]},
+    {"name":"shifted-endpoint-selector","parameters":{"key":0,"start":2,"stop":1},"fields":"pos,0,1,2",
+     "cases":[
+       {"name":"duplicate-intervals-keep-both-events","input":"k\t3\t1\nk\t5\t3\nk\t3\t1\na\t9\t-1\n","output":"4\ta\t-1\t1\n4\ta\t9\t-1\n1\tk\t1\t1\n3\tk\t1\t1\n1\tk\t3\t-1\n3\tk\t3\t-1\n2\tk\t3\t1\n2\tk\t5\t-1\n"},
+       {"name":"empty","input":"","output":""},
+       {"name":"missing-start-after-valid","input":"k\t3\t1\nshort\t4\n","error":true},
+       {"name":"nonpositive-after-valid","input":"k\t3\t1\nbad\t2\t2\n","error":true}
+     ]}
+  ]
+}

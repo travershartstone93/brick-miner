@@ -221,6 +221,31 @@
       "environment": "miner_linux_corpus",
       "evidence": {"baseline":{"path":"v5-uri-reader-XXLemjgN/stage/manifest.json","sha256":"d12d288ae54c51a2efbd301b4903b11565dd4052de6e4a18068d5261e42ff0ae"}},
       "availability": "available"
+    },
+    {
+      "id": "miner.detached_row.interval_endpoints",
+      "revision": 1,
+      "owner": "brick-miner",
+      "runner": "miner.detached_row",
+      "suite": "development",
+      "milestones": ["H1b"],
+      "obligations": [],
+      "inputs": {
+        "qualification": "interval_endpoints",
+        "parent": {"path":"v5-queue-XXH5XMi9/stage/package/manifest.json","sha256":"d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63"},
+        "source_registry": {"path":"v5-interval-endpoints-input-0EOnCur6/sources.json","sha256":"65b8402c2a9d9032d843be6ec0b4214fe4141b84bb34779b2b1fa6a4f0f54bd3"},
+        "fixtures": {
+          "spec.json": "89d7eb653be818b47c89e89b48278862259c3baa5f8ed8170682caed2299cc8d",
+          "client.cpp": "f79fa01ba428715e40dc3e35571c0cb87cd6d3374709f9ff5f39fcaa67346084",
+          "annotation.json": "7cb1b6a5970e0513b555e95ceaa312a81ec5ec5fd21f3f6d24513d49de107f04"
+        }
+      },
+      "oracle": {"id":"miner.detached_row.frozen_observations","scope":"public_development"},
+      "budget": {"wall_ms":300000,"max_output_bytes":1048576},
+      "expected": "pass_verified",
+      "environment": "miner_linux_corpus",
+      "evidence": {"baseline":{"path":"v5-uri-reader-XXaZR37G/stage/manifest.json","sha256":"b5f97aeee513c2c7bcd587d7a7a43921af933214b24aeb1fbe59cff916f8737d"}},
+      "availability": "available"
     }
   ]
 }

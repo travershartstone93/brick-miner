@@ -1132,14 +1132,17 @@ Path qualify_detached_row(const std::string &target, const Path &package,
       "Detached half-open overlap, directional touches and proper containment fixtures.",
       "Key isolation, pair orientation and order, signed endpoints, and left source positions.",
       "pairs", "calls_per_interval_set", "interval_pair_relations", "analytics"};
-  if (target == first_matching.operation)
-    return qualify_rows(package, pin, registry, registry_pin, first_matching, work);
-  if (target == conditional.operation)
-    return qualify_rows(package, pin, registry, registry_pin, conditional, work);
-  if (target == graph.operation)
-    return qualify_rows(package, pin, registry, registry_pin, graph, work);
-  check(target == intervals.operation, "Unknown registered detached-row qualification");
-  return qualify_rows(package, pin, registry, registry_pin, intervals, work);
+  static const RowScope endpoints{
+      "interval_endpoints", "retained-interval-endpoints", "interval-endpoints",
+      "rows", "src/execution/operator/projection/physical_unnest.cpp",
+      array({"key", "start", "stop"}),
+      "Detached endpoint expansion with signed minute and half-open event ordering.",
+      "Canonical minutes, departure precedence, stable ties, and original positions.",
+      "events", "calls_per_interval_set", "ordered_interval_endpoints", "sequences"};
+  for (const auto *scope : {&first_matching, &conditional, &graph, &intervals, &endpoints})
+    if (target == scope->operation)
+      return qualify_rows(package, pin, registry, registry_pin, *scope, work);
+  throw std::runtime_error("Unknown registered detached-row qualification");
 }
 
 Path qualify_first_matching_field(const Path &package, const std::string &pin,
