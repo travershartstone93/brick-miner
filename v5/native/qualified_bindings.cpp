@@ -115,6 +115,27 @@ void check_lexical_shard(const Path &package, const J &records) {
   }
   check(document_count == records.size(), "Qualified index document count differs from binding count");
 }
+
+J check_lexical_hits(const Path &package, const Path &reader, const Path &reference,
+                     const J &records) {
+  const auto &cross = load(package / "cross-check.json");
+  const auto library = reference / "libunllm_search.a";
+  check(digest(library) == cross["query_library"].asString(),
+        "Qualified view requires the parent Tantivy reader library");
+  run({"c++", "-std=c++17", v5_root() / "fixtures/tantivy-query.cpp",
+       library, "-ldl", "-lpthread", "-lm", "-o", reader});
+  auto hits = array();
+  for (const auto &entry : records) {
+    const auto id = std::to_string(hits.size() + 1);
+    const auto name = entry["binding"]["key"]["binding_id"].asString();
+    check(run({reader, package / lexical / "tantivy", name, id}) == id + "\n",
+          "Qualified Tantivy document was not retrievable: " + name);
+    hits.append(object({{"binding", name}, {"pid", id}}));
+  }
+  const auto proof = object({{"lexical_hits", hits}, {"tantivy_reader_sha256", digest(reader)}});
+  fs::remove(reader);
+  return proof;
+}
 } // namespace
 
 J qualified_binding_interface() {
@@ -229,22 +250,9 @@ J build_qualified_projections(const Path &package, const Path &scratch, const J 
   const auto reference = tantivy_reference(), reader = scratch / "qualified-query";
   const auto cross = load(package / "cross-check.json");
   const auto indexer_pin = digest(reference / "unllm_index");
-  check(indexer_pin == cross["tantivy_binary"].asString() &&
-            digest(reference / "libunllm_search.a") == cross["query_library"].asString(),
-        "Qualified view requires the parent Tantivy tools");
+  check(indexer_pin == cross["tantivy_binary"].asString(), "Qualified view requires the parent Tantivy indexer");
   run({"env", "-u", "HOME", reference / "unllm_index", package / lexical, "--threads", "1", "--heap-mb", "32"});
-  run({"c++", "-std=c++17", v5_root() / "fixtures/tantivy-query.cpp",
-       reference / "libunllm_search.a", "-ldl", "-lpthread", "-lm", "-o", reader});
-  auto hits = array();
-  for (const auto &entry : records) {
-    const auto id = std::to_string(hits.size() + 1);
-    const auto name = entry["binding"]["key"]["binding_id"].asString();
-    check(run({reader, package / lexical / "tantivy", name, id}) == id + "\n",
-          "Qualified Tantivy document was not retrievable: " + name);
-    hits.append(object({{"binding", name}, {"pid", id}}));
-  }
-  const auto reader_pin = digest(reader);
-  fs::remove(reader);
+  auto proof = check_lexical_hits(package, reader, reference, records);
   fs::create_directory(package / facts);
   fs::copy_file(v5_root() / "qualified-binding-rules.dl", package / rules);
   check(digest(package / rules) == rules_pin, "Qualified binding rules differ from version 1");
@@ -253,9 +261,33 @@ J build_qualified_projections(const Path &package, const Path &scratch, const J 
       save(package / facts / name, join(lines, "\n") + "\n");
   const auto souffle = main_repo / ".deps/bin/souffle";
   run({souffle, "-F", package / facts, "-D", package / facts, package / rules});
-  return object({{"lexical_hits", hits}, {"tantivy_reader_sha256", reader_pin},
-                 {"tantivy_indexer_sha256", indexer_pin},
-                 {"souffle_launcher_sha256", digest(souffle)}});
+  proof["tantivy_indexer_sha256"] = indexer_pin;
+  proof["souffle_launcher_sha256"] = digest(souffle);
+  return proof;
+}
+
+J review_qualified_projections(const Path &package, const Path &scratch) {
+  const auto document = load(package / qualified_records);
+  const auto &records = document["records"];
+  verify_exact_binding_table(package / database, binding_rows(records));
+  check_lexical_shard(package, records);
+  auto proof = check_lexical_hits(package, scratch / "qualified-query", tantivy_reference(), records);
+  const auto deduced = scratch / "qualified-deduced";
+  fs::create_directory(deduced);
+  const auto souffle = main_repo / ".deps/bin/souffle";
+  run({souffle, "-F", package / facts, "-D", deduced, package / rules});
+  auto output = object();
+  for (const auto &[name, lines] : relations(records)) {
+    if (!name.ends_with(".csv"))
+      continue;
+    check(lines == lines_of(deduced / name), "Fresh qualified relation differs: " + name);
+    output[name] = sha(join(lines, "\n") + "\n");
+  }
+  proof["records"] = records;
+  proof["records_sha256"] = digest(package / qualified_records);
+  proof["souffle_relations_sha256"] = output;
+  proof["souffle_launcher_sha256"] = digest(souffle);
+  return proof;
 }
 
 J verify_qualified_bindings(const Path &package, const J &manifest) {

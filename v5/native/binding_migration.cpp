@@ -275,10 +275,18 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
     pending_imports.emplace(item["binding"]["logical_id"].asString(), item);
   const auto work = fresh_run("v5-staged-binding-preflight");
   auto projections = review_projected_contracts(package, work);
+  const bool has_qualified = manifest["interfaces"].isMember("qualified_bindings");
+  const auto qualified = has_qualified ? review_qualified_projections(package, work) : J{};
+  std::map<std::string, J> pending_qualified;
+  if (has_qualified)
+    for (const auto &entry : qualified["records"])
+      check(pending_qualified.emplace(entry["binding"]["logical_id"].asString(), entry).second,
+            "Duplicate qualified binding identity");
   const auto active = reconcile_active_bindings(successor ? parent : package,
       successor ? imported["parent_sha256"].asString() : pin, registry, registry_pin);
 
   std::map<std::string, Json::ArrayIndex> positions;
+  std::set<std::string> capability_ids, qualified_capability_ids;
   auto &entries = projections["entries"];
   for (Json::ArrayIndex i = 0; i < entries.size(); ++i) {
     auto &entry = entries[i];
@@ -287,13 +295,17 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
       continue;
     }
     entry["scope"] = "regular-stage-only";
-    check(positions.emplace(entry["binding"]["logical_id"].asString(), i).second,
-          "Duplicate staged binding identity");
+    const auto logical_id = entry["binding"]["logical_id"].asString();
+    check(!pending_qualified.contains(logical_id) && positions.emplace(logical_id, i).second,
+          "Overlapping or duplicate staged binding identity");
+    capability_ids.insert(entry["capability_id"].asString());
   }
 
   auto dispositions = array();
   auto counts = object({{"regular-stage-active", 0}, {"detached-evidence-only", 0},
                         {"earlier-parent-evidence", 0}, {"pending-qualification", 0}});
+  if (has_qualified)
+    counts["qualified-opt-in"] = 0;
   for (const auto &row : active["active_bindings"]) {
     const auto &binding = row["binding"];
     const auto found = positions.find(binding["logical_id"].asString());
@@ -302,6 +314,7 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
                         {"source_disposition", status}, {"evidence", row["evidence"]}});
     std::string verdict, reason;
     const auto pending = pending_imports.find(binding["logical_id"].asString());
+    const auto exact = pending_qualified.find(binding["logical_id"].asString());
     if (pending != pending_imports.end()) {
       const auto &import = pending->second;
       check(status == current_scope && found != positions.end() &&
@@ -314,6 +327,20 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
       entries[found->second]["scope"] = verdict;
       item["projected_contract_sha256"] = import["projected_contract_sha256"];
       pending_imports.erase(pending);
+    } else if (exact != pending_qualified.end()) {
+      const auto &entry = exact->second;
+      auto identity = entry["binding"];
+      const auto contract = identity["contract_sha256"];
+      identity.removeMember("contract_sha256");
+      identity.removeMember("qualification");
+      check(status == current_scope && found == positions.end() && identity == binding &&
+                contract == row["evidence"]["contract_sha256"] &&
+                entry["manifest_sha256"] == row["evidence"]["manifest_sha256"],
+            "Opt-in projection differs from its active binding or evidence");
+      verdict = "qualified-opt-in";
+      item["projected_contract_sha256"] = contract;
+      qualified_capability_ids.insert(binding["effect"].asString());
+      pending_qualified.erase(exact);
     } else if (status == "isolated-stage") {
       check(found != positions.end(), "Qualified active binding is absent from candidate projections");
       auto &entry = entries[found->second];
@@ -342,7 +369,8 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
     counts[verdict] = counts[verdict].asUInt() + 1;
     dispositions.append(item);
   }
-  check(pending_imports.empty(), "Missing imported binding in active reconciliation");
+  check(pending_imports.empty() && pending_qualified.empty(),
+        "Missing imported or opt-in binding in active reconciliation");
 
   auto fields = object({{"schema", "unllm.h1b-staged-review/1"},
                               {"package_sha256", pin}, {"active_manifest_sha256", base_hash},
@@ -358,6 +386,23 @@ Path review_staged_bindings(const Path &package, const std::string &pin,
         ? "Exact successor and reconciled active row bindings. The pinned retained batch is included in all three projections."
         : "Exact successor and reconciled active row bindings. The pinned retained import is included in all three projections.";
   }
+  if (has_qualified) {
+    const auto compatibility_capabilities = capability_ids.size();
+    capability_ids.insert(qualified_capability_ids.begin(), qualified_capability_ids.end());
+    const auto rows = positions.size();
+    const auto opt_in_rows = qualified["records"].size();
+    fields["qualified_projections"] = qualified;
+    fields["staged_coverage"] = object({
+        {"compatibility_row_bindings", Json::UInt64(rows)},
+        {"opt_in_row_bindings", opt_in_rows},
+        {"total_row_bindings", Json::UInt64(rows + opt_in_rows)},
+        {"library_classes", Json::UInt64(entries.size() - rows)},
+        {"compatibility_capability_ids", Json::UInt64(compatibility_capabilities)},
+        {"opt_in_capability_ids", Json::UInt64(qualified_capability_ids.size())},
+        {"distinct_row_capability_ids", Json::UInt64(capability_ids.size())}});
+    fields["scope"] = "Reconciled active row bindings across compatibility and opt-in views. "
+                      "Each logical binding is counted once.";
+  }
   write(work / ".receipt.json", fields);
   const auto out = work / "receipt.json";
   fs::rename(work / ".receipt.json", out);
@@ -369,6 +414,7 @@ struct ReviewedInput {
   Path archive;
   J evidence;
   std::string destination;
+  J binding;
 };
 
 J reviewed_import_members(const J &batches, const std::string &selection) {
@@ -393,10 +439,13 @@ ReviewedInput reviewed_input(const J &member, const J &registrations, const J &a
                              const Path &registry, const std::string &registry_pin, bool batch) {
   const auto target = member["binding_id"].asString();
   J selected;
-  for (const auto &row : active["active_bindings"]) {
+  const auto &rows = active.isMember("active_dispositions") ? active["active_dispositions"]
+                                                            : active["active_bindings"];
+  for (const auto &row : rows) {
     if (row["binding"]["key"]["binding_id"].asString() != target)
       continue;
-    check(selected.isNull() && row["disposition"] == current_scope,
+    check(selected.isNull() && row.get("source_disposition", row["disposition"]) == current_scope &&
+              (!row.isMember("verdict") || row["verdict"] == "detached-evidence-only"),
           "Staged import requires unique current-parent detached evidence: " + target);
     selected = row;
   }
@@ -428,9 +477,83 @@ ReviewedInput reviewed_input(const J &member, const J &registrations, const J &a
     for (const auto *key : {"target", "route", "source", "callable", "tests"})
       check(source["job"][key] == job[key], "Detached source job differs in " + std::string(key) + ": " + target);
   }
-  return {original, evidence, batch ? retained_import_path(selected["binding"]) : retained_import_archive};
+  return {original, evidence, batch ? retained_import_path(selected["binding"]) : retained_import_archive,
+          selected["binding"]};
 }
 } // namespace
+
+Path prepare_qualified_batch(const Path &package, const std::string &pin,
+                             const Path &regular, const Path &registry,
+                             const std::string &registry_pin, const std::string &selection) {
+  const auto registry_bytes = bytes(registry);
+  check(sha(registry_bytes) == registry_pin, "Qualified batch review registry changed");
+  const auto registrations = parse(registry_bytes);
+  const auto members = reviewed_import_members(registrations["qualified_review_batches"], selection);
+  const auto review = review_staged_bindings(package, pin, registry, registry_pin, regular);
+  const auto ledger = load(review);
+  check(ledger.isMember("qualified_projections"), "Qualified batch requires a reconciled opt-in stage");
+  const auto schema = load(package / "contract.schema.json");
+  const auto raw_rows = load(package / "bundle/providers/contracts.json")["providers"];
+  auto candidates = array();
+  std::set<std::string> selected;
+  for (const auto &member : members) {
+    const auto input = reviewed_input(member, registrations, ledger, registry, registry_pin, true);
+    const auto &key = input.binding["key"];
+    const auto name = key["binding_id"].asString();
+    check(selected.insert(name).second, "Duplicate qualified batch member: " + name);
+    const auto proof = load(input.archive / "source.json");
+    const auto &raw = proof["binding"];
+    const auto contract = load(input.archive / "contract.json");
+    validate(contract, schema);
+    const auto &iface = contract["interface"], &source = contract["source"];
+    const auto source_pin = digest(input.archive / "sources.json");
+    const auto original = approved_source_entry(load(input.archive / "sources.json"), source["id"]);
+    const auto approval = approved_source_entry(registrations, source["id"]);
+    check(approval == original && source["source_registry_sha256"].asString() == source_pin &&
+              source["revision"] == original["revision"] && source["archive_sha256"] == original["sha256"] &&
+              proof["source_id"] == source["id"],
+          "Qualified batch source approval differs from its evidence: " + name);
+    check(std::count(raw_rows.begin(), raw_rows.end(), raw) == 1 &&
+              raw["effect"].isString() && raw["effect"] == contract["capability_id"] &&
+              (raw["args"].isNull() || raw["args"] == array()) && !raw.isMember("when") &&
+              iface["parameters"] == object() && iface["structural_input"] == key["from"] &&
+              iface["structural_output"] == key["to"] && iface["callable"] == input.binding["call"] &&
+              contract["provider_id"] == key["component_id"] &&
+              source["implementation_sha256"] == input.binding["header_sha256"],
+          "Qualified batch member differs from the approved parameter-free binding: " + name);
+    const auto integration = load(input.archive / "integration.json");
+    const auto &ordinary = integration["staged"];
+    const auto &chain = ordinary["chain"];
+    check(chain.isArray() && std::count(chain.begin(), chain.end(), J(name)) == 1 &&
+              ordinary["cases"].isArray() && !ordinary["cases"].empty() &&
+              !ordinary["program_sha256"].asString().empty(),
+          "Qualified batch lacks a pinned ordinary replay: " + name);
+    auto companions = array();
+    for (const auto &step : chain) {
+      if (step == key["binding_id"])
+        continue;
+      const auto &dispositions = ledger["active_dispositions"];
+      const auto match = std::find_if(dispositions.begin(), dispositions.end(), [&](const auto &row) {
+        return row["binding"]["key"]["binding_id"] == step;
+      });
+      check(match != dispositions.end(), "Ordinary replay companion is absent from the active ledger");
+      companions.append(object({{"binding", (*match)["binding"]["key"]}, {"verdict", (*match)["verdict"]},
+                                {"evidence", (*match)["evidence"]}}));
+    }
+    candidates.append(object({{"binding", input.binding}, {"evidence", input.evidence},
+        {"source_registry_sha256", source_pin}, {"preconditions", contract["claims"]["preconditions"]},
+        {"ordinary", object({{"chain", chain}, {"program_sha256", ordinary["program_sha256"]},
+                             {"case_count", ordinary["cases"].size()}, {"companions", companions}})}}));
+  }
+  const auto work = fresh_run("v5-qualified-batch-review"), out = work / "receipt.json";
+  write(work / ".receipt.json", object({{"schema", "unllm.qualified-batch-review/1"},
+      {"selection", selection}, {"package_sha256", pin}, {"registry_sha256", registry_pin},
+      {"combined_review_sha256", digest(review)}, {"candidates", candidates},
+      {"scope", "Verified detached evidence ready for exact-binding staging review. "
+                "Companion bindings carry their existing dispositions."}, {"activation_performed", false}}));
+  fs::rename(work / ".receipt.json", out);
+  return out;
+}
 
 Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
                              const Path &registry, const std::string &registry_pin,

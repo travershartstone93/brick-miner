@@ -2227,3 +2227,34 @@ The sealed manifest `2d98998b2e43daa5bf3e7a34ded353d73b85f1f4426b17102a01d841740
 The candidate stays in private staging. The language, capability-gap and XML-domain checks passed. Main independently verified the 108 exact lookup trials, the three live projections, all 40 archived ordinary checks, and all 12 surviving plans after exact removals. The compatibility reconciliation still reports its 22 row contracts and one class. The clean repeat rebuilt the qualified views from frozen inputs. Interrupted or incremental recovery of the new interface remains open.
 
 Next, reconcile both views in the migration ledger and prepare a registry-driven cross-family batch from `named_sets`, `object_keys`, `schedule` and `reverse_groups`. Their four current-parent receipts join to approved source entries and carry no selector or alias condition. The batch needs to preserve the existing JSON root and graph prerequisites, the exact layers specialization, and the writer's separately recorded scope. The archive-specific admission rules still limit the current opt-in view to the four verified listing bindings.
+
+### H1b combined binding reconciliation and cross-family batch preparation
+
+The existing staged-review command now rechecks the qualified archive view alongside the compatibility view. It verifies exact SQLite rows, queries every archived binding's Tantivy document, and reruns Soufflé from the sealed facts. The two views join the active ledger by logical binding, raw revision, and contract and evidence hashes. An overlap or a missing active identity stops reconciliation. On `2d98998b`, 23 of 105 active rows are projected, 54 remain detached and 28 await qualification. The staged union has 22 compatibility and four opt-in row bindings, representing 24 distinct row capability IDs and one separately counted class. The four TAR and ZIP bindings contribute two capability IDs. [Combined review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXpVT11b/receipt.json) · [Independent archive controls](../../unllm-upgrade/docs/evidence/v5-harness/t8-h1b-archive-catalog.json)
+
+The registry's `structured-io-and-graph` selection verified four next candidates against their exact current-parent receipts, approved direct jobs and matching original source registry entries. It records each precondition, the archived ordinary chain and the companion dispositions. The counts below are archived case counts. The preparation makes these four eligible for staged review and leaves their current admission unchanged.
+
+| Candidate | Archived ordinary chain | Cases |
+| --- | --- | ---: |
+| `named_sets` | `named_sets → write_named_sets` | 40 |
+| `object_keys` | `object_keys → write_texts` | 24 |
+| `schedule` | `read_named_sets → schedule → write_nested_lists` | 26 |
+| `reverse_groups` | `read_nested_lists → reverse_groups → write_nested_lists` | 20 |
+
+The receipt preserves the JSON object and graph prerequisites as declared claims and retains the layers specialization. The `write_texts` companion remains detached with its per-record UTF-8 and byte-bound conditions. [Prepared batch](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-batch-review-XXsYdXYj/receipt.json)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-queue-XX3VuH1F/stage/package"
+base="$r/v5-queue-XXH5XMi9/stage/package"
+pin=2d98998b2e43daa5bf3e7a34ded353d73b85f1f4426b17102a01d841740f5b88
+reg=$(sha256sum v5/sources.json | cut -d ' ' -f1)
+.build/v5-inventory --review-staged-bindings "$p" "$pin" \
+  --source-registry v5/sources.json "$reg" --parent "$base"
+.build/v5-inventory --prepare-qualified-batch structured-io-and-graph "$p" "$pin" "$base" \
+  --source-registry v5/sources.json "$reg"
+~~~
+
+Clean repeats reproduced the combined receipt `582506666c3ee403f29d74ceb030a831be428c14d72744b92051b7a9d1a907ca` and batch receipt `6d0b8604cb4a58849f4be62c3d7fcd7df351275d21b5b31872162bde433499cd` byte for byte. The prior directory review also reproduced. A projected archive row, a changed source approval, and a repeated batch member were refused. Language, capability-gap and XML-domain checks passed. [Regression and refusal receipts](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-combined-binding-review-OHyepWcd)
