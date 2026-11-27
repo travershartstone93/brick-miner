@@ -128,10 +128,8 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
   return observation;
 }
 
-J emit_json_file_suite(const Path &work, const Path &catalog, const std::string &name,
-                       const J &spec, const J &chain, const J &tests) {
-  const auto dir = work / name, exe = work / ".test-programs" / name;
-  const auto provider = complete_file_plan(catalog, dir, spec, chain);
+J run_planned_json_file_suite(const Path &dir, const Path &exe, const J &provider,
+                              const J &chain, const J &tests) {
   build_emission(provider, dir, exe, "g++-15");
   auto cases = array();
   for (const auto &test : tests)
@@ -142,6 +140,13 @@ J emit_json_file_suite(const Path &work, const Path &catalog, const std::string 
                                       test, JsonFileProbe::emitted, existing));
   return object({{"chain", chain}, {"program_sha256", digest(exe)},
                  {"emission_sha256", digest(dir / "component.hpp")}, {"cases", cases}});
+}
+
+J emit_json_file_suite(const Path &work, const Path &catalog, const std::string &name,
+                       const J &spec, const J &chain, const J &tests) {
+  const auto dir = work / name, exe = work / ".test-programs" / name;
+  const auto provider = complete_file_plan(catalog, dir, spec, chain);
+  return run_planned_json_file_suite(dir, exe, provider, chain, tests);
 }
 
 void make_directory_case(const Path &dir, const J &fixture) {

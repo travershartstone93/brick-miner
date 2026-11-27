@@ -85,6 +85,11 @@ miner::J observe_json_file(const miner::Path &exe, const miner::Path &dir,
 miner::J emit_json_file_suite(const miner::Path &work, const miner::Path &catalog,
                                const std::string &name, const miner::J &spec,
                                const miner::J &chain, const miner::J &tests);
+miner::J run_planned_json_file_suite(const miner::Path &directory, const miner::Path &executable,
+                                     const miner::J &provider, const miner::J &chain, const miner::J &tests);
+miner::J archive_file_value_cases(const miner::Path &archive, const miner::Path &work);
+miner::Path replay_file_values(const miner::Path &package, const std::string &pin,
+                              const miner::Path &regular);
 void make_directory_case(const miner::Path &dir, const miner::J &fixture);
 miner::J observe_directory_cases(const miner::Path &exe, const miner::Path &work,
                                  const miner::J &cases);

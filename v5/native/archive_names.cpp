@@ -648,6 +648,37 @@ void qualify_tar_alias(const J &batch, const J &candidate, const Path &out) {
   write(out / "result.json", result);
 }
 
+J archive_file_value_cases(const Path &archive, const Path &work) {
+  const auto spec = load(archive / "spec.json");
+  const bool all_entries = spec.isMember("regular_control_binding");
+  auto normalized = array();
+  for (const auto &test : spec["cases"]) {
+    const auto name = test["name"].asString();
+    check(!name.empty() && Path(name).filename() == name && name != "." && name != "..",
+          "Invalid archived fixture name");
+    const auto dir = work / name;
+    const auto format = test["format"].asString();
+    auto probe = object({{"name", name}});
+    if (format != "missing") {
+      auto input = dir / "input";
+      if (format == "archived-tar")
+        input = project_file(archive, "archive-example.tar");
+      else if (format == "pinned-spelling")
+        spelling_case(dir, load(archive / "archive-spelling.json"), test);
+      else
+        prepare(dir, test);
+      probe["input_hex"] = QByteArray::fromStdString(bytes(input)).toHex().toStdString();
+    }
+    if (test.get("error", false).asBool())
+      probe["error"] = "runtime_error";
+    else
+      probe["expected"] = test[all_entries && test.isMember("members") && format != "pinned-spelling"
+                                   ? "members" : "expected"];
+    normalized.append(probe);
+  }
+  return normalized;
+}
+
 Path qualify_archive_names(const Path &package, const std::string &pin,
                            const Path &registry, const std::string &registry_pin) {
   return qualify_zip_listing(package, pin, registry, registry_pin, false);

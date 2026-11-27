@@ -306,6 +306,12 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--replay-file-values") {
+    check(argc == 5, "Expected --replay-file-values PACKAGE SHA256 REGULAR");
+    const auto out = replay_file_values(fs::canonical(argv[2]), argv[3], fs::canonical(argv[4]));
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
   if (action == "--prepare-pending-source-review") {
     check(argc == 13 && std::string_view(argv[7]) == "--source-registry" &&
               std::string_view(argv[10]) == "--git-leads",
@@ -485,6 +491,7 @@ int main(int argc, char **argv) try {
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
+      "--replay-file-values PACKAGE SHA256 REGULAR, "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "

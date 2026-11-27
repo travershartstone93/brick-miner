@@ -2417,3 +2417,21 @@ sha256sum --quiet -c "$f/pins.sha256" || exit 1
 ~~~
 
 Manifest `bb959f7fb3ea6eb263df4400f99102abc95b32aa1ca407e792798828cff82ca1` and all 48 file pins reproduced in a clean directory. The first build took 6.3 seconds and the repeat took 6.7 seconds. Verification rehashed every raw binding, material reference and review record and matched the embedded discovery document to its prior receipt. Rehashed controls refused a swapped Git digest and a duplicate lead. Language, capability-gap, XML-domain and native harness checks passed. All 28 records are review-only. New qualification, target execution and catalog staging were zero. Next, extract a shared qualification path for parameter-free file-to-value readers and exercise it on the already approved `object_keys` and `archive_files_zip` controls. The six pending value leads become eligible for execution after exact source and callable review. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-pending-review-XXDxYu3Y/review/manifest.json) · [Controls and tool pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-review-verify-8HmbjsWN)
+
+### H1b shared file-to-string-sequence qualification replay
+
+The replay discovers parameter-free file-to-`strings` bindings in the verified exact view and reuses their sealed fixtures. The existing archive fixture builder materializes the archived TAR and ZIP cases, including spelling controls, into the same byte-input format as the JSON cases. All input digests are checked against the original ordinary receipt. One C++ client calls each verified reader directly through its exact header and callable. The runner checks the recorded runtime pins separately. Ordinary emission runs after validating the successful direct outputs against the independently scoped `write_texts` contract for UTF-8 and the per-record signed integer bound.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory --replay-file-values \
+  "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6 \
+  "$r/v5-queue-XXH5XMi9/stage/package"
+~~~
+
+The same entry point found all five qualifying bindings. It replayed `object_keys` and the four TAR and ZIP all-member and regular-file bindings, representing three existing capabilities. It passed 44 standalone cases in two fresh processes per case. All 31 successful values satisfied the writer scope. The 88 ordinary executions reproduced five archived emitter and executable hashes and all file verdicts across absent and existing destinations. Each exact removal blocked delivery and preserved all 107 sibling rows. Two same-port substitutions reached the direct value oracle and failed where the all-member result included entries the regular-file operation excludes. Wrong package pins and a compatibility-only package were refused. [Replay receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-replay-XXjnoPd5/receipt.json)
+
+This work adds one reusable direct client and one shared replay path. It reuses the original cases and archive generators without new per-binding code or fixture authoring. Human authoring time remains unmeasured. The first run took 73.9 seconds and the 43.1-second clean repeat produced the same receipt and fixture hashes. Language, capability-gap, XML-domain and native harness regressions passed. The tested scope is the exact staged view and the scoped string writer. New capability yield and catalog stages were zero. The next increment connects prepared source-review inputs to this qualification path with exact authorization checks before execution. The pending review includes five string-value leads and one integer-value lead. Integer delivery requires its own verified writer path, and the fresh H5b screening has zero ready candidates. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-replay-XXmcpwdq/receipt.json) · [Control and tool pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-verify-ggwVylhA/pins.sha256)
