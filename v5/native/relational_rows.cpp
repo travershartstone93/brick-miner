@@ -934,13 +934,28 @@ J review_binding_stage(const Path &package, const std::string &pin,
 }
 
 J review_scoped_json_writer(const Path &package, const std::string &pin,
-                            const J &scope, const J &binding) {
+                            const J &scope) {
+  const auto bundle = package / "bundle";
+  const auto rows = load(bundle / "providers/contracts.json")["providers"];
+  const auto writer = object({{"id", "write_texts"}, {"brick", "j85"}, {"header", "json_sequence.hpp"},
+                              {"call", "unllm::write_json_sequence"}, {"destination_first", true},
+                              {"from", "strings"}, {"to", "out:application/json"}});
+  check(std::count(rows.begin(), rows.end(), writer) == 1, "Unexpected string writer binding");
+  const auto identity = file_binding_identity(writer, bundle);
+  auto exact = identity["key"];
+  exact["binding_sha256"] = identity["binding_sha256"];
+  exact["header_sha256"] = identity["header_sha256"];
   const auto path = project_file(runs, scope["manifest"].asString());
   check(path.filename() == "manifest.json", "Expected a scoped JSON writer manifest");
   const auto stage = path.parent_path();
   const auto manifest = detached_manifest(stage, scope["sha256"].asString(), pin,
                                            "unllm.scoped-file-evidence/1");
-  return json_writer_predecessor(stage, package, manifest, binding, scope["record_scope"]);
+  auto proof = json_writer_predecessor(stage, package, manifest, exact, scope["record_scope"]);
+  const auto runtime = sources()["retained-json-text-writer"]["runtime"]["files"];
+  for (const auto &member : runtime.getMemberNames())
+    check(digest(Path("/") / member) == runtime[member].asString(),
+          "Changed installed string writer dependency: " + member);
+  return proof;
 }
 
 J select_ranked_scope(const Path &package, const std::string &parent,

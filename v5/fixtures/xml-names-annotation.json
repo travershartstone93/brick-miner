@@ -1,0 +1,34 @@
+{
+  "description":"Read XML and list the names of XPath-selected nodes in document order.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A path to an XML file and a text XPath expression selecting a node set.",
+    "semantic_output":"A string sequence containing the name of each selected node or attribute, with empty strings for the tested unnamed nodes.",
+    "parameters":{"xpath":"text"}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","XPath selection"],
+    "application":["XML inspection","schema and report discovery"],
+    "construction_role":["file reader","node-name projection"],
+    "abstraction":["XML and XPath to ordered names"],
+    "implementation_form":["retained C++ using pugixml"],
+    "platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned pugixml runtime","Qt6Core headers for the shared unit"],
+    "resources":["Loads a complete document and sorts a node set before returning names. Resource scaling remains unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable XML document and a valid node-set XPath. The ordinary tests cover NUL-free selectors.","evidence":["source.json","original/providers/structure.hpp"]},
+    "postconditions":{"status":"observed","detail":"Tested selected element and attribute names followed document order. A reversed union returned the same document order, and names of different nodes remained repeated.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tests retained qualified prefixes and emitted empty strings for selected text and CDATA nodes. A direct selector containing NUL stopped at that byte on the pinned runtime.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"The standalone reader preserved the input file tree. Missing, malformed or empty input and invalid XPath failed. Tested emitted read failures preserved both destination states.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"A selector with no matches returned an empty sequence. The tested result contained one value for each selected node, including unnamed nodes.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General guarantees outside the tested selectors and XML documents remain unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"Pinned fixtures provide bounded executable evidence.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"A call locally loads one XML document and discards it before returning.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the path and XPath while returning an owned string vector.","evidence":["original/providers/structure.hpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads with an external writer remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The archived operation declaration and element-selection example identify the retained callable and ordered name sequence.","evidence":["source.json","spec.json"]},
+    "specification_question":{"status":"declared","detail":"Should the report list the names of the XPath-selected nodes in document order?","evidence":["spec.json","integration.json"]}
+  }
+}

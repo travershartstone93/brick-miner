@@ -97,6 +97,8 @@ miner::Path qualify_xml_attributes(const miner::Path &package, const std::string
                                     const std::string &registry_pin);
 miner::Path qualify_xml_text(const miner::Path &package, const std::string &pin,
                               const miner::Path &registry, const std::string &registry_pin);
+miner::Path qualify_xml_names(const miner::Path &package, const std::string &pin,
+                               const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_text_column(const miner::Path &package, const std::string &pin,
                                  const miner::Path &registry,
                                  const std::string &registry_pin);
@@ -155,7 +157,8 @@ miner::J review_ranked_stages(const miner::Path &package, const std::string &pin
 miner::J review_binding_stage(const miner::Path &package, const std::string &pin,
                               const miner::J &scope, const miner::J &binding);
 miner::J review_scoped_json_writer(const miner::Path &package, const std::string &pin,
-                                   const miner::J &scope, const miner::J &binding);
+                                   const miner::J &scope);
+void verify_scoped_json_records(const miner::J &records, const miner::J &writer);
 miner::J review_read_alias(const miner::Path &package, const std::string &pin,
                             const miner::J &alias, const miner::J &raw);
 miner::Path qualify_named_sets_alias(const miner::Path &package, const std::string &pin,

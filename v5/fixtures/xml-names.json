@@ -1,0 +1,24 @@
+{
+  "binding":{"component_id":"x05","binding_id":"xml_names","from":"in:application/xml","to":"strings"},
+  "cases":[
+    {"name":"archived-example","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["a","a"]},
+    {"name":"reversed-union-document-order","xpath":"/root/b | /root/a","input":"<root><a/><b/><a/></root>","expected":["a","b","a"]},
+    {"name":"attribute-selection","xpath":"/root/a/@*","input":"<root><a z=\"value\" a=\"another\"/><a a=\"last\"/></root>","expected":["z","a","a"]},
+    {"name":"qualified-elements-and-attributes","xpath":"//*[local-name()='leaf'] | //@*[local-name()='id']","input":"<root xmlns:p=\"urn:v5\"><p:leaf p:id=\"1\"/><p:leaf id=\"2\"/><leaf p:id=\"3\"/></root>","expected":["p:leaf","p:id","p:leaf","id","leaf","p:id"]},
+    {"name":"unnamed-text-and-cdata","xpath":"/root/node()","input":"<root>leading<a/><![CDATA[tail]]></root>","expected":["","a",""]},
+    {"name":"no-match","xpath":"/root/absent","input":"<root><a x=\"1\">first</a></root>","expected":[]},
+    {"name":"selector-byte-after-nul","xpath":"/root/a\u0000[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["a","a"],"direct_only":true},
+    {"name":"missing-xml","xpath":"/root/a","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"unclosed-element","xpath":"/root/a","input":"<root><a>malformed</root>","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"empty-xml","xpath":"/root/a","input":"","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"malformed-xpath","xpath":"/root/a[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception"},
+    {"name":"scalar-xpath","xpath":"count(/root/a)","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception","direct_only":true}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-xpath","parameters":{}},
+    {"name":"numeric-xpath","parameters":{"xpath":42}},
+    {"name":"wrong-field","parameters":{"selector":"/root/a"}}
+  ],
+  "text_sibling":{"name":"same-selection-text","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["first","next"]},
+  "attributes_sibling":{"name":"same-selection-attributes","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["x","y","x"]}
+}

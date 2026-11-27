@@ -7,11 +7,16 @@
 
 namespace v5 {
 namespace {
+struct XmlSibling {
+  std::string operation, component, fixture;
+};
+
 struct XmlReader {
   std::string operation, component, fixture, request;
   std::string saved_output, saved_writer, witness, result_field;
-  std::string sibling, sibling_component, sibling_case;
+  std::vector<XmlSibling> siblings;
   Json::ArrayIndex role_count;
+  std::string qualification;
 };
 
 J pinned(const J &ref) {
@@ -79,18 +84,29 @@ J ordinary_xml(const Path &work, const Path &bundle, const J &binding, const J &
     invalid_parameters.append(object({{"name", name}, {"errors", rejected["interpretation_errors"]}}));
   }
   const auto rows = load(cut / "providers/contracts.json")["providers"];
-  const auto sibling = select_binding(rows, reader.sibling, reader.sibling_component,
-                                      "in:application/xml", "strings");
-  check(sibling["header"] == binding["header"] && sibling["id"].asString() == reader.sibling &&
-            sibling["call"].asString() == "bricks::" + reader.sibling,
-        "Wrong remaining XML reader");
-  const auto &value_test = fixture[reader.sibling_case];
-  const auto values = emit_json_file_suite(work, cut, "remaining-" + replace(reader.sibling, "_", "-"),
-      goal(reader.sibling, object({{"xpath", value_test["xpath"]}})),
-      array({reader.sibling, "write_texts"}), array({value_test}));
-  return object({{"trials", trials}, {"invalid_parameters", invalid_parameters},
-                 {"removed_bundle_sha256", digest(cut / "SHA256SUMS")},
-                 {"remaining_" + reader.sibling, values}});
+  auto receipt = object({{"trials", trials}, {"invalid_parameters", invalid_parameters},
+                          {"removed_bundle_sha256", digest(cut / "SHA256SUMS")}});
+  for (const auto &control : reader.siblings) {
+    const auto sibling = select_binding(rows, control.operation, control.component,
+                                        "in:application/xml", "strings");
+    check(sibling["header"] == binding["header"] && sibling["id"] == control.operation &&
+              sibling["call"] == "bricks::" + control.operation, "Wrong remaining XML reader");
+    const auto &test = fixture[control.fixture];
+    receipt["remaining_" + control.operation] = emit_json_file_suite(
+        work, cut, "remaining-" + replace(control.operation, "_", "-"),
+        goal(control.operation, object({{"xpath", test["xpath"]}})),
+        array({control.operation, "write_texts"}), array({test}));
+  }
+  return receipt;
+}
+
+J fixed_xml_context(const Path &package, const std::string &pin, const J &job) {
+  const auto preflight = pinned(job["preflight"]);
+  const auto &provider = preflight["providers"][0u];
+  check(preflight["providers"].size() == 1 && provider["status"] == "complete" &&
+            provider["typed_gaps"].empty(), "Pinned XML planner preflight is incomplete");
+  return object({{"writer", review_scoped_json_writer(package, pin, job["writer"])},
+                 {"emission_sha256", sha(provider["source"].asString())}});
 }
 
 J stable_unique(const J &input) {
@@ -176,6 +192,7 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
                          const XmlReader &reader) {
   verify(package, pin);
   const auto &operation = reader.operation;
+  const bool saved = !reader.request.empty();
   const auto src = sources()["retained-nested-lists"];
   const auto job = retained_binding_job(registry, operation, registry_pin);
   check(src["approval"] == "local-pilot" && src["method"] == "reviewed-local-git-archive" &&
@@ -193,11 +210,11 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
   const auto ledger = pinned(job["priority"]);
   const auto &selected = ledger["needs_evidence_with_saved_interpretation_use"][0u];
   const auto &rows = ledger["active_bindings"];
+  const auto &revision = saved ? selected["ledger_revision"] : job["priority"]["ledger_revision"];
   const auto ranked = std::find_if(rows.begin(), rows.end(), [&](const J &entry) {
-    return entry["ledger_revision"] == selected["ledger_revision"];
+    return entry["ledger_revision"] == revision;
   });
-  check(ledger["catalog_sha256"] == pin && selected["binding"] == record["key"] &&
-            selected["requests"] == array({reader.request}) && ranked != rows.end() &&
+  check(ledger["catalog_sha256"] == pin && revision.isString() && ranked != rows.end() &&
             (*ranked)["disposition"] == "pending-qualification" &&
             (*ranked)["binding"]["key"] == record["key"] &&
             (*ranked)["binding"]["binding_sha256"] == record["binding_sha256"] &&
@@ -206,6 +223,13 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
             binding["args"] == array({"xpath"}) &&
             defs["outcomes"][operation]["parameters"] == object({{"xpath", "text"}}),
         "XML reader binding differs from the reviewed priority or parameter interface");
+  if (saved)
+    check(selected["binding"] == record["key"] && selected["requests"] == array({reader.request}),
+          "XML binding differs from the saved interpretation priority");
+  else
+    check(ledger["needs_evidence_with_saved_interpretation_use"].empty() &&
+              (*ranked)["saved_interpretation_requests"].empty() && (*ranked)["supplied_requests"].empty(),
+          "Fixed XML qualification conflicts with replay priority");
   const auto work = fresh_run("v5-" + reader.fixture), stage = work / ".stage";
   fs::create_directory(work / ".test-programs");
   auto source = retained_source(stage, src["id"].asString(), "project-LICENSE");
@@ -221,8 +245,12 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
         "XML reader declaration changed");
   for (const auto &[from, to] : std::map<std::string, std::string>{
            {reader.fixture + ".json", "spec.json"}, {reader.fixture + "-client.cpp", "client.cpp"},
-           {reader.fixture + "-annotation.json", "annotation.json"}})
+           {reader.fixture + "-annotation.json", "annotation.json"}}) {
     fs::copy_file(v5_root() / "fixtures" / from, stage / to);
+    if (!saved)
+      check(digest(stage / to) == job["fixture_files"][to].asString(),
+            "Changed fixed XML fixture: " + from);
+  }
   const auto fixture = load(stage / "spec.json");
   const auto raw_examples = archive_member(src, src["examples"].asString());
   check(sha(raw_examples) == src["examples_sha256"].asString() && fixture["binding"] == record["key"],
@@ -235,7 +263,7 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
             gallery["files_hex"][example["source"].asString()] == input.toHex().toStdString(),
         "XML reader differs from the pinned upstream example");
   auto runtime = job["runtime"];
-  if (operation == "xml_text") {
+  if (job.isMember("runtime_predecessor")) {
     const auto ref = job["runtime_predecessor"];
     const auto manifest = pinned(ref);
     check(manifest["catalog_sha256"] == pin, "XML runtime predecessor has a different parent");
@@ -245,7 +273,7 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
     const auto prior_source = pinned(source_ref);
     check(prior_source["binding"]["id"] == "xml_attributes" &&
               prior_source["unchanged_members"] == source["unchanged_members"],
-          "XML text runtime predecessor has a different source closure");
+          "XML runtime predecessor has a different source closure");
     runtime = prior_source["job"]["runtime"];
     source["runtime"] = runtime;
   }
@@ -264,19 +292,32 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
   source["declaration"] = declaration;
   source["archived_example"] = example;
   source["job"] = job;
+  const auto context = saved ? J{} : fixed_xml_context(package, pin, job);
+  if (!saved)
+    source["pipeline"] = context;
   write(stage / "source.json", source);
   const auto tools = file_qualification_tools();
   const auto exe = work / ".test-programs/direct";
-  write(stage / "standalone.json", direct_xml(work, stage, exe, fixture["cases"]));
-  write(stage / "integration.json", ordinary_xml(work, bundle, binding, fixture, reader));
-  write(stage / "saved-use.json", saved_xml_use(work, bundle, job, fixture, reader));
+  const auto direct = direct_xml(work, stage, exe, fixture["cases"]);
+  if (!saved)
+    for (const auto &test : direct["cases"])
+      if (test["exit"] == 0)
+        verify_scoped_json_records(test["value"], context["writer"]);
+  write(stage / "standalone.json", direct);
+  const auto integration = ordinary_xml(work, bundle, binding, fixture, reader);
+  if (saved) {
+    write(stage / "saved-use.json", saved_xml_use(work, bundle, job, fixture, reader));
+  } else {
+    const auto &trials = integration["trials"];
+    check(std::count_if(trials.begin(), trials.end(), [&](const J &trial) {
+      return trial["xpath"] == witness["xpath"] &&
+             trial["baseline"]["emission_sha256"] == context["emission_sha256"];
+    }) == 1, "Fixed XML emission differs from the pinned preflight");
+  }
+  write(stage / "integration.json", integration);
   write(stage / "environment.json", runtime_environment(exe, src, runtime, tools));
   auto contract = file_contract(stage, package, record, src, stage / "sources.json");
-  contract["qualification"]["scope"] = operation == "xml_text"
-      ? "Detached local evidence on pugixml 1.16 for selected node text and attribute values in "
-        "document order. Ordinary XPath scope is NUL-free."
-      : "Detached local evidence on pugixml 1.16. Element attributes tested in document and attribute "
-        "source order. Ordinary XPath scope is NUL-free.";
+  contract["qualification"]["scope"] = reader.qualification;
   validate(contract, load(package / "contract.schema.json"));
   return seal_file_qualification(work, package, pin, array({record}), 0, contract);
 }
@@ -286,13 +327,26 @@ Path qualify_xml_attributes(const Path &package, const std::string &pin,
                              const Path &registry, const std::string &registry_pin) {
   return qualify_xml_reader(package, pin, registry, registry_pin,
       {"xml_attributes", "x08", "xml-attributes", "H047", "text/plain", "write_lines",
-       "saved-h047-attribute-names", "attribute_names", "xml_text", "x06", "text_sibling", 2});
+       "saved-h047-attribute-names", "attribute_names", {{"xml_text", "x06", "text_sibling"}}, 2,
+       "Detached local evidence on pugixml 1.16. Element attributes tested in document and attribute "
+       "source order. Ordinary XPath scope is NUL-free."});
 }
 
 Path qualify_xml_text(const Path &package, const std::string &pin,
                        const Path &registry, const std::string &registry_pin) {
   return qualify_xml_reader(package, pin, registry, registry_pin,
       {"xml_text", "x06", "xml-text", "H041", "application/json", "write_texts",
-       "saved-h041-published-titles", "extracted_text", "xml_attributes", "x08", "attributes_sibling", 1});
+       "saved-h041-published-titles", "extracted_text", {{"xml_attributes", "x08", "attributes_sibling"}}, 1,
+       "Detached local evidence on pugixml 1.16 for selected node text and attribute values in "
+       "document order. Ordinary XPath scope is NUL-free."});
+}
+
+Path qualify_xml_names(const Path &package, const std::string &pin,
+                        const Path &registry, const std::string &registry_pin) {
+  return qualify_xml_reader(package, pin, registry, registry_pin,
+      {"xml_names", "x05", "xml-names", "", "", "", "", "",
+       {{"xml_text", "x06", "text_sibling"}, {"xml_attributes", "x08", "attributes_sibling"}}, 0,
+       "Detached local evidence on pugixml 1.16 for selected element and attribute names, "
+       "including empty names for tested unnamed nodes. Ordinary XPath scope is NUL-free."});
 }
 } // namespace v5

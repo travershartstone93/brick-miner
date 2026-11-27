@@ -2,7 +2,6 @@
 #include "migration_reports.hpp"
 #include "pilot.hpp"
 #include <QByteArray>
-#include <QString>
 #include <algorithm>
 #include <sstream>
 
@@ -129,7 +128,7 @@ J expected_collection(const J &test, const std::string &reader) {
 }
 
 J object_keys_context(const Path &package, const std::string &pin, const J &job,
-                      const J &report, const J &record, const J &rows) {
+                      const J &report, const J &record) {
   auto identity = record;
   identity.removeMember("contract_sha256");
   identity.removeMember("qualification");
@@ -141,19 +140,7 @@ J object_keys_context(const Path &package, const std::string &pin, const J &job,
   });
   check(matches == 1 && report["needs_evidence_with_saved_interpretation_use"].empty(),
         "Object keys differ from the selected pending binding");
-  const auto writer = object({{"id", "write_texts"}, {"brick", "j85"}, {"header", "json_sequence.hpp"},
-                              {"call", "unllm::write_json_sequence"}, {"destination_first", true},
-                              {"from", "strings"}, {"to", "out:application/json"}});
-  check(std::count(rows.begin(), rows.end(), writer) == 1, "Unexpected string writer binding");
-  const auto writer_identity = file_binding_identity(writer, package / "bundle");
-  auto exact = writer_identity["key"];
-  exact["binding_sha256"] = writer_identity["binding_sha256"];
-  exact["header_sha256"] = writer_identity["header_sha256"];
-  const auto scope = review_scoped_json_writer(package, pin, job["writer"], exact);
-  const auto runtime = sources()["retained-json-text-writer"]["runtime"]["files"];
-  for (const auto &member : runtime.getMemberNames())
-    check(digest(Path("/") / member) == runtime[member].asString(),
-          "Changed installed string writer dependency: " + member);
+  const auto scope = review_scoped_json_writer(package, pin, job["writer"]);
   const auto ref = job["preflight"];
   const auto raw = bytes(project_file(runs, ref["path"].asString()));
   check(sha(raw) == ref["sha256"].asString(), "Changed JSON key-list planner preflight");
@@ -162,15 +149,6 @@ J object_keys_context(const Path &package, const std::string &pin, const J &job,
   check(preflight["providers"].size() == 1 && provider["status"] == "complete" &&
             provider["typed_gaps"].empty(), "Object-key preflight is incomplete");
   return object({{"writer", scope}, {"emission_sha256", sha(provider["source"].asString())}});
-}
-
-void check_key_writer_scope(const J &names, const J &context) {
-  const auto limit = context["writer"]["record_scope"]["all_of"][1u]["value"].asInt();
-  for (const auto &name : names) {
-    const auto bytes = QByteArray::fromStdString(name.asString());
-    check(bytes.size() <= limit && QString::fromUtf8(bytes).toUtf8() == bytes,
-          "Observed key escaped the verified writer input scope");
-  }
 }
 
 J emitted_suite(const Path &work, const Path &catalog, const std::string &name,
@@ -276,7 +254,7 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
         "List reader job differs from the pinned migration priority");
   J keys_context;
   if (keys) {
-    keys_context = object_keys_context(package, pin, job, prior, record, defs["providers"]);
+    keys_context = object_keys_context(package, pin, job, prior, record);
     source["job"] = job;
     source["pipeline"] = keys_context;
   }
@@ -376,7 +354,7 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
     const auto name = test["name"].asString();
     auto observation = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
     if (keys && observation["exit"] == 0)
-      check_key_writer_scope(observation["value"], keys_context);
+      verify_scoped_json_records(observation["value"], keys_context["writer"]);
     if (repeat)
       check(observation == observe_json_file(exe, work / "direct-repeat" / name, test,
                                              JsonFileProbe::direct_reader),

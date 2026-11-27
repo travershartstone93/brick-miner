@@ -2,6 +2,7 @@
 #include "migration_reports.hpp"
 #include "pilot.hpp"
 #include <QStandardPaths>
+#include <QString>
 #include <sstream>
 namespace v5 {
 Strings duckdb_sandbox(const Path &exe, const Path &directory, const Path &bundle) {
@@ -123,6 +124,16 @@ J emit_json_file_suite(const Path &work, const Path &catalog, const std::string 
                                       test, JsonFileProbe::emitted, existing));
   return object({{"chain", chain}, {"program_sha256", digest(exe)},
                  {"emission_sha256", digest(dir / "component.hpp")}, {"cases", cases}});
+}
+
+void verify_scoped_json_records(const J &records, const J &writer) {
+  const auto limit = writer["record_scope"]["all_of"][1u]["value"].asInt();
+  check(records.isArray() && limit > 0, "Expected a scoped JSON string sequence");
+  for (const auto &record : records) {
+    const auto bytes = QByteArray::fromStdString(record.asString());
+    check(record.isString() && bytes.size() <= limit && QString::fromUtf8(bytes).toUtf8() == bytes,
+          "Observed record escaped the verified writer input scope");
+  }
 }
 
 void save_file_registry(const Path &stage, const J &source,
