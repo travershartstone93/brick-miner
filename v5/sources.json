@@ -1644,6 +1644,41 @@
         "sha256": "2bc0510cb1078c1a4dbec3a5308e1f459fbc0dcce46f9290817b47cf29b7325f"
       }
     },
+    "text-trim": {
+      "source": "retained-text-measures",
+      "example_source": "retained-recursive-files",
+      "member": "headers/text_ops.hpp",
+      "compile_packages": ["Qt6Core"],
+      "probe_schema": "unllm.text-trim-probes/1",
+      "probes": "fixtures/text-trim-probes.json",
+      "client": "fixtures/path-part-client.cpp",
+      "rules": ["trim_lines"],
+      "retained_annotations": {
+        "trim_lines": {
+          "semantic_input": "Ordered sequence of byte strings.",
+          "facets": {
+            "technical_hierarchy": ["files_storage", "text record transforms"],
+            "application": ["text processing"],
+            "abstraction": ["boundary byte trimming"],
+            "dependencies": ["C++17 standard library", "Qt6Core headers", "retained provider_types.hpp"]
+          },
+          "claims": {
+            "preconditions": {"status": "declared", "detail": "The callable takes an ordered sequence of byte strings.", "evidence": ["source.json", "client.cpp"]},
+            "postconditions": {"status": "observed", "detail": "Stripped leading and trailing ASCII whitespace from each sampled record while preserving its position.", "evidence": ["standalone.json", "integration.json"]},
+            "refinements": {"status": "observed", "detail": "Tested all six ASCII whitespace bytes, interior whitespace, embedded NUL, non-ASCII whitespace and invalid UTF-8 bytes. Embedded line separators and invalid UTF-8 were tested by direct calls.", "evidence": ["spec.json", "standalone.json"]},
+            "effects": {"status": "declared", "detail": "Transforms its sequence parameter by value. The surrounding reader and writer own file effects.", "evidence": ["source.json"]},
+            "state_protocol": {"status": "not-applicable", "detail": "One synchronous transform returning a value.", "evidence": ["source.json"]},
+            "ownership": {"status": "declared", "detail": "The callable takes and returns an owned sequence by value.", "evidence": ["source.json", "client.cpp"]},
+            "specification_question": {"status": "declared", "detail": "Should the program strip ASCII whitespace from both ends of each record?", "evidence": ["spec.json"]}
+          }
+        }
+      },
+      "control": {"binding": "trim_lines", "rule": "reverse_order"},
+      "reconciliation": {
+        "path": "v5-active-binding-review-XXYnu87S/report.json",
+        "sha256": "49131757ae7a9505615ab96099eed4c34858f32dc1a4c6f8a1c8fdfe2427654e"
+      }
+    },
     "tar-listing-aliases": {
       "source": "retained-zip-member-names",
       "member": "headers/archive_ops.hpp",
@@ -4044,6 +4079,11 @@
         "binding_id": "archive_members",
         "manifest": "v5-backfill-XXvcEFZs/qualify-archive_members/stage/manifest.json",
         "sha256": "5aa4f3f7ddfb5a56a865513f2d390cf0dd6fa322bf07f6e6f491a44494562c41"
+      },
+      {
+        "binding_id": "trim_lines",
+        "manifest": "v5-backfill-XXHaOoBJ/qualify-trim_lines/stage/manifest.json",
+        "sha256": "d211ab35e3b36641a789eacef758364daabfc52d34d342d6d8ec72a734c02cd0"
       }
     ]
   },

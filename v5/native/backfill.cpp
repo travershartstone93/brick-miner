@@ -77,8 +77,9 @@ J annotation(const std::string &meaning, const J &candidate, const J &profile) {
                             [candidate["binding"]["id"].asString()];
   if (acquired) {
     result["primary_family"] = rule["primary_family"];
-    result["interface"]["semantic_input"] = rule["semantic_input"];
   }
+  if (rule.isMember("semantic_input"))
+    result["interface"]["semantic_input"] = rule["semantic_input"];
   for (const auto &facet : rule["facets"].getMemberNames())
     result["facets"][facet] = rule["facets"][facet];
   for (const auto &name : rule["claims"].getMemberNames())
@@ -148,13 +149,17 @@ J directory_cases(const J &profile, const J &candidate, const J &gallery) {
 }
 
 void compile_batch_client(const Path &exe, const Path &client, const Path &header,
-                          const J &row, bool involution = false) {
+                          const J &row, bool involution = false,
+                          Strings packages = {"jsoncpp"}) {
   Strings compile{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", header.parent_path(),
                   "-DBRICK_HEADER=\"" + header.filename().string() + "\"",
                   "-DBRICK_CALL=" + row["call"].asString(), client, "-o", exe};
+  const auto providers = header.parent_path().parent_path() / "providers";
+  if (fs::is_directory(providers))
+    append(compile, {"-I", providers});
   if (involution)
     compile.push_back("-DBRICK_INVOLUTION");
-  append(compile, flags({"jsoncpp"}));
+  append(compile, flags(packages));
   run(compile);
 }
 
@@ -192,8 +197,9 @@ J direct_directory(const Path &work, const Path &exe, const J &cases) {
 }
 
 J direct_sequence(const Path &exe, const Path &client, const Path &header,
-                  const J &row, const J &cases, const J &rule) {
-  compile_batch_client(exe, client, header, row, rule.get("involution", false).asBool());
+                  const J &row, const J &cases, const J &rule,
+                  Strings packages = {"jsoncpp"}) {
+  compile_batch_client(exe, client, header, row, rule.get("involution", false).asBool(), packages);
   auto inputs = array(), expected = array();
   for (const auto &test : cases) {
     inputs.append(test["records"]);
@@ -517,10 +523,13 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
             profile["rules"].isArray() && !profile["rules"].empty(),
         "Missing reviewed qualification batch");
   const auto src = sources()[profile["source"].asString()];
-  const auto member = profile["member"].asString();
+  const Path member = profile["member"].asString();
+  const auto compile_packages = profile.get("compile_packages", array());
   check(src["approval"] == "local-pilot" && (acquired ||
-            (src["members"].isMember(member) &&
-             member == (tar_alias ? "headers/archive_ops.hpp" : "headers/path_ops.hpp"))),
+            (src["members"].isMember(member.string()) && member.parent_path() == "headers" &&
+             member.extension() == ".hpp" && (!tar_alias || member == "headers/archive_ops.hpp"))) &&
+            (compile_packages == array() ||
+             (member == "headers/text_ops.hpp" && compile_packages == array({"Qt6Core"}))),
         "Unapproved or incompatible batch source");
   J report, contracts;
   if (acquired) {
@@ -538,7 +547,7 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
   const auto rows = load(bundle / "providers/contracts.json")["providers"];
   auto inventory = array(), candidates = object();
   const auto rules = strings(profile["rules"]);
-  const auto header = Path(member).filename().string();
+  const auto header = member.filename().string();
   const auto control = profile["control"];
   const auto active = report.get("active_bindings", array());
   for (const auto &row : rows) {
@@ -558,7 +567,7 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
       continue;
     const auto record = file_binding_identity(row, bundle);
     if (!acquired)
-      check(record["header_sha256"] == src["members"][member][1u], "Path family header mismatch");
+      check(record["header_sha256"] == src["members"][member.string()][1u], "Retained family header mismatch");
     const auto id = row["id"].asString();
     check(std::regex_match(id, std::regex("[a-z][a-z0-9_]*")), "Invalid batch binding ID");
     const auto state = std::find_if(active.begin(), active.end(), [&](const J &entry) {
@@ -649,7 +658,8 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   const auto source_id = profile["source"].asString(), id = row["id"].asString();
   const bool acquired = candidate["origin"] == "acquired";
   const bool directory = row["from"] == directory_port;
-  const auto src = sources()[source_id];
+  const auto registry = sources();
+  const auto &src = registry[source_id];
   const auto bundle = package / "bundle";
   const auto defs = load(bundle / "providers/contracts.json");
   const auto meaning = defs["outcomes"][id]["meaning"].asString();
@@ -662,16 +672,30 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
           "Acquisition description differs from planner effect");
     source = acquired_source(stage, package, candidate, profile, src);
   } else {
+    const auto example_source = profile.get("example_source", source_id).asString();
+    const auto &example = registry[example_source];
     const auto doc = archive_member(src, src["documentation"].asString());
-    const auto examples = archive_member(src, src["examples"].asString());
+    check(example["approval"] == "local-pilot" &&
+              example["documentation_sha256"] == src["documentation_sha256"],
+          "Archive example has a different operation declaration or approval");
+    const auto examples = archive_member(example, example["examples"].asString());
     check(sha(doc) == src["documentation_sha256"].asString() &&
-              sha(examples) == src["examples_sha256"].asString(),
-          "Changed path family upstream evidence");
+              sha(examples) == example["examples_sha256"].asString(),
+          "Changed retained family upstream evidence");
     const auto declaration = id + "|" + row["from"].asString() + "|" +
                              row["to"].asString() + "|" + row["call"].asString() + "||" + meaning;
     check(doc.find("\n" + declaration + "\n") != std::string::npos,
           "Changed scheduled path declaration");
     source = retained_source(stage, source_id, "project-LICENSE");
+    for (const auto &member : src["members"].getMemberNames())
+      check(digest(project_file(bundle, member)) == src["members"][member][1u].asString(),
+            "Staged provider dependency differs from approved archive: " + member);
+    if (example_source != source_id) {
+      source["usage"] = example["examples"];
+      source["example_source"] = object({{"source_id", example_source},
+          {"revision", example["revision"]}, {"archive_sha256", example["sha256"]},
+          {"member", example["examples"]}, {"member_sha256", example["examples_sha256"]}});
+    }
     source["declaration"] = declaration;
     gallery = parse(examples);
     if (directory)
@@ -695,7 +719,9 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
     compile_batch_client(exe, client, header, row);
     direct = direct_directory(out, exe, cases);
   } else {
-    direct = direct_sequence(exe, client, header, row, cases, profile["acquired_rules"][id]);
+    auto packages = strings(profile.get("compile_packages", array()));
+    packages.push_back("jsoncpp");
+    direct = direct_sequence(exe, client, header, row, cases, profile["acquired_rules"][id], packages);
   }
   const auto &expected = direct["expected"], &observed = direct["observed"];
   const bool matches = observed == expected;

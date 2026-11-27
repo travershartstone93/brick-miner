@@ -2029,3 +2029,26 @@ The receipt audit caught a C++ fixture-loading lifetime bug that had limited the
 Canonical reconciliation credits the two exact TAR bindings and rejects the ZIP receipt supplied for the TAR port. It records 66 current-parent detached, nine regular-stage and 30 pending bindings. The frozen ZIP qualifications reproduced their manifests, and the shared API package, capability-gap and language checks passed. Both newly qualified bindings are retained aliases. New distinct capability yield and production activations were zero. [Reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXYnu87S/report.json) · [Wrong-port receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-tar-alias-full-k4Ql1If6/zip-intake.err)
 
 Next, qualify x13 `trim_lines` through the shared sequence runner. The approved `retained-text-measures` header matches the pinned catalog, and the verified behavior-fixture archive contains the exact trim example and expected output. The retained text header uses the existing Qt dependency.
+
+### H1b text trimming in the shared sequence batch
+
+The `text-trim` profile binds x13 `trim_lines` to the approved `bricks::trim` callable. The batch verifies the original `text_ops.hpp` and its `provider_types.hpp` dependency against the active and staged catalogs. It compiles with the installed Qt6Core headers and the same C++ sequence client used by the path profiles. The approved behavior-fixture archive carries the exact text example and expected result, and both archives have the same operation declaration digest. The source receipt pins the example separately from the implementation. [Probe table](fixtures/text-trim-probes.json)
+
+The cases exercise all six ASCII whitespace bytes, empty strings and sequences, repeated records, interior whitespace, NUL, and non-ASCII whitespace. Direct probes also cover embedded line separators and invalid UTF-8 bytes. The ordinary `read_lines → trim_lines → write_texts` plan uses the line-safe UTF-8 subset. It retains empty records and keeps the original order.
+
+```sh
+make .build/v5-miner .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-queue-XXH5XMi9/stage/package"
+pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
+.build/v5-miner backfill "$p" "$pin" --profile text-trim
+.build/v5-inventory --reconcile-active-bindings "$p" "$pin" \
+  --source-registry v5/sources.json "$(sha256sum v5/sources.json | cut -d ' ' -f1)"
+```
+
+Six direct cases passed twice, and each ordinary catalog arm passed eight executions across both destination states. Baseline and staged program and output hashes matched. Exact removal blocked the trim plan. The seed paired the same trim executable with the independently archived reverse-order oracle and was rejected. Resume preserved the seed's checkpoint and result, and a clean run reproduced the 16-file manifest SHA-256 `d211ab35e3b36641a789eacef758364daabfc52d34d342d6d8ec72a734c02cd0`. The two resumed commands took 38.0 seconds, the clean repeat took 31.8 seconds, and the two resumed workers used 10.3 seconds wall and 9.9 seconds CPU. Authoring and review covered one profile, one probe table, the Qt include and pinned companion header, and the separate archived example join. Human time was uninstrumented. [Trim stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-backfill-XXHaOoBJ/qualify-trim_lines/stage/manifest.json) · [Resumed queue](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-text-trim-verify-NHRKdsFh/resumed-status.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-backfill-XXlHfBIo)
+
+Canonical reconciliation records 67 current-parent detached, nine regular-stage and 29 pending bindings. Intake rejected the matching-line receipt submitted for trim. The three path-profile integration receipts reproduced byte for byte. Language, capability-gap, XML-domain and shared API checks passed. The yield was one retained qualification, zero acquired capabilities and zero activations. [Reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXZP13UY/report.json) · [Wrong-binding control](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-text-trim-verify-NHRKdsFh/wrong-binding.err) · [Path regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-backfill-XXZcAIPe)
+
+Next, review the pending `read_named_lists` conversion alias. The exact x01 callable, header and ports match the qualified `named_lists` reader once the binding ID and outcome label are removed. The existing named-list writer and the named-set and nested-list alias qualifiers provide the approved evidence and conversion checks to reuse. [Existing reader alias qualifier](native/structured_read_alias.cpp)

@@ -1,0 +1,22 @@
+{
+  "schema":"unllm.text-trim-probes/1",
+  "cases":[
+    {"name":"archived-example","records":[" b ","","frog","frog","á.c","frog"],
+      "trim_lines":["b","","frog","frog","á.c","frog"],"reverse_order":["frog","á.c","frog","frog",""," b "]},
+    {"name":"ascii-boundaries-and-interior","records":[""," \t\r\f\u000b ","\t\r x\f\u000b "," x  y\t z \r","a\rb"," a\f b "," v\tu "],
+      "trim_lines":["","","x","x  y\t z","a\rb","a\f b","v\tu"],
+      "reverse_order":[" v\tu "," a\f b ","a\rb"," x  y\t z \r","\t\r x\f\u000b "," \t\r\f\u000b ",""]},
+    {"name":"non-ascii-whitespace-and-nul","records":[" \u00a0a\u00a0 ","\u2003x\u2003","\t\u0000a\u0000\u000b"," \uFEFF ","  \u200b  "],
+      "trim_lines":["\u00a0a\u00a0","\u2003x\u2003","\u0000a\u0000","\uFEFF","\u200b"],
+      "reverse_order":["  \u200b  "," \uFEFF ","\t\u0000a\u0000\u000b","\u2003x\u2003"," \u00a0a\u00a0 "]},
+    {"name":"newline-bytes-within-records","direct_only":true,
+      "records":["\n\t \n"," \na\nb\n ","a\nb","\r\nlast\r\n"],
+      "trim_lines":["","a\nb","a\nb","last"],
+      "reverse_order":["\r\nlast\r\n","a\nb"," \na\nb\n ","\n\t \n"]},
+    {"name":"non-utf8-bytes","direct_only":true,
+      "records":[[32,255,0,128,9],[11,160,32],[12,13,10]],
+      "trim_lines":[[255,0,128],[160],[]],
+      "reverse_order":[[12,13,10],[11,160,32],[32,255,0,128,9]]},
+    {"name":"empty-sequence","records":[],"trim_lines":[],"reverse_order":[]}
+  ]
+}
