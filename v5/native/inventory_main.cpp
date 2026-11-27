@@ -306,6 +306,15 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--prepare-pending-source-review") {
+    check(argc == 13 && std::string_view(argv[7]) == "--source-registry" &&
+              std::string_view(argv[10]) == "--git-leads",
+          "Expected PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256");
+    const auto out = prepare_pending_source_review(fs::canonical(argv[2]), argv[3], fs::canonical(argv[4]),
+        fs::canonical(argv[5]), argv[6], argv[8], argv[9], fs::canonical(argv[11]), argv[12]);
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
   if (action == "--dispatch-active-inventory" || action == "--discover-pending-sources") {
     check(argc == 10 && std::string_view(argv[7]) == "--source-registry",
           "Expected PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256");
@@ -476,6 +485,7 @@ int main(int argc, char **argv) try {
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
+      "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "

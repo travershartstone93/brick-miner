@@ -216,6 +216,11 @@ miner::Path discover_pending_sources(const miner::Path &package, const std::stri
                                      const miner::Path &regular, const miner::Path &inventory,
                                      const std::string &inventory_pin, const miner::Path &registry,
                                      const std::string &registry_pin);
+miner::Path prepare_pending_source_review(const miner::Path &package, const std::string &pin,
+                                           const miner::Path &regular, const miner::Path &inventory,
+                                           const std::string &inventory_pin, const miner::Path &registry,
+                                           const std::string &registry_pin, const miner::Path &git_leads,
+                                           const std::string &git_leads_pin);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,
