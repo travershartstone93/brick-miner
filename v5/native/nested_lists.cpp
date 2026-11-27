@@ -2,6 +2,7 @@
 #include "migration_reports.hpp"
 #include "pilot.hpp"
 #include <QByteArray>
+#include <QString>
 #include <algorithm>
 #include <sstream>
 
@@ -107,9 +108,15 @@ J saved_object_interpretation(const J &job, const CollectionReader &reader) {
   return object({{"source", ref}, {"request", reader.request}, {"roles", roles}});
 }
 
-J expected_collection(const J &test, bool sets) {
+J expected_collection(const J &test, const std::string &reader) {
   auto input = parse(test["input"].asString());
-  if (!sets)
+  if (reader == "object_keys") {
+    check(input.isObject(), "Expected independent JSON object");
+    auto names = input.getMemberNames();
+    std::sort(names.begin(), names.end());
+    return string_array(names);
+  }
+  if (reader != "named_sets")
     return input;
   auto expected = object();
   for (const auto &name : input.getMemberNames()) {
@@ -119,6 +126,51 @@ J expected_collection(const J &test, bool sets) {
     expected[name] = string_array(values);
   }
   return expected;
+}
+
+J object_keys_context(const Path &package, const std::string &pin, const J &job,
+                      const J &report, const J &record, const J &rows) {
+  auto identity = record;
+  identity.removeMember("contract_sha256");
+  identity.removeMember("qualification");
+  const auto &entries = report["active_bindings"];
+  const auto matches = std::count_if(entries.begin(), entries.end(), [&](const J &entry) {
+    return entry["binding"] == identity && entry["ledger_revision"] == job["priority"]["ledger_revision"] &&
+           entry["disposition"] == "pending-qualification" &&
+           entry["saved_interpretation_requests"].empty() && entry["supplied_requests"].empty();
+  });
+  check(matches == 1 && report["needs_evidence_with_saved_interpretation_use"].empty(),
+        "Object keys differ from the selected pending binding");
+  const auto writer = object({{"id", "write_texts"}, {"brick", "j85"}, {"header", "json_sequence.hpp"},
+                              {"call", "unllm::write_json_sequence"}, {"destination_first", true},
+                              {"from", "strings"}, {"to", "out:application/json"}});
+  check(std::count(rows.begin(), rows.end(), writer) == 1, "Unexpected string writer binding");
+  const auto writer_identity = file_binding_identity(writer, package / "bundle");
+  auto exact = writer_identity["key"];
+  exact["binding_sha256"] = writer_identity["binding_sha256"];
+  exact["header_sha256"] = writer_identity["header_sha256"];
+  const auto scope = review_scoped_json_writer(package, pin, job["writer"], exact);
+  const auto runtime = sources()["retained-json-text-writer"]["runtime"]["files"];
+  for (const auto &member : runtime.getMemberNames())
+    check(digest(Path("/") / member) == runtime[member].asString(),
+          "Changed installed string writer dependency: " + member);
+  const auto ref = job["preflight"];
+  const auto raw = bytes(project_file(runs, ref["path"].asString()));
+  check(sha(raw) == ref["sha256"].asString(), "Changed JSON key-list planner preflight");
+  const auto preflight = parse(raw);
+  const auto &provider = preflight["providers"][0u];
+  check(preflight["providers"].size() == 1 && provider["status"] == "complete" &&
+            provider["typed_gaps"].empty(), "Object-key preflight is incomplete");
+  return object({{"writer", scope}, {"emission_sha256", sha(provider["source"].asString())}});
+}
+
+void check_key_writer_scope(const J &names, const J &context) {
+  const auto limit = context["writer"]["record_scope"]["all_of"][1u]["value"].asInt();
+  for (const auto &name : names) {
+    const auto bytes = QByteArray::fromStdString(name.asString());
+    check(bytes.size() <= limit && QString::fromUtf8(bytes).toUtf8() == bytes,
+          "Observed key escaped the verified writer input scope");
+  }
 }
 
 J emitted_suite(const Path &work, const Path &catalog, const std::string &name,
@@ -187,6 +239,8 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
   verify(package, pin);
   const auto &id = reader.id, &fixtures = reader.fixtures, &request = reader.request;
   const bool named = !request.empty();
+  const bool keys = id == "object_keys";
+  const bool repeat = named || keys;
   const auto src = sources()[source_id];
   const auto job = retained_binding_job(registry, id, registry_pin);
   check(src["approval"] == "local-pilot" && src["method"] == "reviewed-local-git-archive" &&
@@ -194,7 +248,7 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
             job == retained_binding_job(v5_root() / "sources.json", id) &&
             job["source"] == source_id && job["route"] == "direct" &&
             job["stream"] == "foundational" && job["tests"] == "v5/fixtures/" + fixtures + ".json" &&
-            (!named || !job["approval_reference"].asString().empty()),
+            (!repeat || !job["approval_reference"].asString().empty()),
         "Unapproved or changed list reader source or job");
   const auto work = fresh_run("v5-" + fixtures), stage = work / ".stage",
              scratch = work / ".test-programs", bundle = package / "bundle",
@@ -218,8 +272,14 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
   const auto prior = parse(prior_bytes);
   const auto &priority = prior["needs_evidence_with_saved_interpretation_use"][0u];
   check(sha(prior_bytes) == job["priority"]["sha256"].asString() &&
-            prior["catalog_sha256"] == pin && priority["binding"] == record["key"],
+            prior["catalog_sha256"] == pin && (keys || priority["binding"] == record["key"]),
         "List reader job differs from the pinned migration priority");
+  J keys_context;
+  if (keys) {
+    keys_context = object_keys_context(package, pin, job, prior, record, defs["providers"]);
+    source["job"] = job;
+    source["pipeline"] = keys_context;
+  }
   if (named) {
     const auto &rows = prior["active_bindings"];
     const auto match = std::find_if(rows.begin(), rows.end(), [&](const J &entry) {
@@ -235,13 +295,18 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
     source["job"] = job;
   }
   source["priority"] = job["priority"];
-  source["telemetry"] = job["telemetry"];
+  if (!keys)
+    source["telemetry"] = job["telemetry"];
   source["binding"] = row;
 
   for (const auto &[from, to] : std::map<std::string, std::string>{
            {fixtures + ".json", "spec.json"}, {fixtures + "-client.cpp", "client.cpp"},
-           {fixtures + "-annotation.json", "annotation.json"}})
+           {fixtures + "-annotation.json", "annotation.json"}}) {
     fs::copy_file(v5_root() / "fixtures" / from, stage / to);
+    if (keys)
+      check(digest(stage / to) == job["fixture_files"][to].asString(),
+            "Changed object-key fixture: " + from);
+  }
   const auto spec = load(stage / "spec.json");
   check(spec["binding"] == record["key"], "List reader fixture has the wrong binding");
   auto archived = [&](const std::string &key) {
@@ -297,28 +362,36 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
         "List reader dependency version or runtime differs from the registry");
   write(stage / "environment.json", env);
   auto tests = spec["cases"];
-  const auto telemetry = named ? object_reader_refusals(spec["telemetry"], job["telemetry"], pin, reader)
-                               : telemetry_cases(spec["telemetry"], job["telemetry"]);
-  for (const auto &test : telemetry)
-    tests.append(test);
+  if (!keys) {
+    const auto telemetry = named ? object_reader_refusals(spec["telemetry"], job["telemetry"], pin, reader)
+                                 : telemetry_cases(spec["telemetry"], job["telemetry"]);
+    for (const auto &test : telemetry)
+      tests.append(test);
+  }
   auto direct = array();
   for (const auto &test : tests) {
     if (test.isMember("expected"))
-      check(expected_collection(test, id == "named_sets") == test["expected"],
+      check(expected_collection(test, id) == test["expected"],
             "Independent JSON parser differs from frozen expected collections");
     const auto name = test["name"].asString();
     auto observation = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
-    if (named)
+    if (keys && observation["exit"] == 0)
+      check_key_writer_scope(observation["value"], keys_context);
+    if (repeat)
       check(observation == observe_json_file(exe, work / "direct-repeat" / name, test,
                                              JsonFileProbe::direct_reader),
             "Inconsistent object reader observation for " + name);
     direct.append(observation);
   }
   auto standalone = object({{"cases", direct}});
-  if (named)
+  if (repeat)
     standalone["processes_per_case"] = 2;
   write(stage / "standalone.json", standalone);
-  write(stage / "integration.json", ordinary(work, base, bundle, row, tests, spec, reader));
+  const auto integration = ordinary(work, base, bundle, row, tests, spec, reader);
+  if (keys)
+    check(integration["baseline"]["emission_sha256"] == keys_context["emission_sha256"],
+          "Object keys differ from the pinned preflight emission");
+  write(stage / "integration.json", integration);
   check(tools == file_qualification_tools(), "List reader toolchain changed in qualification");
   const auto contract = file_contract(stage, package, record, src, stage / "sources.json");
   return seal_file_qualification(work, package, pin, array({record}), 0, contract);
@@ -344,5 +417,12 @@ Path qualify_named_sets(const Path &package, const std::string &pin,
   return qualify_list_reader(package, pin, registry, registry_pin,
                              {"named_sets", "x02", "prerequisites", "write_named_sets",
                               "bricks::named<brick_data::Graph>", "named-sets", "H096", "bookings.json"});
+}
+
+Path qualify_object_keys(const Path &package, const std::string &pin,
+                         const Path &registry, const std::string &registry_pin) {
+  return qualify_list_reader(package, pin, registry, registry_pin,
+                             {"object_keys", "x04", "strings", "write_texts",
+                              "bricks::keys", "object-keys", "", ""});
 }
 } // namespace v5

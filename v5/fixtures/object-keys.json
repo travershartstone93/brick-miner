@@ -1,0 +1,18 @@
+{
+  "binding":{"component_id":"x04","binding_id":"object_keys","from":"in:application/json","to":"strings"},
+  "cases":[
+    {"name":"archived-example","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":["empty","é"]},
+    {"name":"empty-object","input":"{}","expected":[]},
+    {"name":"top-level-only","input":"{\"z\":{\"hidden\":0},\"a\":[{\"also-hidden\":null}],\"d\":true,\"t\":null}","expected":["a","d","t","z"]},
+    {"name":"case-and-prefix-order","input":"{\"a2\":0,\"z\":1,\"A\":2,\"a\":3,\"a1\":4,\"9\":5}","expected":["9","A","a","a1","a2","z"]},
+    {"name":"utf8-order-and-no-normalization","input":"{\"\\ud800\\udc00\":0,\"é\":1,\"🚀\":2,\"\\ue000\":3,\"e\\u0301\":4}","expected":["é","é","","𐀀","🚀"]},
+    {"name":"duplicate-decoded-names","input":"{\"dupe\":1,\"\\u0064upe\":2,\"A\":3,\"a\":4}","expected":["A","a","dupe"]},
+    {"name":"empty-nul-and-escaped-names","input":"{\"a\\u0000b\":0,\"\":1,\"\\u0000\":2,\"line\\nnext\":3,\"quote\\\"slash\\\\\":4}","expected":["","\u0000","a\u0000b","line\nnext","quote\"slash\\"]},
+    {"name":"array-root","input":"[{\"nested\":0}]","error":"invalid_argument","message":"Expected an object"},
+    {"name":"scalar-root","input":"true","error":"invalid_argument"},
+    {"name":"malformed-member","input":"{\"visible\":0,\"broken\":}","error":"invalid_argument"},
+    {"name":"trailing-data","input":"{\"visible\":0} {}","error":"invalid_argument"},
+    {"name":"missing-input","error":"runtime_error","message":"Cannot open JSON"}
+  ],
+  "named_sibling":{"name":"same-input-named-list-values","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","x","z"],"empty":[]}}
+}

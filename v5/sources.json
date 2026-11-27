@@ -1621,6 +1621,39 @@
   ],
   "jobs": [
     {
+      "source": "retained-nested-lists",
+      "route": "direct",
+      "target": "object_keys",
+      "callable": "bricks::keys",
+      "tests": "v5/fixtures/object-keys.json",
+      "stream": "foundational",
+      "approval_reference": "Local H1b qualification of x04 under the approved retained MIT structure archive and existing runtime pins.",
+      "priority": {
+        "path": "v5-active-binding-review-XX0KwCA7/report.json",
+        "sha256": "4a36931e5c47f444baad40c31290b9da22fccca10a4c146c423f4641fa0c35c8",
+        "ledger_revision": "4caf36b2963ec7d178eb703591d22d81de2f5db08626efd762bd68b122a39941"
+      },
+      "preflight": {
+        "path": "v5-object-keys-preflight-EQHe9mV9/components/emission.json",
+        "sha256": "b824fbcdc04c753358c806b7384c907318e5f4a222916a072a099533bf69ef09"
+      },
+      "writer": {
+        "manifest": "v5-json-writer-XX5c6CZq/stage/manifest.json",
+        "sha256": "eb1f18360dad5d57045ec6ba1aed5e984fe2694463ee4fd37c3defb10879cc4e",
+        "record_scope": {
+          "quantifier": "each_record",
+          "argument_index": 1,
+          "argument_type": "const std::vector<std::string>&",
+          "all_of": [{"id":"valid_utf8","value":true},{"id":"max_bytes_inclusive","value":2147483647}]
+        }
+      },
+      "fixture_files": {
+        "spec.json": "414f9041725e2a4bd0fec655855e98920e9a486629b341f418082520ecb035c9",
+        "client.cpp": "810dba19f3339ba77b213c807e58b0fbaf88f60016471732ee194e920ee7be89",
+        "annotation.json": "ad9000e762238d3f675bbdf98550ce65e4ea8b0ba99b3df63e18d1de899774f8"
+      }
+    },
+    {
       "source": "retained-json-text-writer",
       "route": "direct",
       "target": "write_numbers",
@@ -3776,6 +3809,11 @@
         "binding_id": "write_numbers",
         "manifest": "v5-write-numbers-XX4pevSw/stage/manifest.json",
         "sha256": "039d3c68859a10d23a6537a65360c1b498d853ebb9171e6d441d9e9d702590aa"
+      },
+      {
+        "binding_id": "object_keys",
+        "manifest": "v5-object-keys-XXrh8WsE/stage/manifest.json",
+        "sha256": "85effb130396abdcda2886cb38456aa94d3668821298f62c9778cfb3beaa6780"
       }
     ]
   },

@@ -933,6 +933,16 @@ J review_binding_stage(const Path &package, const std::string &pin,
   return binding_predecessor(stage, package, sealed, binding);
 }
 
+J review_scoped_json_writer(const Path &package, const std::string &pin,
+                            const J &scope, const J &binding) {
+  const auto path = project_file(runs, scope["manifest"].asString());
+  check(path.filename() == "manifest.json", "Expected a scoped JSON writer manifest");
+  const auto stage = path.parent_path();
+  const auto manifest = detached_manifest(stage, scope["sha256"].asString(), pin,
+                                           "unllm.scoped-file-evidence/1");
+  return json_writer_predecessor(stage, package, manifest, binding, scope["record_scope"]);
+}
+
 J select_ranked_scope(const Path &package, const std::string &parent,
                       const J &priority, const J &job) {
   auto next = priority["bindings"].begin();
