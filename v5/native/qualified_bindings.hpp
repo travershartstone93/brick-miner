@@ -12,6 +12,8 @@ inline constexpr auto qualified_prior_db = "evidence/qualified-bindings-compatib
 J qualified_binding_interface();
 J reviewed_import_members(const J &batches, const std::string &selection);
 J qualified_binding_entry(const Path &package, const J &reviewed, const std::string &regular_pin);
+J verify_qualified_binding_evidence(const Path &package, const Path &archive, const Path &registry,
+                                    const J &reviewed, const std::string &regular_pin);
 J build_qualified_projections(const Path &package, const Path &scratch, const J &document);
 J review_qualified_projections(const Path &package, const Path &scratch);
 J verify_qualified_bindings(const Path &package, const J &manifest);

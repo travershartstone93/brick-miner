@@ -204,6 +204,10 @@ miner::J review_xpath_matrix(const miner::Path &bundle, const miner::Path &archi
 miner::Path stage_qualified_batch(const miner::Path &parent, const std::string &pin,
                                   const miner::Path &regular, const miner::Path &registry,
                                   const std::string &registry_pin, const std::string &selection);
+miner::Path dispatch_active_inventory(const miner::Path &package, const std::string &pin,
+                                      const miner::Path &regular, const miner::Path &inventory,
+                                      const std::string &inventory_pin, const miner::Path &registry,
+                                      const std::string &registry_pin);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,

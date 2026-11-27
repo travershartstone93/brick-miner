@@ -2337,3 +2337,37 @@ The 61 predeclared cases include 22 admissions and 39 refusals. Eighteen ordinar
 Frozen tools at `735996e11fa894a1fcc8efbdad3dec169ccdeadf` reviewed all 105 active rows against `91639372` and its regular qualification parent `d15aee96`. The 78-row benchmark consists of 50 detached and 28 pending rows, with 27 already projected rows held as controls. Historical archived versions stay outside this active run and retain their separate inventory entries. [Frozen inventory](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-full-inventory-baseline-JD2n3Ktj/inventory.json) · [Tool and registry pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-full-inventory-baseline-JD2n3Ktj/pins.sha256)
 
 The frozen command `v5-miner backfill PACKAGE SHA --profile full-remaining` exited at qualification profile resolution with `Missing reviewed qualification batch`. The audit classified all 78 rows. Scheduler dispatch reached zero individual rows, staged zero with zero edits, and made zero individual automatic set-aside decisions. The baseline records the same shared dispatch blocker on each exact identity. Manual effort in this run was the cohort audit and command setup. Historical hand-authored lists, fixtures and code supply inherited evidence with unmeasured labour. The run did not reach a point where it could measure individual intervention requirements. Next, replace the shared profile selection blocker with ledger-driven dispatch under the existing eligibility and review gates, then rerun the same inventory. [Baseline receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-full-inventory-baseline-JD2n3Ktj/baseline.json)
+
+### H1b ledger-driven dispatch over all 78 remaining active bindings
+
+The native dispatcher independently reconstructs the entire frozen cohort and joins each binding by its raw digest. It applies the existing exact evidence and stage verifier to the eligible rows. The run generates one private batch selection from the passing rows and carries its digest in `unllm.h1b-active-dispatch/1`. The original registry supplies source and job approval. The private copy adds only the generated selection. No family list or binding fixture was edited for this run.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+f="$r/v5-h1b-full-inventory-baseline-JD2n3Ktj"
+.build/v5-inventory --dispatch-active-inventory \
+  "$r/v5-queue-XXRgVqOQ/stage/package" \
+  91639372081a6a180266b0b7ca20c0df6906a96b53676bf7776fa222ec1f7cfc \
+  "$r/v5-queue-XXH5XMi9/stage/package" "$f/inventory.json" \
+  4e8bfa2e8e8ea71bd999e7fb795360b1c42b3fa2bfa79ce2dfa0cbe7326ec4f0 \
+  --source-registry "$f/registry.json" \
+  cba301c77a5a51e01b7ba30edcb4c48cc6d4fb16a223dd0fe80209d676bd2d48
+~~~
+
+The baseline reached zero individual binding decisions. The new run reached all 78, with mutually exclusive outcomes of one staged, 76 automatically set aside and one requiring intervention. `named_lists` staged with zero fresh per-binding edits, using an inherited approved job, hand-authored fixture and prior ordinary qualification. That same binding counts under inherited evidence, so this run established zero bindings staged using only automatically authored assets. `nested_lists` needs a verifiable link between its archived source receipt and the approved direct job. The dispatcher left that evidence intact. Shared work comprised the new dispatch code and verification. Fresh per-binding edits were zero. Historical authoring time and shared human effort were unmeasured. [Dispatch receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-inventory-dispatch-XXgZULSx/receipt.json)
+
+| Automatic set-aside reason | Bindings |
+| --- | ---: |
+| Missing qualification evidence | 28 |
+| Domain-scoped evidence | 19 |
+| Typed parameters need their intake gate | 10 |
+| Structural binding needs its intake gate | 9 |
+| Selector-scoped evidence | 7 |
+| Alias-scoped evidence | 2 |
+| Record-scoped evidence | 1 |
+
+The successor verified all 1,598 files and live exact SQLite, Tantivy and Soufflé. The active review moved from 27 to 28 projected rows. The executable bundle, previous eight opt-in records and compatibility projections matched the parent. The 26.3-second first run and 29.0-second clean repeat had identical dispositions, canonical files outside the Tantivy directory, and Tantivy segment contents after ID normalization. Rehashed cohorts with a missing row or repeated identity were refused, as was an incorrect input pin. Language, capability-gap, XML-domain and native harness regressions passed. The run performed no activation. [Stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXk1tahQ/stage/package/manifest.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-inventory-dispatch-XXPHg3H0/receipt.json) · [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-dispatch-verify-beJ8eynz/evidence.sha256)
+
+Lack of sealed qualification evidence is the largest set-aside reason. Zero of those 28 exact IDs appear in the current registry's direct jobs or qualifier rule lists. The next increment uses full-cohort source and qualifier discovery to find reusable approved source and oracle paths, then measures how many can enter qualification without new per-binding setup. [Pending profile audit](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-dispatch-verify-beJ8eynz/pending-profile-audit.json)

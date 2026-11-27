@@ -774,4 +774,152 @@ Path stage_qualified_batch(const Path &parent, const std::string &pin,
   fs::rename(package, stage / "package");
   return stage / "package/manifest.json";
 }
+
+namespace {
+J active_cohort(const J &review) {
+  auto remaining = array(), projected = array();
+  for (const auto &row : review["active_dispositions"]) {
+    const auto &verdict = row["verdict"];
+    if (verdict == "detached-evidence-only" || verdict == "earlier-parent-evidence" ||
+        verdict == "pending-qualification")
+      remaining.append(row);
+    else {
+      check(verdict == "regular-stage-active" || verdict == "imported-active" || verdict == "qualified-opt-in",
+            "Unknown active cohort disposition");
+      projected.append(row["binding"]);
+    }
+  }
+  return object({{"schema", "unllm.h1b-active-cohort/1"}, {"catalog_sha256", review["package_sha256"]},
+      {"registry_sha256", review["registry_sha256"]}, {"total_active", review["active_dispositions"].size()},
+      {"remaining", remaining}, {"already_projected", projected}});
+}
+
+std::string automatic_exclusion(const J &row, const J &raw) {
+  const auto &verdict = row["verdict"], &evidence = row["evidence"];
+  if (verdict == "pending-qualification")
+    return "qualification_evidence_missing";
+  if (verdict == "earlier-parent-evidence")
+    return "current_parent_evidence_missing";
+  for (const auto &[field, reason] : {std::pair{"alias_of", "alias_requires_scoped_intake"},
+           {"record_scope", "record_scope_requires_scoped_intake"},
+           {"selector", "selector_requires_scoped_intake"},
+           {"domain_sha256", "domain_requires_scoped_intake"}})
+    if (evidence.isMember(field))
+      return reason;
+  if (raw["effect"].isNull())
+    return "structural_binding_requires_intake";
+  if (raw.isMember("when"))
+    return "conditional_binding_requires_intake";
+  if (!raw["args"].isNull() && raw["args"] != array())
+    return "typed_parameters_require_intake";
+  return {};
+}
+} // namespace
+
+Path dispatch_active_inventory(const Path &package, const std::string &pin,
+                               const Path &regular, const Path &inventory,
+                               const std::string &inventory_pin, const Path &registry,
+                               const std::string &registry_pin) {
+  const auto frozen = bytes(inventory), registry_bytes = bytes(registry);
+  check(sha(frozen) == inventory_pin && sha(registry_bytes) == registry_pin, "H1b dispatch input pin mismatch");
+  const auto cohort = parse(frozen);
+  const auto review_file = review_staged_bindings(package, pin, registry, registry_pin, regular);
+  const auto review = load(review_file);
+  check(dump(cohort) == dump(active_cohort(review)), "H1b dispatch cohort differs from the exact active review");
+  check(review.isMember("qualified_projections"), "H1b dispatch requires an existing exact binding view");
+  const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
+  const auto definitions = load(package / "bundle/providers/contracts.json");
+  std::map<std::string, J> raw_rows;
+  for (const auto &row : definitions["providers"])
+    check(raw_rows.emplace(compact_hash(row), row).second, "Duplicate raw binding digest");
+
+  auto results = array(), members = array();
+  unsigned set_aside = 0, intervention = 0;
+  auto reasons = object();
+  for (const auto &row : cohort["remaining"]) {
+    const auto &binding = row["binding"], &evidence = row["evidence"];
+    const auto &raw = raw_rows.at(binding["binding_sha256"].asString());
+    const auto name = raw["id"].asString();
+    auto reason = automatic_exclusion(row, raw);
+    auto result = object({{"binding", binding}, {"ledger_revision", row["ledger_revision"]},
+                           {"prior_disposition", row["verdict"]}, {"inherited_evidence", evidence},
+                           {"fresh_per_binding_edits", 0}});
+    if (!reason.empty()) {
+      result["outcome"] = "set-aside";
+      ++set_aside;
+    } else {
+      try {
+        const auto archive = project_file(runs, evidence["manifest"].asString()).parent_path();
+        const auto source = load(archive / "source.json");
+        result["inherited_job_fixture"] = source["job"]["tests"];
+        if (!source["job"].isObject()) {
+          reason = "archived_direct_job_missing";
+          result["diagnostic"] = "The detached source receipt needs an independently verified direct-job lineage.";
+        } else {
+          const auto entry = verify_qualified_binding_evidence(package, archive, registry, binding, regular_pin);
+          check(entry["manifest_sha256"] == evidence["manifest_sha256"] &&
+                    entry["binding"]["contract_sha256"] == evidence["contract_sha256"],
+                "Qualified archive differs from the active cohort pin: " + name);
+        }
+      } catch (const std::exception &error) {
+        reason = "qualified_evidence_rejected";
+        result["diagnostic"] = error.what();
+      }
+      if (reason.empty()) {
+        result["outcome"] = "ready";
+        members.append(object({{"binding_id", name}}));
+      } else {
+        result["outcome"] = "intervention-required";
+        ++intervention;
+      }
+    }
+    if (!reason.empty()) {
+      result["reason"] = reason;
+      reasons[reason] = reasons[reason].asUInt() + 1;
+    }
+    results.append(result);
+  }
+
+  const auto work = fresh_run("v5-h1b-inventory-dispatch");
+  const auto selection = "inventory-dispatch-" + inventory_pin;
+  auto receipt = object({{"schema", "unllm.h1b-active-dispatch/1"}, {"inventory_sha256", inventory_pin},
+      {"package_sha256", pin}, {"regular_parent_sha256", regular_pin}, {"registry_sha256", registry_pin},
+      {"review_sha256", digest(review_file)}, {"results", results}, {"reasons", reasons},
+      {"effort", object({{"fresh_per_binding_edits", 0},
+                          {"historical_asset_authoring", "inherited, effort unmeasured"},
+                          {"shared_setup", "native dispatch policy and one launch over the frozen cohort"}})},
+      {"production_activation", false}});
+  write(work / "dispatch-plan.json", receipt);
+  J stage;
+  unsigned staged = 0;
+  if (!members.empty()) {
+    auto generated = parse(registry_bytes);
+    check(!generated["qualified_review_batches"].isMember(selection), "Generated selection already exists");
+    generated["qualified_review_batches"][selection] = members;
+    const auto generated_path = work / "generated-registry.json";
+    write(generated_path, generated);
+    const auto generated_pin = digest(generated_path);
+    try {
+      const auto out = stage_qualified_batch(package, pin, regular, generated_path, generated_pin, selection);
+      stage = object({{"manifest", out.lexically_relative(runs).generic_string()}, {"manifest_sha256", digest(out)}});
+      staged = members.size();
+    } catch (const std::exception &error) {
+      receipt["stage_failure"] = object({{"step", "stage_qualified_batch"}, {"diagnostic", error.what()}});
+    }
+    receipt["generated_selection"] = selection;
+    receipt["generated_registry_sha256"] = generated_pin;
+  }
+  for (auto &row : receipt["results"])
+    if (row["outcome"] == "ready")
+      row["outcome"] = stage.isNull() ? "stage-blocked" : "staged";
+  receipt["stage"] = stage;
+  receipt["totals"] = object({{"remaining", results.size()}, {"staged", staged},
+      {"staged_with_no_fresh_per_binding_edits", staged}, {"staged_using_inherited_evidence", staged},
+      {"staged_without_inherited_evidence", 0}, {"automatic_set_asides", set_aside},
+      {"intervention_required", intervention}, {"blocked_during_stage", members.size() - staged}});
+  const auto temporary = work / ".receipt.json", out = work / "receipt.json";
+  write(temporary, receipt);
+  fs::rename(temporary, out);
+  return out;
+}
 } // namespace v5

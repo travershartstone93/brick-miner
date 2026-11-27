@@ -186,10 +186,10 @@ void check_archive_scope(const Path &archive, const J &binding, const J &raw,
         "Archive source or runtime approval differs from the pinned qualification");
 }
 
-void check_direct_scope(const Path &package, const Path &archive, const J &binding, const J &proof,
-                        const J &files, const J &source, const J &tested) {
+void check_direct_scope(const Path &package, const Path &archive, const Path &registry,
+                        const J &binding, const J &proof, const J &files, const J &source, const J &tested) {
   const auto name = binding["key"]["binding_id"].asString();
-  const auto job = retained_binding_job(package / qualified_registry, name);
+  const auto job = retained_binding_job(registry, name);
   check(job["route"] == "direct" && job["source"] == source["id"] && job["callable"] == binding["call"],
         "Qualified binding lacks an approved direct job: " + name);
   for (const auto *field : {"target", "route", "source", "callable", "tests"})
@@ -220,12 +220,12 @@ void check_direct_scope(const Path &package, const Path &archive, const J &bindi
 }
 } // namespace
 
-J qualified_binding_entry(const Path &package, const J &reviewed, const std::string &regular_pin) {
+J verify_qualified_binding_evidence(const Path &package, const Path &archive, const Path &registry,
+                                    const J &reviewed, const std::string &regular_pin) {
   const auto &key = reviewed["key"];
   const auto name = key["binding_id"].asString();
   const bool listing = std::find(qualified_archives.begin(), qualified_archives.end(), name) != qualified_archives.end();
   const auto path = retained_import_path(reviewed);
-  const auto archive = project_file(package, path);
   const auto manifest_pin = digest(archive / "manifest.json");
   const auto manifest = load(archive / "manifest.json"), pins = manifest["files"];
   auto files = tree_hashes(archive);
@@ -259,7 +259,7 @@ J qualified_binding_entry(const Path &package, const J &reviewed, const std::str
   const auto contract = load(archive / "contract.json");
   validate(contract, load(package / "contract.schema.json"));
   const auto &source = contract["source"], &iface = contract["interface"], &source_id = source["id"];
-  const auto approval = approved_source_entry(load(package / qualified_registry), source_id);
+  const auto approval = approved_source_entry(load(registry), source_id);
   const auto original = approved_source_entry(load(archive / "sources.json"), source_id);
   const auto header = source["header"].asString();
   check(approval == original && proof["source_id"] == source_id &&
@@ -290,10 +290,15 @@ J qualified_binding_entry(const Path &package, const J &reviewed, const std::str
   if (listing)
     check_archive_scope(archive, binding, raw, approval, files, source);
   else
-    check_direct_scope(package, archive, binding, proof, files, source, tested);
+    check_direct_scope(package, archive, registry, binding, proof, files, source, tested);
   return object({{"binding", binding}, {"contract", path + "/contract.json"},
                  {"source_registry", path + "/sources.json"}, {"manifest", path + "/manifest.json"},
                  {"manifest_sha256", manifest_pin}});
+}
+
+J qualified_binding_entry(const Path &package, const J &reviewed, const std::string &regular_pin) {
+  const auto archive = project_file(package, retained_import_path(reviewed));
+  return verify_qualified_binding_evidence(package, archive, package / qualified_registry, reviewed, regular_pin);
 }
 
 J build_qualified_projections(const Path &package, const Path &scratch, const J &document) {
