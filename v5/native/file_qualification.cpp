@@ -67,15 +67,27 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
   const bool writes = probe != JsonFileProbe::direct_reader;
   const auto fault = test["fault"].asString();
   const std::string target = fault == "missing-parent" ? "missing/out" : "out";
+  const bool watch_temp = test.get("temporary_directory", false).asBool();
   fs::create_directories(dir);
+  check(!(test.isMember("input") && test.isMember("input_hex")), "Conflicting probe inputs");
   if (test.isMember("input"))
     save(dir / "in", test["input"].asString());
+  if (test.isMember("input_hex")) {
+    const auto hex = QByteArray::fromStdString(test["input_hex"].asString());
+    const auto input_bytes = QByteArray::fromHex(hex);
+    check(input_bytes.toHex() == hex, "Invalid probe input hex");
+    save(dir / "in", input_bytes.toStdString());
+  }
+  if (watch_temp)
+    fs::create_directory(dir / "tmp");
   if (fault == "directory")
     save(dir / "out/member", "untouched");
   else if (existing)
     save(dir / target, "sentinel");
   auto tree = tree_hashes(dir);
   auto argv = sandbox(exe, dir);
+  if (watch_temp)
+    argv.insert(argv.end() - 1, {"--setenv", "TMPDIR", "/case/tmp"});
   if (fault == "limit-8")
     argv.insert(argv.end() - 1, {"/usr/bin/env", "--ignore-signal=XFSZ",
                                 "/usr/bin/prlimit", "--fsize=8:8", "--"});
@@ -100,15 +112,20 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
           "Wrong JSON probe exception for " + name);
   }
   check(tree_hashes(dir) == tree, "Unexpected file effect: " + name);
+  if (watch_temp)
+    check(fs::is_empty(dir / "tmp"), "Temporary files survived " + name);
   check((fault != "missing-parent" || !fs::exists(dir / "missing")) &&
             (fault != "directory" || fs::is_directory(dir / target)),
         "Unexpected destination directory effect: " + name);
   const auto before = fault == "directory" ? "directory" : existing ? "existing" : "absent";
-  return object({{"case", name}, {"input_sha256", tree["in"]},
+  auto observation = object({{"case", name}, {"input_sha256", tree["in"]},
                  {"exit", result.status}, {"value", value},
                  {"direct_exception", failure},
                  {"destination_before", writes ? J(before) : J()},
                  {"destination_after_sha256", tree[target]}});
+  if (watch_temp)
+    observation["temporary_directory_clean"] = true;
+  return observation;
 }
 
 J emit_json_file_suite(const Path &work, const Path &catalog, const std::string &name,

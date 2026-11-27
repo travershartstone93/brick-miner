@@ -1,0 +1,19 @@
+{
+  "schema": "unllm.decoded-text-probes/1",
+  "direct": [
+    {"name":"crlf-and-eof","input":"alpha\r\n\n b \r\ntrail","expected":["616c7068610d","","2062200d","747261696c"]},
+    {"name":"high-bytes-and-nul","input_hex":"ff00410a0080ff0a","expected":["ff0041","0080ff"]},
+    {"name":"empty-file","input":"","expected":[]},
+    {"name":"terminal-newlines","input":"\n\n","expected":["",""]},
+    {"name":"missing-decoded-file","error":"runtime_error","message":"Cannot open text"}
+  ],
+  "control":{"case":"crlf-and-eof","expected":["616c706861","","206220","747261696c"]},
+  "ordinary": [
+    {"name":"line-crosses-members","members":["  fir","st \r\n\n\tsecond\n third "],"expected":["first","","second","third"]},
+    {"name":"nul-and-utf8","members":[" \tA\u0000B\t \n \u00a0x\u00a0 \r\nlast"],"expected":["A\u0000B","\u00a0x\u00a0","last"]},
+    {"name":"empty-member","members":[""],"expected":[]},
+    {"name":"blank-records","members":["\n \t\n \r\n"],"expected":["","",""]},
+    {"name":"missing-gzip","error":"missing gzip input"},
+    {"name":"truncated-gzip","members":[" discarded "],"truncate":true,"error":"truncated gzip input"}
+  ]
+}

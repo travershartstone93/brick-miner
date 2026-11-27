@@ -512,12 +512,14 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
   const auto profile = registry["qualification_batches"][profile_id];
   const bool acquired = profile["origin"] == "acquired";
   const bool tar_alias = profile["probe_schema"] == tar_alias_probes;
+  const bool decoded = profile["probe_schema"] == decoded_text_probes;
   const auto input = profile.get("input", "strings");
   check(profile.isObject() && (!acquired || profile["acquired_rules"].isObject()) &&
             profile["probe_schema"].isString() &&
             (input == "strings" ||
              (!acquired && input == directory_port && profile["probe_schema"] ==
                  "unllm.directory-reader-probes/1") ||
+             (!acquired && decoded && input == "decoded_bytes") ||
              (!acquired && tar_alias && input == "in:application/x-tar" &&
                  profile["archive_rules"].isObject())) &&
             profile["rules"].isArray() && !profile["rules"].empty(),
@@ -586,7 +588,8 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
       reason = tar_alias ? "No approved TAR alias probe with prior sibling evidence"
                          : "No approved probe rule for this binding";
     else if (row["from"] != input || row["to"] != "strings" ||
-             row["args"] != array() || row["effect"] != id ||
+             (decoded ? (!row["args"].isNull() || !row["effect"].isNull())
+                      : (row["args"] != array() || row["effect"] != id)) ||
              !(tar_alias ? (row["call"] == "bricks::archives::names<>" ||
                             row["call"] == "bricks::archives::names<AE_IFREG>")
                           : std::regex_match(row["call"].asString(),
@@ -652,6 +655,10 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   const auto &profile = batch["profile"], &candidate = batch["candidates"][name];
   if (profile["probe_schema"] == tar_alias_probes) {
     qualify_tar_alias(batch, candidate, out);
+    return;
+  }
+  if (profile["probe_schema"] == decoded_text_probes) {
+    qualify_decoded_text(batch, candidate, out);
     return;
   }
   const auto &row = candidate["binding"], &record = candidate["record"];

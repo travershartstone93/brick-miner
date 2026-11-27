@@ -1644,6 +1644,32 @@
         "sha256": "2bc0510cb1078c1a4dbec3a5308e1f459fbc0dcce46f9290817b47cf29b7325f"
       }
     },
+    "decoded-text": {
+      "source": "retained-text-measures",
+      "member": "headers/text_ops.hpp",
+      "input": "decoded_bytes",
+      "probe_schema": "unllm.decoded-text-probes/1",
+      "probes": "fixtures/decoded-text.json",
+      "client": "fixtures/decoded-text-client.cpp",
+      "rules": ["decoded_text"],
+      "control": {"binding": "decoded_text", "rule": "strip_cr"},
+      "h3": {
+        "path": "docs/evidence/v5-h3/multifile-assembly.json",
+        "sha256": "2569460e68d8a2da01ec0d42e89aefd9faaad546082da49142249689e2b52a60"
+      },
+      "h3_lock": {
+        "path": "experiments/v5-h3-multifile-s2AfGq42/final/project/dependency-lock.json",
+        "sha256": "c6586776651d241222c1cf03a9cae38659a024ef96bb0c07cac624ac60c571ec"
+      },
+      "preflight": {
+        "path": "v5-decoded-text-preflight-P9bgJ0s7/components/emission.json",
+        "sha256": "c6c5e5303bcb702f7eb67bba6b0fe8d1bd01c5902ebabb8874ca32a08fe19d42"
+      },
+      "reconciliation": {
+        "path": "v5-active-binding-review-XXdud2Th/report.json",
+        "sha256": "d9458d94d1335b63885140b4fa88be34d20b8b6486377e4120250bcfe9c41c84"
+      }
+    },
     "text-trim": {
       "source": "retained-text-measures",
       "example_source": "retained-recursive-files",
@@ -4104,6 +4130,11 @@
         "binding_id": "trim_lines",
         "manifest": "v5-backfill-XXHaOoBJ/qualify-trim_lines/stage/manifest.json",
         "sha256": "d211ab35e3b36641a789eacef758364daabfc52d34d342d6d8ec72a734c02cd0"
+      },
+      {
+        "binding_id": "decoded_text",
+        "manifest": "v5-backfill-XXBMd0QA/qualify-decoded_text/stage/manifest.json",
+        "sha256": "f24fee61417e1a3d40996c84ebded215a4bca1fe90536ef84459e2975fc22563"
       }
     ]
   },

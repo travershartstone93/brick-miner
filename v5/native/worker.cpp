@@ -385,6 +385,12 @@ Result launch(const Job &job, const Path &work, const Path &out,
       ro(rt);
       ro(rt + ".sig");
     }
+    if (batch["profile"]["probe_schema"] == decoded_text_probes) {
+      const auto &profile = batch["profile"];
+      ro(project_file(main_repo, profile["h3"]["path"].asString()));
+      ro(project_file(volume / "unllm", profile["h3_lock"]["path"].asString()));
+      ro(project_file(runs, profile["preflight"]["path"].asString()));
+    }
   } else {
     for (const auto &stage : pilot_jobs(load(v5_root() / "sources.json")))
       if (stage.name != job.name && fs::exists(work / stage.name))
