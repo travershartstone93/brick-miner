@@ -1987,6 +1987,26 @@
     },
     {
       "source": "retained-nested-lists",
+      "route": "audit",
+      "target": "read_named_lists",
+      "callable": "bricks::named<bricks::NamedLists>",
+      "approval_reference": "Local reachability audit of the x01 conversion alias under the reviewed retained MIT structure archive.",
+      "priority": {
+        "path": "v5-active-binding-review-XXZP13UY/report.json",
+        "sha256": "3237d987cab4ecd5435a27f7c66254666193a781ca81d9e0c3d34975bd861fe6",
+        "ledger_revision": "58d6605275cb10c3064bbc073579a79a3773eafa3ce68f835d625643dd04f14c"
+      },
+      "canonical": {
+        "manifest": "v5-named-lists-XXL6Js1h/stage/manifest.json",
+        "sha256": "d0f0b6a437f096208c17fc703f72cc8445f95f145debe3373e23e69c3c896c21"
+      },
+      "pipeline": {
+        "manifest": "v5-write-named-lists-XXrdu08g/stage/manifest.json",
+        "sha256": "2dec43593950da944d305a3d66ef16e1e147cdacac81ce572e96c98ac9779543"
+      }
+    },
+    {
+      "source": "retained-nested-lists",
       "route": "direct",
       "target": "write_named_lists",
       "callable": "bricks::save_named",

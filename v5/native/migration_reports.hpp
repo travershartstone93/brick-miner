@@ -166,6 +166,8 @@ miner::J review_scoped_json_writer(const miner::Path &package, const std::string
 void verify_scoped_json_records(const miner::J &records, const miner::J &writer);
 miner::J review_read_alias(const miner::Path &package, const std::string &pin,
                             const miner::J &alias, const miner::J &raw);
+miner::Path audit_named_lists_alias(const miner::Path &package, const std::string &pin,
+                                    const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_named_sets_alias(const miner::Path &package, const std::string &pin,
                                     const miner::Path &registry,
                                     const std::string &registry_pin);

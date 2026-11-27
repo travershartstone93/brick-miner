@@ -2052,3 +2052,23 @@ Six direct cases passed twice, and each ordinary catalog arm passed eight execut
 Canonical reconciliation records 67 current-parent detached, nine regular-stage and 29 pending bindings. Intake rejected the matching-line receipt submitted for trim. The three path-profile integration receipts reproduced byte for byte. Language, capability-gap, XML-domain and shared API checks passed. The yield was one retained qualification, zero acquired capabilities and zero activations. [Reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXZP13UY/report.json) · [Wrong-binding control](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-text-trim-verify-NHRKdsFh/wrong-binding.err) · [Path regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-backfill-XXZcAIPe)
 
 Next, review the pending `read_named_lists` conversion alias. The exact x01 callable, header and ports match the qualified `named_lists` reader once the binding ID and outcome label are removed. The existing named-list writer and the named-set and nested-list alias qualifiers provide the approved evidence and conversion checks to reuse. [Existing reader alias qualifier](native/structured_read_alias.cpp)
+
+### H1b named-list conversion alias reachability
+
+The native audit verified the exact x01 `read_named_lists` binding against the pinned `named_lists` reader and `write_named_lists` receipts. Its callable, source closure and input and output ports match the canonical x01 reader. The alias declares a conversion and has an empty observable effect. [Reader evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-named-lists-XXL6Js1h/stage/manifest.json) · [Writer evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-write-named-lists-XXrdu08g/stage/manifest.json)
+
+The ordinary named-list goal selected `named_lists → write_named_lists` and passed 28 executions across both destination states, including 18 expected refusals. Exact alias removal reproduced the emitted program, executable and verdicts. Removing the canonical row retained the alias and writer and left the named-list outcome without a plan. A conversion request with an empty operation list returned the planner's one-outcome minimum. The audit records `pending-planner-conversion` and preserves the two negative planner replies. Canonical reconciliation records 67 current-parent detached, nine regular-stage and 29 pending bindings, with zero activations. [Audit receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-read-named-lists-audit-XXmdPXpu/receipt.json) · [Canonical reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXdud2Th/report.json)
+
+```sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-queue-XXH5XMi9/stage/package"
+pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
+.build/v5-inventory --audit-read-named-lists "$p" "$pin" \
+  --source-registry v5/sources.json "$(sha256sum v5/sources.json | cut -d ' ' -f1)"
+```
+
+Two fresh audits reproduced receipt SHA-256 `ba9013db6247c687a5eb73cb3d90525305565711166006300cbcc42542e9d12d`. The audit rejected a wrong registry pin. The named-set and nested-list alias regressions reproduced their frozen manifests. Language, capability-gap and XML-domain checks passed. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-read-named-lists-audit-XXQoHfs3/receipt.json) · [Wrong registry pin](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-named-list-alias-verify-LRGIFJaY/wrong-registry.err) · [Named-set regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-read-named-sets-XXwDh12n/stage/manifest.json) · [Nested-list regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-read-nested-lists-XXrv82qS/stage/manifest.json)
+
+The next pending conversion is `decoded_text`. The normal planner found a complete `gzip_intermediate → decoded_text → trim_lines → write_texts` route on the same pinned catalog, with exact emission SHA-256 `c6c5e5303bcb702f7eb67bba6b0fe8d1bd01c5902ebabb8874ca32a08fe19d42`. Reuse the H3 gzip route's retained decoder, ownership and dependency evidence, and qualify the exact conversion with independent cases and removal. [Gzip-to-trim preflight](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-decoded-text-preflight-P9bgJ0s7/components/emission.json) · [H3 runtime evidence](../../unllm-upgrade/docs/evidence/v5-h3/multifile-assembly.json)

@@ -370,6 +370,7 @@ int main(int argc, char **argv) try {
       {"--qualify-named-lists", qualify_named_lists},
       {"--qualify-named-sets", qualify_named_sets},
       {"--qualify-object-keys", qualify_object_keys},
+      {"--audit-read-named-lists", audit_named_lists_alias},
       {"--qualify-read-named-sets", qualify_named_sets_alias},
       {"--qualify-read-nested-lists", qualify_nested_lists_alias},
       {"--qualify-reverse-groups", qualify_reverse_groups},

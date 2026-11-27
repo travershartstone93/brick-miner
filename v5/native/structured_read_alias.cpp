@@ -208,6 +208,95 @@ Path qualify_alias(const Path &package, const std::string &pin, const Path &regi
 }
 } // namespace
 
+Path audit_named_lists_alias(const Path &package, const std::string &pin,
+                            const Path &registry, const std::string &registry_pin) {
+  verify(package, pin);
+  const std::string id = "read_named_lists";
+  const auto job = retained_binding_job(registry, id, registry_pin);
+  check(job == retained_binding_job(v5_root() / "sources.json", id) &&
+            job["route"] == "audit" && job["source"] == "retained-nested-lists" &&
+            sources()["retained-nested-lists"]["approval"] == "local-pilot",
+        "Unreviewed named-list alias audit");
+  const auto bundle = package / "bundle", base = verified_base();
+  const auto rows = load(bundle / "providers/contracts.json")["providers"];
+  const auto canonical = select_binding(rows, "named_lists", "x01",
+                                        "in:application/json", "named_lists");
+  check(canonical["call"] == job["callable"], "Changed named-list callable");
+  auto alias = canonical;
+  alias["id"] = id;
+  alias.removeMember("effect");
+  check(std::count(rows.begin(), rows.end(), alias) == 1,
+        "Missing exact named-list alias");
+  const auto identity = file_binding_identity(alias, bundle);
+  check_priority(job["priority"], pin, identity);
+  const auto reader = review_read_alias(package, pin, object({
+      {"schema", "unllm.binding-read-alias/1"}, {"canonical_scope", job["canonical"]}}), alias);
+  const auto writer = object({{"id", "write_named_lists"}, {"brick", "j85"},
+                              {"header", "structure.hpp"}, {"call", "bricks::save_named"},
+                              {"args", array()}, {"from", "named_lists"}, {"to", "out:application/json"}});
+  auto key = file_binding_identity(writer, bundle);
+  auto exact = key["key"];
+  exact["binding_sha256"] = key["binding_sha256"];
+  exact["header_sha256"] = key["header_sha256"];
+  const auto writer_proof = review_binding_stage(package, pin, job["pipeline"], exact);
+
+  const auto prior = scope_path(job["canonical"]);
+  const auto cases = load(prior / "spec.json")["cases"];
+  check(!cases.empty(), "Missing canonical named-list cases");
+  const auto work = fresh_run("v5-read-named-lists-audit");
+  fs::create_directory(work / ".test-programs");
+  const auto tools = file_qualification_tools();
+  const auto spec = goal("named_lists"), chain = array({"named_lists", "write_named_lists"});
+  const auto baseline = emit_json_file_suite(work, base, "baseline", spec, chain, cases);
+  const auto pinned = load(prior / "integration.json")["baseline"];
+  check(baseline["emission_sha256"] == pinned["emission_sha256"] &&
+            baseline["program_sha256"] == pinned["program_sha256"],
+        "Canonical named-list program changed from qualification");
+
+  const auto cut = work / "control-bundle";
+  const auto catalog = read_tree(bundle);
+  write_tree(cut / "without-alias", remove_binding(catalog, alias));
+  const auto without_alias = emit_json_file_suite(work, cut / "without-alias", "without-alias",
+                                                 spec, chain, cases);
+  check(without_alias == baseline, "Removing the alias affected the canonical route");
+  write_tree(cut / "without-canonical", remove_binding(catalog, canonical));
+  const auto alias_only = plan(cut / "without-canonical", spec, work / "alias-only");
+  const auto conversion = spec_for("application/json", "application/json",
+                                   object({{"operations", array()}, {"uncovered", array()}}));
+  const auto zero_effects = plan(cut / "without-canonical", conversion, work / "zero-effects");
+  const auto no_complete = [](const J &reply) {
+    const auto &providers = reply["providers"];
+    return providers.isArray() &&
+           std::none_of(providers.begin(), providers.end(), [](const J &p) {
+             return p["status"] == "complete" && p["uncovered"].empty();
+           });
+  };
+  check(no_complete(alias_only) && alias_only["gaps"]["r"].asString().find("named_lists") != std::string::npos &&
+            alias_only["interpretation_errors"].empty() && alias_only["clarifications"].empty() &&
+            no_complete(zero_effects) && zero_effects["gaps"]["r"] ==
+                "Expected between one and 32 ordered outcomes",
+        "Named-list alias reachability changed");
+  check(tools == file_qualification_tools(), "Alias audit toolchain changed");
+  write(work / "spec.json", object({{"canonical_goal", spec}, {"conversion_goal", conversion}, {"cases", cases}}));
+  auto report = object({{"schema", "unllm.read-alias-reachability/1"},
+                        {"disposition", "pending-planner-conversion"},
+                        {"catalog_sha256", pin}, {"active_catalog_sha256", base_hash},
+                        {"binding", identity}, {"raw_binding", alias},
+                        {"reader", reader}, {"writer", writer_proof},
+                        {"job", job}, {"tools", tools}, {"spec_sha256", digest(work / "spec.json")},
+                        {"baseline", baseline}, {"without_alias", without_alias},
+                        {"without_canonical", alias_only}, {"zero_effects", zero_effects},
+                        {"programs_sha256", tree_hashes(work / ".test-programs")}});
+  const auto receipt = work / "receipt.json";
+  write(work / ".receipt.json", report);
+  run({"sync", "-f", work / ".receipt.json"});
+  fs::remove_all(work / ".test-programs");
+  fs::remove_all(cut);
+  fs::rename(work / ".receipt.json", receipt);
+  run({"sync", "-f", work});
+  return receipt;
+}
+
 Path qualify_named_sets_alias(const Path &package, const std::string &pin,
                               const Path &registry, const std::string &registry_pin) {
   return qualify_alias(package, pin, registry, registry_pin, named_sets);
