@@ -2,11 +2,18 @@
   "schema":"unllm.path-part-probes/1",
   "cases":[
     {"name":"archived-example","records":["dir/../log/a.tar.gz","f","dir/b.log"],
-      "extensions":[".gz","",".log"],"filename_stems":["a.tar","f","b"]},
+      "extensions":[".gz","",".log"],"filename_stems":["a.tar","f","b"],
+      "normalize_paths":["log/a.tar.gz","f","dir/b.log"]},
     {"name":"dot-and-empty-boundaries","records":["",".","..","/","dir/","dir/.hidden","dir/file.","dir/a..b"],
-      "extensions":["","","","","","",".",".b"],"filename_stems":["",".","..","","",".hidden","file","a."]},
+      "extensions":["","","","","","",".",".b"],"filename_stems":["",".","..","","",".hidden","file","a."],
+      "normalize_paths":["",".","..","/","dir/","dir/.hidden","dir/file.","dir/a..b"]},
     {"name":"case-spelling-and-repetition","records":["猫/.env.local","d/a.TXT","d/a.txt","d/a.TXT","d/ with space .zip","d/file\\name.log"],
-      "extensions":[".local",".TXT",".txt",".TXT",".zip",".log"],"filename_stems":[".env","a","a","a"," with space ","file\\name"]},
-    {"name":"empty-sequence","records":[],"extensions":[],"filename_stems":[]}
+      "extensions":[".local",".TXT",".txt",".TXT",".zip",".log"],"filename_stems":[".env","a","a","a"," with space ","file\\name"],
+      "normalize_paths":["猫/.env.local","d/a.TXT","d/a.txt","d/a.TXT","d/ with space .zip","d/file\\name.log"]},
+    {"name":"empty-sequence","records":[],"extensions":[],"filename_stems":[],"normalize_paths":[]},
+    {"name":"lexical-parent-and-separator-boundaries",
+      "records":["a//b/./c/../","../../d/../e","/../../a//b","a/..","a//b/..","//root///x","dir/file\\..","../a/../../a.txt"],
+      "extensions":["","","","","","",".",".txt"],"filename_stems":["","e","b","..","..","x","file\\.","a"],
+      "normalize_paths":["a/b/","../../e","/a/b",".","a/","/root/x","dir/file\\..","../../a.txt"]}
   ]
 }

@@ -50,15 +50,17 @@ J annotation(const std::string &meaning, const J &candidate, const J &profile) {
                    {"platform", array({"tested Linux x86_64"})},
                    {"dependencies", array({"C++17 standard library"})},
                    {"resources", array({"Resource scaling unmeasured"})}})}});
-  if (candidate["origin"] == "acquired") {
-    const auto &rule = profile["acquired_rules"][candidate["binding"]["id"].asString()];
+  const bool acquired = candidate["origin"] == "acquired";
+  const auto &rule = profile[acquired ? "acquired_rules" : "retained_annotations"]
+                            [candidate["binding"]["id"].asString()];
+  if (acquired) {
     result["primary_family"] = rule["primary_family"];
     result["interface"]["semantic_input"] = rule["semantic_input"];
-    for (const auto &facet : rule["facets"].getMemberNames())
-      result["facets"][facet] = rule["facets"][facet];
-    for (const auto &name : rule["claims"].getMemberNames())
-      result["claims"][name] = rule["claims"][name];
   }
+  for (const auto &facet : rule["facets"].getMemberNames())
+    result["facets"][facet] = rule["facets"][facet];
+  for (const auto &name : rule["claims"].getMemberNames())
+    result["claims"][name] = rule["claims"][name];
   return result;
 }
 

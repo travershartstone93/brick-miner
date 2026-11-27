@@ -1626,7 +1626,18 @@
       "probe_schema": "unllm.path-part-probes/1",
       "probes": "fixtures/path-part-probes.json",
       "client": "fixtures/path-part-client.cpp",
-      "rules": ["filename_stems", "extensions"],
+      "rules": ["filename_stems", "extensions", "normalize_paths"],
+      "retained_annotations": {
+        "normalize_paths": {
+          "facets": {"abstraction": ["lexical path normalization"]},
+          "claims": {
+            "effects": {"status": "declared", "detail": "Transforms path spellings lexically without traversing the filesystem. File effects belong to the surrounding reader and writer.", "evidence": ["source.json"]},
+            "refinements": {"status": "observed", "detail": "Fixtures covered empty input, roots, repeated separators, dot components, leading relative parents, trailing separators, Unicode spellings and repeated values on Linux.", "evidence": ["spec.json", "standalone.json"]},
+            "state_protocol": {"status": "not-applicable", "detail": "One lexical transformation returning an owned value sequence.", "evidence": ["source.json", "client.cpp"]},
+            "specification_question": {"status": "declared", "detail": "Should the program lexically normalize the components and separators in each path?", "evidence": ["spec.json"]}
+          }
+        }
+      },
       "control": {"binding": "extensions", "rule": "filename_stems"},
       "reconciliation": {
         "path": "v5-active-binding-review-XXh9aJg9/report.json",
@@ -3949,6 +3960,21 @@
         "binding_id": "xml_paths",
         "manifest": "v5-xml-paths-XXYc0YUY/stage/manifest.json",
         "sha256": "792dbad028383ef1e2cea7a2d374cbe8a0113a5450e1a1f02c9b5168ef2eebe4"
+      },
+      {
+        "binding_id": "extensions",
+        "manifest": "v5-backfill-XXEifEVT/qualify-extensions/stage/manifest.json",
+        "sha256": "e50f145afe7fb55fdaa7e489889506dcd80d5d8b099b67b9bf8bcebc1893a737"
+      },
+      {
+        "binding_id": "filename_stems",
+        "manifest": "v5-backfill-XXEifEVT/qualify-filename_stems/stage/manifest.json",
+        "sha256": "75aa8f8c14018674cfe36b6874cd0ffec48ab2a2a74f4859e4021c9a8e2287c1"
+      },
+      {
+        "binding_id": "normalize_paths",
+        "manifest": "v5-backfill-XXEifEVT/qualify-normalize_paths/stage/manifest.json",
+        "sha256": "0c7b8184a4b799762ac79801a51b721f27f178761322e24a6b1c1fa70005925d"
       }
     ]
   },
