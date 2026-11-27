@@ -1,0 +1,22 @@
+{
+  "binding":{"component_id":"x15","binding_id":"matching_lines","from":"strings","to":"strings"},
+  "cases":[
+    {"name":"archived-example","needle":"ro","records":[" b ","","frog","frog","á.c","frog"],"expected":["frog","frog","frog"]},
+    {"name":"literal-metacharacter","needle":".csv","records":[".csv-top","prefix.csv","prefixXcsv","PREFIX.CSV","prefix.csv",""],"expected":[".csv-top","prefix.csv","prefix.csv"]},
+    {"name":"h016-book-selector","needle":"book","saved_request_witness":true,"records":["book,west,-4","note,logbook,8","BOOK,other,-2","bank,west,-2","book,west,-4"],"expected":["book,west,-4","note,logbook,8","book,west,-4"]},
+    {"name":"h016-bank-selector","needle":"bank","saved_request_witness":true,"records":["bank,south,-4","bank,south,7","note,riverbank,2","BANK,west,-3","book,south,-9"],"expected":["bank,south,-4","bank,south,7","note,riverbank,2"]},
+    {"name":"empty-needle","needle":"","records":["a",""," b ","a"],"expected":["a",""," b ","a"]},
+    {"name":"empty-input","needle":"book","records":[],"expected":[]},
+    {"name":"no-match","needle":"bank","records":["BANK","x",""],"expected":[]},
+    {"name":"utf8-byte-match","needle":"é","records":["é","café","É","éx"],"expected":["café","éx"]},
+    {"name":"nul-record","needle":"book","records":["b\u0000book","b\u0000","book\u0000tail"],"expected":["b\u0000book","book\u0000tail"]},
+    {"name":"nul-needle","needle":"\u0000b","records":["a\u0000b","b","\u0000c","\u0000b"],"expected":["a\u0000b","\u0000b"],"standalone_only":true},
+    {"name":"line-break-in-record","needle":"a\nb","records":["a","b","a\nb","x a\nb tail"],"expected":["a\nb","x a\nb tail"],"standalone_only":true}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-needle","parameters":{}},
+    {"name":"numeric-needle","parameters":{"needle":42}},
+    {"name":"prefix-instead-of-needle","parameters":{"prefix":".csv"}}
+  ],
+  "prefix_sibling":{"prefix":".csv","records":[".csv-top","prefix.csv","prefixXcsv","PREFIX.CSV","prefix.csv",""],"expected":[".csv-top"]}
+}

@@ -1,0 +1,27 @@
+{
+  "description":"Keep strings containing the exact case-sensitive byte sequence anywhere in the record.",
+  "primary_family":"algorithms",
+  "interface":{"semantic_input":"Ordered records and a literal byte-string needle.","semantic_output":"Ordered subsequence of the original records.","parameters":{"needle":"text"}},
+  "facets":{
+    "technical_hierarchy":["algorithms","literal substring selection"],"application":["text processing","log selection"],
+    "construction_role":["filter"],"abstraction":["ordered sequence of strings"],
+    "implementation_form":["retained C++ header with standard string matching"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","Qt6Core headers and the retained provider types for the shared translation unit"],
+    "resources":["Copies retained records. Runtime and peak memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Provide an in-memory string sequence and a text needle. The ordinary line-reader route treats line breaks as record boundaries.","evidence":["original/headers/text_ops.hpp","integration.json"]},
+    "postconditions":{"status":"observed","detail":"The exact matching original strings were returned in encounter order, preserving duplicates. An empty needle retained every record.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested match was literal and case-sensitive at any byte offset. A dot was literal, and composed UTF-8 did not match its decomposed spelling. NUL and newline in the needle were tested at the direct interface.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The original in-memory sequence was unchanged. The surrounding reader and writer perform the ordinary chain's file I/O.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Empty input yielded empty output. Matching records retained their exact bytes, order and multiplicity in the tested cases.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No general property proof or exhaustive domain was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The independent C++ search oracle and frozen examples establish bounded observations.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"Single synchronous call without a state object.","evidence":["original/headers/text_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows both arguments by const reference and returns an owning vector of strings by value.","evidence":["client.cpp","original/headers/text_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent calls remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread-affinity behavior remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The separately pinned project example matches the interior literal ro and keeps three duplicate frog records.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"What exact literal text must occur anywhere in the record? This operation compares bytes case-sensitively.","evidence":["source.json","standalone.json"]}
+  }
+}

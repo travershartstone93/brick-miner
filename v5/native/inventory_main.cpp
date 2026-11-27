@@ -391,6 +391,7 @@ int main(int argc, char **argv) try {
       {"--qualify-filter-membership", qualify_filter_membership},
       {"--qualify-first-matching-field", qualify_first_matching_field},
       {"--qualify-filter-extension", qualify_filter_extension},
+      {"--qualify-matching-lines", qualify_matching_lines},
       {"--qualify-json-writer", qualify_json_writer}};
   if ((argc == 4 || argc == 7) && file_trials.contains(argv[1])) {
     auto qualify = file_trials.at(argv[1]);
@@ -417,7 +418,7 @@ int main(int argc, char **argv) try {
       "--qualify-nested-lists, --qualify-zip-records, "
       "--qualify-tree-records, --qualify-json-records, --qualify-csv-records, --qualify-uri-records, "
       "--qualify-sqlite-records, --qualify-xml-records, "
-      "--qualify-filter-extension, "
+      "--qualify-filter-extension, --qualify-matching-lines, "
       "--qualify-json-writer, --qualify-filter-records, --qualify-report-fields, "
       "--qualify-group-rows, --qualify-column, --qualify-select-group-row, "
       "--qualify-tab-records, --qualify-aggregate-groups, --qualify-annotate-group-measure "

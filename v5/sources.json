@@ -1530,6 +1530,18 @@
   ],
   "jobs": [
     {
+      "source":"retained-text-measures","route":"direct","target":"matching_lines",
+      "callable":"bricks::contains_text","tests":"v5/fixtures/matching-lines.json","stream":"foundational",
+      "documentation_sha256":"15459d1462e44736ce30c63c82ded87d5f6188b69390a6e7aaedab6a13316599",
+      "priority":{"path":"v5-active-binding-review-XXVqdOxZ/report.json",
+                  "sha256":"ec376039d18b399c19255f888822d5d840b7e0099bcafdf53478de93cb79cd3e"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H016/run/calls/interpret/response.json",
+                              "sha256":"aa50ba96a8d0f33eec914a029c29cc3557d77f3fc06093fd89ec2a2fa8fae548"},
+      "example":{"revision":"a13caea53e2db128e4a2b62ffd1d38c3ae3a709a",
+                 "path":"experiments/boilerplate/component-trial/expanded/behavior-fixtures.json",
+                 "sha256":"22cb518edc2902235202a3c8830ddb738d2b5298e6e71bab64e7354f7ffdabe7"}
+    },
+    {
       "source":"retained-first-items","route":"direct","target":"last_items",
       "callable":"bricks::take_last","tests":"v5/fixtures/last-items.json","stream":"foundational",
       "priority":{"path":"v5-active-binding-review-XXJUe85X/report.json",
@@ -3325,6 +3337,11 @@
         "binding_id": "last_items",
         "manifest": "v5-last-items-XXvE50jl/stage/manifest.json",
         "sha256": "fa035f6268a9aa184b0869757be5023c0141137042f453b97ea22637023739ee"
+      },
+      {
+        "binding_id": "matching_lines",
+        "manifest": "v5-matching-lines-XXobXqI7/stage/manifest.json",
+        "sha256": "1a9e37d71aaae5eef21a0feeef3af70ab066fa8a3fb363d60f0847b72e62fd4d"
       }
     ]
   },

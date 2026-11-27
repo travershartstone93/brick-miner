@@ -52,6 +52,10 @@ miner::Path qualify_filter_extension(const miner::Path &package,
                                      const std::string &pin,
                                      const miner::Path &registry,
                                      const std::string &registry_pin);
+miner::Path qualify_matching_lines(const miner::Path &package,
+                                   const std::string &pin,
+                                   const miner::Path &registry,
+                                   const std::string &registry_pin);
 miner::Path qualify_json_writer(const miner::Path &package,
                                 const std::string &pin,
                                 const miner::Path &registry,
