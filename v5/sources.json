@@ -1644,6 +1644,24 @@
         "sha256": "2bc0510cb1078c1a4dbec3a5308e1f459fbc0dcce46f9290817b47cf29b7325f"
       }
     },
+    "tar-listing-aliases": {
+      "source": "retained-zip-member-names",
+      "member": "headers/archive_ops.hpp",
+      "input": "in:application/x-tar",
+      "probe_schema": "unllm.tar-listing-alias-probes/1",
+      "probes": "fixtures/archive-names.json",
+      "client": "fixtures/archive-names-client.cpp",
+      "rules": ["archive_members", "archive_files"],
+      "archive_rules": {
+        "archive_members": {"zip_sibling": "archive_members_zip", "entries": "all"},
+        "archive_files": {"zip_sibling": "archive_files_zip", "entries": "regular"}
+      },
+      "control": {"binding": "archive_members", "rule": "archive_files"},
+      "reconciliation": {
+        "path": "v5-active-binding-review-XXmCKvOn/report.json",
+        "sha256": "7fa6daaa2a1c9e7313ad6928af3603595385f8000dc4b23918b71c923d2975e0"
+      }
+    },
     "directory-readers": {
       "source": "retained-recursive-files",
       "member": "headers/path_ops.hpp",
@@ -4016,6 +4034,16 @@
         "binding_id": "symbolic_links",
         "manifest": "v5-backfill-XXiIFs0u/qualify-symbolic_links/stage/manifest.json",
         "sha256": "d4cc068c3051e08dfbda0f55a0577a58a6d2dfedc0bdf96222983f6c1dd2c38c"
+      },
+      {
+        "binding_id": "archive_files",
+        "manifest": "v5-backfill-XXvcEFZs/qualify-archive_files/stage/manifest.json",
+        "sha256": "fa756cfe46bbba84267ef2e5cc56e7e3575bd79c21476ff17d876b39f6ce3978"
+      },
+      {
+        "binding_id": "archive_members",
+        "manifest": "v5-backfill-XXvcEFZs/qualify-archive_members/stage/manifest.json",
+        "sha256": "5aa4f3f7ddfb5a56a865513f2d390cf0dd6fa322bf07f6e6f491a44494562c41"
       }
     ]
   },

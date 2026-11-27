@@ -377,6 +377,14 @@ Result launch(const Job &job, const Path &work, const Path &out,
     const auto batch = load(work / "batch.json");
     ro(work / "batch.json");
     ro(batch["parent"].asString());
+    if (batch["profile"]["probe_schema"] == tar_alias_probes) {
+      const auto &candidate = batch["candidates"][job.name];
+      const auto prior = project_file(runs, candidate["predecessor"]["manifest"].asString());
+      const auto rt = registry[job.source]["runtime"]["archive"].asString();
+      ro(prior.parent_path());
+      ro(rt);
+      ro(rt + ".sig");
+    }
   } else {
     for (const auto &stage : pilot_jobs(load(v5_root() / "sources.json")))
       if (stage.name != job.name && fs::exists(work / stage.name))

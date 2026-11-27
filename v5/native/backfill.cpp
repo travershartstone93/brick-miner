@@ -505,17 +505,22 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
   verify(package, pin);
   const auto profile = registry["qualification_batches"][profile_id];
   const bool acquired = profile["origin"] == "acquired";
+  const bool tar_alias = profile["probe_schema"] == tar_alias_probes;
   const auto input = profile.get("input", "strings");
   check(profile.isObject() && (!acquired || profile["acquired_rules"].isObject()) &&
             profile["probe_schema"].isString() &&
-            (input == "strings" || (!acquired && input == directory_port &&
-                                    profile["probe_schema"] == "unllm.directory-reader-probes/1")) &&
+            (input == "strings" ||
+             (!acquired && input == directory_port && profile["probe_schema"] ==
+                 "unllm.directory-reader-probes/1") ||
+             (!acquired && tar_alias && input == "in:application/x-tar" &&
+                 profile["archive_rules"].isObject())) &&
             profile["rules"].isArray() && !profile["rules"].empty(),
         "Missing reviewed qualification batch");
   const auto src = sources()[profile["source"].asString()];
   const auto member = profile["member"].asString();
-  check(src["approval"] == "local-pilot" &&
-            (acquired || (src["members"].isMember(member) && member == "headers/path_ops.hpp")),
+  check(src["approval"] == "local-pilot" && (acquired ||
+            (src["members"].isMember(member) &&
+             member == (tar_alias ? "headers/archive_ops.hpp" : "headers/path_ops.hpp"))),
         "Unapproved or incompatible batch source");
   J report, contracts;
   if (acquired) {
@@ -535,6 +540,7 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
   const auto rules = strings(profile["rules"]);
   const auto header = Path(member).filename().string();
   const auto control = profile["control"];
+  const auto active = report.get("active_bindings", array());
   for (const auto &row : rows) {
     J contract;
     if (acquired) {
@@ -555,7 +561,6 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
       check(record["header_sha256"] == src["members"][member][1u], "Path family header mismatch");
     const auto id = row["id"].asString();
     check(std::regex_match(id, std::regex("[a-z][a-z0-9_]*")), "Invalid batch binding ID");
-    const auto active = report.get("active_bindings", array());
     const auto state = std::find_if(active.begin(), active.end(), [&](const J &entry) {
       return entry["binding"]["key"] == record["key"] &&
              entry["binding"]["binding_sha256"] == record["binding_sha256"];
@@ -567,18 +572,36 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
       disposition = "existing";
       reason = "Binding already has reviewed evidence";
     } else if (std::find(rules.begin(), rules.end(), id) == rules.end() ||
-               (acquired && !profile["acquired_rules"].isMember(id)))
-      reason = "No approved probe rule for this binding";
+               (acquired && !profile["acquired_rules"].isMember(id)) ||
+               (tar_alias && !profile["archive_rules"].isMember(id)))
+      reason = tar_alias ? "No approved TAR alias probe with prior sibling evidence"
+                         : "No approved probe rule for this binding";
     else if (row["from"] != input || row["to"] != "strings" ||
              row["args"] != array() || row["effect"] != id ||
-             !std::regex_match(row["call"].asString(),
-                               std::regex("(bricks|brick_miner)::[a-z][a-z_0-9]*")))
+             !(tar_alias ? (row["call"] == "bricks::archives::names<>" ||
+                            row["call"] == "bricks::archives::names<AE_IFREG>")
+                          : std::regex_match(row["call"].asString(),
+                                    std::regex("(bricks|brick_miner)::[a-z][a-z_0-9]*"))))
       reason = "Binding differs from the approved batch call shape";
     else {
       auto job = object({{"binding", row}, {"record", record}, {"rule", id}, {"control", false}});
       job["origin"] = acquired ? "acquired" : "retained";
       if (acquired)
         job["acquired_contract"] = contract;
+      if (tar_alias) {
+        const auto &rule = profile["archive_rules"][id];
+        const auto predecessor = std::find_if(active.begin(), active.end(), [&](const J &entry) {
+          const auto &key = entry["binding"]["key"];
+          return key["binding_id"] == rule["zip_sibling"] &&
+                 key["component_id"] == row["brick"] && key["from"] == "in:application/zip" &&
+                 entry["binding"]["call"] == row["call"] &&
+                 entry["binding"]["header_sha256"] == record["header_sha256"];
+        });
+        check(predecessor != active.end() && (*predecessor)["disposition"] ==
+                  "detached-current-parent" && (*predecessor)["evidence"]["catalog_sha256"] == pin,
+              "Missing reviewed ZIP sibling evidence for " + id);
+        job["predecessor"] = (*predecessor)["evidence"];
+      }
       check(!candidates.isMember("qualify-" + id), "Duplicate batch job ID " + id);
       candidates["qualify-" + id] = job;
       if (control["binding"] == id) {
@@ -618,6 +641,10 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   const auto pin = batch["parent_sha256"].asString();
   verify(package, pin);
   const auto &profile = batch["profile"], &candidate = batch["candidates"][name];
+  if (profile["probe_schema"] == tar_alias_probes) {
+    qualify_tar_alias(batch, candidate, out);
+    return;
+  }
   const auto &row = candidate["binding"], &record = candidate["record"];
   const auto source_id = profile["source"].asString(), id = row["id"].asString();
   const bool acquired = candidate["origin"] == "acquired";

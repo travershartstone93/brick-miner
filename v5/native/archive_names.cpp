@@ -1,7 +1,9 @@
 #include "bundle.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "queue.hpp"
 #include <QByteArray>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <iterator>
 #include <sstream>
@@ -134,7 +136,7 @@ void prepare(const Path &dir, const J &c) {
 }
 
 J observe(const Path &exe, const Path &dir, const Path &fixture, const J &c,
-          bool ordinary, bool existing = false, bool all = false) {
+          bool ordinary, bool existing = false, bool all = false, bool compare_names = true) {
   fs::create_directories(dir);
   if (fs::exists(fixture))
     fs::copy_file(fixture, dir / "in");
@@ -157,7 +159,7 @@ J observe(const Path &exe, const Path &dir, const Path &fixture, const J &c,
     auto out = ordinary ? bytes(dir / "out") : result.out;
     observed = parse(out);
     const bool use_members = all && c.isMember("members") && c["format"] != "pinned-spelling";
-    check(observed == c[use_members ? "members" : "expected"],
+    check(!compare_names || observed == c[use_members ? "members" : "expected"],
           "wrong member sequence for " + c["name"].asString() + ": " +
               dump(observed));
     if (ordinary)
@@ -294,6 +296,43 @@ J mixed_entry_types(const Path &file) {
   return entries;
 }
 
+J archive_environment(const Path &work, const Path &stage, const J &dep, J env) {
+  auto info = verified_runtime_package(work, dep);
+  Strings lines = {"pkgname = libarchive",
+                   "pkgver = " + dep["pkgver"].asString(),
+                   "arch = " + dep["arch"].asString(),
+                   "url = " + dep["upstream"].asString()};
+  for (const auto &lic : dep["licenses"]) {
+    lines.push_back("license = " + lic.asString());
+    auto name = lic.asString() + ".txt";
+    fs::copy_file(Path("/usr/share/licenses/libarchive") / name,
+                  stage / "notices" / name);
+  }
+  for (const auto &line : lines)
+    check(info.find("\n" + line + "\n") != std::string::npos,
+          "libarchive package metadata mismatch");
+  for (auto name : {"bsdtar", "tar", "unzip"})
+    env["fixture_tools"][name] = digest(Path("/usr/bin") / name);
+  env["libarchive_version"] = run({"pkg-config", "--modversion", "libarchive"});
+  env["pkginfo_sha256"] = sha(info);
+  env["runtime_keyring_sha256"] = digest(work / "runtime-keyring.gpg");
+  return env;
+}
+
+void check_archive_link(const Path &exe, const J &dep, J &env) {
+  std::istringstream linked(run({"ldd", exe}));
+  for (std::string line; std::getline(linked, line);) {
+    std::istringstream values(line);
+    std::string name, arrow, path;
+    if (values >> name >> arrow >> path && name == "libarchive.so.13" &&
+        arrow == "=>")
+      env["linked_libarchive_sha256"] = digest(path);
+  }
+  check(env["linked_libarchive_sha256"] ==
+            dep["files"]["usr/lib/libarchive.so.13.8.11"],
+        "loaded different libarchive");
+}
+
 Path qualify_zip_listing(const Path &package, const std::string &pin,
                           const Path &registry, const std::string &registry_pin,
                           bool all_entries) {
@@ -360,27 +399,8 @@ Path qualify_zip_listing(const Path &package, const std::string &pin,
     source["priority"] = job["priority"];
   }
   write(stage / "source.json", source);
-  auto dep = src["runtime"];
-  auto info = verified_runtime_package(work, dep);
-  Strings lines = {"pkgname = libarchive",
-                   "pkgver = " + dep["pkgver"].asString(),
-                   "arch = " + dep["arch"].asString(),
-                   "url = " + dep["upstream"].asString()};
-  for (const auto &lic : dep["licenses"]) {
-    lines.push_back("license = " + lic.asString());
-    auto name = lic.asString() + ".txt";
-    fs::copy_file(Path("/usr/share/licenses/libarchive") / name,
-                  stage / "notices" / name);
-  }
-  for (const auto &line : lines)
-    check(info.find("\n" + line + "\n") != std::string::npos,
-          "libarchive package metadata mismatch");
-  auto toolchain = file_qualification_tools(), env = toolchain;
-  for (auto name : {"bsdtar", "tar", "unzip"})
-    env["fixture_tools"][name] = digest(Path("/usr/bin") / name);
-  env["libarchive_version"] = run({"pkg-config", "--modversion", "libarchive"});
-  env["pkginfo_sha256"] = sha(info);
-  env["runtime_keyring_sha256"] = digest(work / "runtime-keyring.gpg");
+  const auto dep = src["runtime"], toolchain = file_qualification_tools();
+  auto env = archive_environment(work, stage, dep, toolchain);
   for (const auto &[from, to] :
        std::vector<std::pair<std::string, std::string>>{
            {"archive-names.json", "spec.json"},
@@ -407,17 +427,7 @@ Path qualify_zip_listing(const Path &package, const std::string &pin,
                  exe};
   append(cmd, flags({"libarchive", "Qt6Core", "jsoncpp"}));
   run(cmd);
-  std::istringstream linked(run({"ldd", exe}));
-  for (std::string line; std::getline(linked, line);) {
-    std::istringstream values(line);
-    std::string name, arrow, path;
-    if (values >> name >> arrow >> path && name == "libarchive.so.13" &&
-        arrow == "=>")
-      env["linked_libarchive_sha256"] = digest(path);
-  }
-  check(env["linked_libarchive_sha256"] ==
-            dep["files"]["usr/lib/libarchive.so.13.8.11"],
-        "loaded different libarchive");
+  check_archive_link(exe, dep, env);
   J direct = array(), specialization, spellings;
   for (const auto &c : spec["cases"]) {
     auto name = c["name"].asString();
@@ -452,6 +462,191 @@ Path qualify_zip_listing(const Path &package, const std::string &pin,
                                  contract);
 }
 } // namespace
+
+void qualify_tar_alias(const J &batch, const J &candidate, const Path &out) {
+  const Path package = batch["parent"].asString(), bundle = package / "bundle",
+      stage = out / ".stage", scratch = out / ".test-programs";
+  const auto pin = batch["parent_sha256"].asString();
+  const auto &profile = batch["profile"], &row = candidate["binding"],
+             &record = candidate["record"], &peer = candidate["predecessor"];
+  const auto id = row["id"].asString();
+  const auto &rule = profile["archive_rules"][id];
+  const auto selection = rule["entries"];
+  const bool all = selection == "all";
+  check(profile["source"] == archive_source &&
+            (all || selection == "regular") &&
+            row["call"] == (all ? "bricks::archives::names<>" : "bricks::archives::names<AE_IFREG>"),
+        "Unapproved TAR listing specialization");
+  const auto src = sources()[archive_source];
+  check(src["approval"] == "local-pilot", "TAR alias source approval changed");
+  const auto path = project_file(runs, peer["manifest"].asString()), prior = path.parent_path();
+  const auto manifest = load(path);
+  auto files = tree_hashes(prior);
+  files.removeMember("manifest.json");
+  const auto peer_source = load(prior / "source.json");
+  auto zip = row;
+  zip["id"] = rule["zip_sibling"];
+  zip["from"] = "in:application/zip";
+  const auto defs = load(bundle / "providers/contracts.json");
+  const auto rows = defs["providers"];
+  const auto prior_trial = load(prior / "integration.json")["tar_sibling"];
+  check(digest(path) == peer["manifest_sha256"].asString() &&
+            manifest["schema"] == "unllm.binding-qualification-stage/1" &&
+            manifest["catalog_sha256"] == pin && files == manifest["files"] &&
+            peer_source["tar_sibling"] == row &&
+            peer_source[all ? "binding" : "zip_binding"] == zip &&
+            std::count(rows.begin(), rows.end(), row) == 1 &&
+            std::count(rows.begin(), rows.end(), zip) == 1 &&
+            file_binding_identity(row, bundle) == record &&
+            digest(prior / "original/headers/archive_ops.hpp") == record["header_sha256"].asString() &&
+            prior_trial["chain"] == array({id, "write_texts"}) &&
+            prior_trial["observed"]["exit"] == 0,
+        "Prior ZIP stage did not qualify this TAR control");
+  const auto archived = [&](const std::string &key) {
+    const auto bytes = archive_member(src, src[key].asString());
+    check(sha(bytes) == src[key + "_sha256"].asString(), "Changed archive " + key);
+    return bytes;
+  };
+  const auto gallery = parse(archived("examples"));
+  const auto &oracle = profile["archive_rules"][candidate["rule"].asString()];
+  const auto entries = oracle["entries"];
+  check(entries == "all" || entries == "regular", "Unknown archive oracle selection");
+  const auto example = gallery["cases"][candidate["rule"].asString()];
+  const auto declaration = id + "|in:application/x-tar|strings|" + row["call"].asString() +
+                           "||" + defs["outcomes"][id]["meaning"].asString();
+  check(archived("documentation").find("\n" + declaration + "\n") != std::string::npos &&
+            example["source"] == "archive" && example["input_type"] == "application/x-tar" &&
+            example["output_type"] == "application/json" && example["params"].empty() &&
+            example["expected"].isArray(),
+        "Missing exact archived TAR declaration or example");
+  auto source = retained_source(stage, archive_source, "project-LICENSE");
+  source["binding"] = row;
+  source["declaration"] = declaration;
+  source["zip_sibling"] = zip;
+  source["prior_stage"] = peer;
+  source["prior_tar_control"] = prior_trial;
+  source["archived_example"] = gallery["cases"][id];
+  write(stage / "source.json", source);
+  save_file_registry(stage, src, v5_root() / "sources.json", "");
+  const auto dep = src["runtime"], tools = file_qualification_tools();
+  auto env = archive_environment(out, stage, dep, tools);
+  check(load(prior / "environment.json")["linked_libarchive_sha256"] ==
+            dep["files"]["usr/lib/libarchive.so.13.8.11"], "Prior control used a different runtime");
+  save(stage / "archive-example.tar", QByteArray::fromHex(
+      QByteArray::fromStdString(gallery["files_hex"]["archive"].asString())).toStdString());
+  auto cases = array({object({{"name", "archive-example"}, {"format", "archived-tar"},
+                              {"expected", example["expected"]}})});
+  const auto fixture_suite = load(project_file(v5_root(), profile["probes"].asString()));
+  for (auto test : fixture_suite["cases"]) {
+    if (test["format"] == "empty-zip")
+      continue;
+    if (test["format"] == "zip")
+      test["format"] = "tar";
+    if (entries == "all" && test.isMember("members"))
+      test["expected"] = test["members"];
+    cases.append(test);
+  }
+  check(std::count_if(cases.begin(), cases.end(), [](const J &test) {
+          return test["name"] == "auto-detected-tar" && test["format"] == "tar";
+        }) == 1, "Missing fixture for the prior TAR control");
+  write(stage / "spec.json", object({{"binding", record["key"]}, {"cases", cases},
+                                    {"rule", candidate["rule"]}}));
+  fs::copy_file(project_file(v5_root(), profile["client"].asString()), stage / "client.cpp");
+  fs::create_directory(scratch);
+  const auto exe = scratch / "direct";
+  Strings compile{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", stage / "original/headers",
+                  stage / "client.cpp", "-o", exe};
+  append(compile, flags({"libarchive", "Qt6Core", "jsoncpp"}));
+  run(compile);
+  check_archive_link(exe, dep, env);
+  QTemporaryDir fixtures(QString::fromStdString((out / ".archives-XXXXXX").string()));
+  check(fixtures.isValid(), "Cannot create TAR fixtures in worker scratch");
+  const Path root = fixtures.path().toStdString();
+  for (const auto &test : cases)
+    if (test["format"] != "archived-tar")
+      prepare(root / test["name"].asString(), test);
+  const auto fixture = [&](const J &test) {
+    return test["format"] == "archived-tar" ? stage / "archive-example.tar"
+        : root / test["name"].asString() / "input";
+  };
+  const auto run_direct = [&](const Path &dest) {
+    auto trials = array();
+    for (const auto &test : cases)
+      trials.append(observe(exe, dest / test["name"].asString(), fixture(test),
+                            test, false, false, all, false));
+    return trials;
+  };
+  const auto direct = run_direct(out / "direct");
+  bool good = true;
+  for (Json::ArrayIndex i = 0; i < cases.size(); ++i)
+    good &= direct[i]["names"] == cases[i].get("expected", J{});
+  auto result = object({{"binding", record["key"]}, {"origin", "retained"},
+                        {"control", candidate["control"]}});
+  if (!good || candidate["control"].asBool()) {
+    check(!good, "Seeded TAR oracle unexpectedly passed");
+    result["disposition"] = "rejected";
+    result["reason"] = "Direct archive executable disagrees with the reviewed oracle";
+    result["observed"] = direct;
+    result["suite_sha256"] = digest(stage / "spec.json");
+    result["binary_sha256"] = digest(exe);
+    fs::remove_all(scratch);
+    write(out / "result.json", result);
+    return;
+  }
+  check(run_direct(out / "direct-repeat") == direct, "TAR observations did not reproduce");
+  write(stage / "standalone.json", object({{"cases", direct}, {"fresh_processes", 2}}));
+  const auto spec = task("application/x-tar", id), chain = array({id, "write_texts"});
+  auto integration = object();
+  for (const std::string arm : {"baseline", "staged"}) {
+    const auto dir = out / arm, program = scratch / arm;
+    const auto emitted = complete_file_plan(arm == "baseline" ? verified_base() : bundle,
+                                            dir, spec, chain);
+    build_emission(emitted, dir, program, "g++-15");
+    auto trials = array();
+    for (const auto &test : cases) {
+      const auto name = test["name"].asString();
+      for (bool existing : {false, true}) {
+        const auto observed = observe(program, dir / name / (existing ? "existing" : "absent"),
+                                      fixture(test), test, true, existing);
+        if (test["format"] == "tar" && name == "auto-detected-tar" && !existing)
+          check(observed == prior_trial["observed"], "Prior TAR sibling observation changed");
+        trials.append(observed);
+      }
+    }
+    integration[arm] = object({{"chain", chain}, {"program_sha256", digest(program)},
+                               {"emission_sha256", digest(dir / "component.hpp")}, {"cases", trials}});
+  }
+  check(integration["baseline"] == integration["staged"], "TAR ordinary arms differ");
+  const auto cut = out / "control-bundle";
+  write_tree(cut, remove_binding(read_tree(bundle), row));
+  integration["removed"] = removed_reader(cut, out / "removed", spec);
+  write(stage / "integration.json", integration);
+  auto annotation = load(v5_root() / "fixtures" /
+      (all ? "archive-members-annotation.json" : "archive-names-annotation.json"));
+  annotation["description"] = defs["outcomes"][id]["meaning"];
+  annotation["interface"]["semantic_input"] = "A path to a readable TAR archive on the tested filesystem.";
+  annotation["interface"]["semantic_output"] = all ? "Ordered archive member pathnames."
+                                                       : "Ordered regular file member pathnames.";
+  auto &claims = annotation["claims"];
+  claims["preconditions"]["detail"] = "The typed row has TAR input and no parameters. The callable uses libarchive content detection.";
+  claims["refinements"]["detail"] = "Observed nested paths, repeated names, directory and symlink entries, and archive order on the TAR fixtures.";
+  claims["postconditions"]["detail"] = defs["outcomes"][id]["meaning"];
+  claims["postconditions"]["evidence"] = array({"standalone.json", "integration.json"});
+  claims["invariants"]["detail"] = all ? "Retained entry multiplicity and encounter order on the TAR fixtures."
+      : "Retained regular entry multiplicity and encounter order and excluded directories and symlinks on the TAR fixtures.";
+  claims["upstream_usage"]["detail"] = "The archived operation and TAR example match the exact retained binding.";
+  if (all)
+    claims["specification_question"]["evidence"] = array({"spec.json", "integration.json"});
+  write(stage / "annotation.json", annotation);
+  check(tools == file_qualification_tools(), "Archive tools changed during qualification");
+  write(stage / "environment.json", env);
+  const auto contract = file_contract(stage, package, record, src, stage / "sources.json");
+  const auto sealed = seal_file_qualification(out, package, pin, array({record}), 0, contract);
+  result["disposition"] = "qualified";
+  result["manifest"] = "stage/manifest.json";
+  result["manifest_sha256"] = digest(sealed);
+  write(out / "result.json", result);
+}
 
 Path qualify_archive_names(const Path &package, const std::string &pin,
                            const Path &registry, const std::string &registry_pin) {
