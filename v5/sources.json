@@ -1530,6 +1530,12 @@
   ],
   "jobs": [
     {
+      "source":"retained-first-items","route":"direct","target":"last_items",
+      "callable":"bricks::take_last","tests":"v5/fixtures/last-items.json","stream":"foundational",
+      "priority":{"path":"v5-active-binding-review-XXJUe85X/report.json",
+                  "sha256":"fb08bfb6f1c72830d006ba42971a5d073a016e6d72ea12eab0d618640a7a9424"}
+    },
+    {
       "source":"retained-zip-member-names","route":"direct","target":"archive_members_zip",
       "callable":"bricks::archives::names<>","stream":"foundational",
       "tests":"v5/fixtures/archive-spelling.json",
@@ -3314,6 +3320,11 @@
         "binding_id": "archive_members_zip",
         "manifest": "v5-zip-members-XXmdTfq9/stage/manifest.json",
         "sha256": "a019e8c57adaaf69093d3e2b555845ae7c7080508cf5ea37d50be4ccec4c29c7"
+      },
+      {
+        "binding_id": "last_items",
+        "manifest": "v5-last-items-XXvE50jl/stage/manifest.json",
+        "sha256": "fa035f6268a9aa184b0869757be5023c0141137042f453b97ea22637023739ee"
       }
     ]
   },

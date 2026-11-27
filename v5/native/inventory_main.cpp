@@ -387,6 +387,7 @@ int main(int argc, char **argv) try {
       {"--qualify-previous-field", qualify_previous_field},
       {"--qualify-running-total", qualify_running_total},
       {"--qualify-first-items", qualify_first_items},
+      {"--qualify-last-items", qualify_last_items},
       {"--qualify-filter-membership", qualify_filter_membership},
       {"--qualify-first-matching-field", qualify_first_matching_field},
       {"--qualify-filter-extension", qualify_filter_extension},
@@ -421,7 +422,7 @@ int main(int argc, char **argv) try {
       "--qualify-group-rows, --qualify-column, --qualify-select-group-row, "
       "--qualify-tab-records, --qualify-aggregate-groups, --qualify-annotate-group-measure "
       "--qualify-derive-integer, --qualify-order-records, --qualify-rank-records, "
-      "--qualify-previous-field, --qualify-running-total, --qualify-first-items, "
+      "--qualify-previous-field, --qualify-running-total, --qualify-first-items, --qualify-last-items, "
       "--qualify-filter-membership, --qualify-first-matching-field "
       "or --qualify-uri-reader STAGED_PACKAGE EXPECTED_MANIFEST_SHA256");
   auto pack = fs::canonical(argv[1]), base = verified_base();

@@ -1448,3 +1448,25 @@ pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
 Both clean runs reproduced all 20 file pins and manifest SHA-256 `a019e8c57adaaf69093d3e2b555845ae7c7080508cf5ea37d50be4ccec4c29c7`. They retained six executable digests and released their scratch binaries. The regular-file regression reproduced its full historical manifest. Reconciliation updated only x41, yielding nine regular-stage bindings, 39 current-parent detached bindings and 57 pending among the 105 active legacy rows. Two reconciliations reproduced report SHA-256 `fb08bfb6f1c72830d006ba42971a5d073a016e6d72ea12eab0d618640a7a9424`. A rehashed TAR alias and changed spelling fixture metadata both received the expected refusals. Language, harness and capability-gap checks passed. The active catalog kept its hash. [Stage repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-zip-members-XXeRnDZK/stage/manifest.json) · [Regular-file regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-zip-names-XXWtCGbu/stage/manifest.json) · [Reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXJUe85X/report.json)
 
 Next in the frozen usage ordering is `last_items` for H029. The approved sequence archive contains the retained `take_last` implementation and documented count selector. Its qualification can reuse the prefix-selection worker with an independent expected suffix, including zero and oversized counts. [Prefix-selector qualification](#h1b-ordered-prefix-selection)
+
+### H1b ordered suffix selection
+
+The shared sequence worker verified x18 `last_items`, the retained MIT header and provider ABI, and the `count:column` declaration. An independent reverse traversal matched all ten direct cases in two fresh processes. Zero produced an empty sequence, and exact-size, oversized and maximum-native counts returned all input records. The maximum count was tested directly on the 64-bit ABI. The tested suffixes preserved duplicates, encounter order, empty strings, UTF-8 and embedded NUL. [Frozen cases](fixtures/last-items.json) · [Standalone observations](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-last-items-XXvE50jl/stage/standalone.json)
+
+The ordinary programs passed 19 executions per catalog arm across counts zero, one, three, four and nine, with identical binaries. All five plans were blocked by exact suffix removal. The prefix sibling still emitted and passed its three probes. The planner rejected negative, fractional and missing counts. On the H029 witness the raw suffix gave `["north","dock","dock"]`, and the independently computed newest distinct sequence gave `["dock","north","west"]`. H029's full report requires the separate grouping and recency operations in its supplied construction. [Ordinary and removal evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-last-items-XXvE50jl/stage/integration.json) · [H029 replay](../replay-gaps/RESULTS.md#effect-on-the-original-requests)
+
+```sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+pkg="$r/v5-queue-XXH5XMi9/stage/package"
+pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
+.build/v5-inventory --qualify-last-items "$pkg" "$pin" \
+  --source-registry "$r/v5-last-items-input-w9tSSR91/sources.json" bcc08c5366eac545bba88f1e84205ecee686bb8eecf613f28a33993ec2dc8c3b
+.build/v5-inventory --reconcile-active-bindings "$pkg" "$pin" \
+  --source-registry "$r/v5-last-items-reconciliation-input-EN5MHtEM/sources.json" 8d4befe6e6c95492952b96b67ddfc2a41a12cdf4deaacc9e589354cbffbc6baf
+```
+
+Both final runs reproduced all 17 staged file hashes and manifest SHA-256 `fa035f6268a9aa184b0869757be5023c0141137042f453b97ea22637023739ee`. They retained 12 program hashes and released their scratch executables. The prefix regression reproduced its full earlier manifest. Two reconciliation runs reproduced SHA-256 `ec376039d18b399c19255f888822d5d840b7e0099bcafdf53478de93cb79cd3e`, updating only x18 and recording nine regular-stage, 40 current-parent detached, and 56 pending bindings. The verifier refused prefix evidence submitted as suffix evidence and a changed priority pin. C++ language, harness and capability-gap checks passed. The active catalog kept its hash. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-last-items-XXuguqQE/stage/manifest.json) · [Prefix regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-XXA6ZjFX/stage/manifest.json) · [Reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXVqdOxZ/report.json)
+
+The next pending binding is x15 `matching_lines`, selected in H016. Its retained `contains_text` implementation is in the same approved project archive. Literal substring selection can be checked against anchored prefix and case-folded alternatives.

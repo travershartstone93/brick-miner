@@ -1,0 +1,33 @@
+{
+  "description":"Take up to the requested number of trailing strings and preserve their encounter order.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"An ordered vector of strings and a nonnegative requested count.",
+    "semantic_output":"The suffix of at most count strings in their original order.",
+    "parameters":{"count":"Native std::size_t argument. The ordinary planner declares it as column."}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","sequences","suffix selection"],
+    "application":["tail records","limited lists"],"construction_role":["transform"],
+    "abstraction":["ordered string sequence to suffix"],
+    "implementation_form":["retained C++ inline function using std::vector::erase"],
+    "platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","Qt6Core headers and provider types in the retained header unit"],
+    "resources":["Takes the vector by value and erases its leading elements when truncating. Copying an lvalue may allocate. Throughput and peak memory are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply an ordered string vector and a count representable as std::size_t. The ordinary route uses the planner's documented count type.","evidence":["original/headers/text_ops.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"Zero returned an empty vector. Exact-length, oversized and maximum-native counts returned all supplied records. Smaller tested counts returned the expected suffix.","evidence":["client.cpp","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested suffixes preserved empty records, repeated records, UTF-8, whitespace and embedded NUL. A separate native-only case retained line breaks inside records.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The native client verified preservation of the passed lvalue. The surrounding emitted programs reported missing input and directory destination failures.","evidence":["client.cpp","standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"The same records recurred in their original order on repeat. The H029 scan witness preserved repeated depot names. Selecting first occurrences from newest to oldest yields a different sequence.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"declared","detail":"The retained source erases the leading length-minus-count elements when count is less than length. For other counts it returns the by-value vector unchanged.","evidence":["original/headers/text_ops.hpp"]},
+    "formal_predicates":{"status":"unknown","detail":"Qualification records bounded native and ordinary-program evidence.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"A subsequent call produced the same suffix after the caller modified a previously returned value.","evidence":["client.cpp","standalone.json"]},
+    "ownership":{"status":"declared","detail":"The function takes and returns the vector by value.","evidence":["client.cpp","original/headers/text_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent calls and memory pressure were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The retained operation declaration specifies keeping at most the last count records in original order.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"How many records from the end of the ordered sequence should be retained?","evidence":["spec.json"]}
+  }
+}

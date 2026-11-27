@@ -1,0 +1,26 @@
+{
+  "binding":{"component_id":"x18","binding_id":"last_items","from":"strings","to":"strings"},
+  "cases":[
+    {"name":"zero-with-records","count":0,"records":["z","","a"],"expected":[]},
+    {"name":"zero-on-empty","count":0,"records":[],"expected":[]},
+    {"name":"one","count":1,"records":["z","a","a"],"expected":["a"]},
+    {"name":"duplicate-in-suffix","count":3,"records":["prefix","z","a\u0000tail","z"],"expected":["z","a\u0000tail","z"]},
+    {"name":"empty-in-suffix","count":3,"records":["older","é",""," x "],"expected":["é",""," x "]},
+    {"name":"exact-size","count":4,"records":["é","","\t","z"],"expected":["é","","\t","z"]},
+    {"name":"larger-than-input","count":9,"records":["z","","z","é"],"expected":["z","","z","é"]},
+    {"name":"larger-than-empty","count":9,"records":[],"expected":[]},
+    {"name":"h029-raw-scan-suffix","count":3,"records":["north","west","north","dock","dock"],"expected":["north","dock","dock"]},
+    {"name":"maximum-native-count","count":18446744073709551615,"records":["a\nline","b\r","c\u0000end"],"expected":["a\nline","b\r","c\u0000end"],"standalone_only":true}
+  ],
+  "controls":[
+    {"name":"prefix-instead-of-suffix","witness":"duplicate-in-suffix"},
+    {"name":"drop-empty-before-selection","witness":"empty-in-suffix"},
+    {"name":"newest-distinct-instead-of-raw-suffix","witness":"h029-raw-scan-suffix"}
+  ],
+  "invalid_parameters":[
+    {"name":"negative-count","parameters":{"count":-1}},
+    {"name":"fractional-count","parameters":{"count":1.5}},
+    {"name":"missing-count","parameters":{}}
+  ],
+  "prefix_sibling":{"count":3,"records":["north","west","north","dock","dock"],"expected":["north","west","north"]}
+}
