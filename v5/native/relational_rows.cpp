@@ -901,7 +901,6 @@ J select_ranked_scope(const Path &package, const std::string &parent,
   return object({{"selected", *next}, {"reviewed_predecessors", reviewed}});
 }
 
-namespace {
 J rank_job_usage(const J &job) {
   check(job.isObject() && job["coverage_audit"].isString() &&
             (!job.isMember("previous_scopes") || job["previous_scopes"].isArray()),
@@ -914,6 +913,7 @@ J rank_job_usage(const J &job) {
       job["ledger_sha256"].asString());
 }
 
+namespace {
 Path qualify_rows(const Path &package, const std::string &pin,
                   const Path &registry, const std::string &registry_pin,
                   const RowScope &scope, const Path &destination = {}) {

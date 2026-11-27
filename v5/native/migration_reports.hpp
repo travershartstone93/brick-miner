@@ -70,6 +70,9 @@ miner::Path qualify_parent_paths(const miner::Path &package,
                                const std::string &pin,
                                const miner::Path &registry,
                                const std::string &registry_pin);
+miner::Path qualify_basenames(const miner::Path &package, const std::string &pin,
+                             const miner::Path &registry,
+                             const std::string &registry_pin);
 void save_file_registry(const miner::Path &stage, const miner::J &source,
                         const miner::Path &registry, const std::string &pin);
 miner::Path qualify_recursive_files(const miner::Path &package,
@@ -94,6 +97,7 @@ miner::J replay_binding_usage(const miner::Path &snapshot,
                               const std::string &pin);
 miner::J rank_supplied_usage(const miner::Path &audit, const std::string &audit_pin,
                             const miner::Path &snapshot, const std::string &ledger_pin);
+miner::J rank_job_usage(const miner::J &job);
 miner::J select_ranked_scope(const miner::Path &package, const std::string &pin,
                             const miner::J &priority, const miner::J &job);
 miner::J review_ranked_stages(const miner::Path &package, const std::string &pin,

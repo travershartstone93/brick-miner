@@ -1329,3 +1329,22 @@ r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
 ```
 
 Both complete ZIP stages led to the same next binding after 32 reviewed scopes. The verifier rejected the earlier stage without spelling evidence, a rehashed copy with changed central-directory evidence, a wrong parent, a wrong manifest digest and omission of the reachability predecessor. The registered reachability regression reproduced its full manifest. The language, harness and capability-gap checks passed. The active generation remained at the T0 hash. Next is x26 `basenames` for H051, using the retained MIT path header and a fixture that distinguishes basename projection from stable deduplication. [Ranked review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-ranked-zip-controls-dOi9KeK3/accepted/fresh.json) · [Refusals](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-ranked-zip-controls-dOi9KeK3/refused) · [Reachability regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-zip-ranked-reachability-regression-68IGoRM8/reachable/receipt.json)
+
+### H1b lexical basename projection
+
+The ranked worker matched x26 `basenames` to the exact row, header and callable in the reviewed MIT archive. Two sandboxed C++ processes agreed with an independent last-slash oracle on six fixed sequences and 35 constructed triples. The fixtures distinguish bare names, trailing separators, dot components, backslashes, exact case and Unicode spelling. They also cover empty input and embedded record bytes. [Fixtures](fixtures/basenames.json) · [Source and license evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-basenames-XXJYXr8J/stage/source.json) · [Direct observations](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-basenames-XXJYXr8J/stage/standalone.json)
+
+Each catalog arm passed seven ordinary text-input cases and the two pinned ZIP witnesses for H051. The emitted projection-only program returned 15 names on the mixed ZIP, including repeated leaves. The full chain's separate `unique_lines` step reduced them to 10 exact names in first-occurrence order. Both chains returned an empty array on the directory-only ZIP. Removing exactly x26 blocked both the text and composed ZIP goals. The test uses supplied typed goals and does not measure fresh selection from English. [Integration and ablation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-basenames-XXJYXr8J/stage/integration.json) · [Pinned ZIP witnesses](../replay-gaps/RESULTS.md#zip-requests-with-uncovered-prose)
+
+```sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory --qualify-basenames \
+  "$r/v5-queue-XXH5XMi9/stage/package" d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63 \
+  --source-registry "$r/v5-basenames-input-VPMDDmiX/sources.json" d429a5f87c7b9348594837bbcb6fdd757bfa96778216b2c98ad8946092037ea5
+```
+
+The clean repeat reproduced all 17 files and manifest SHA-256 `b05f22e66c16cb68dcadd0f5fe1fe718463ea09d6bcc79ca6e72120a44289bb2`. Both runs retained six executable digests and released their scratch programs. The shared parent-path worker reproduced its contract, behavioral receipts and program hashes under the newer planner pin. Language, harness and capability-gap checks passed. The active catalog remained at its T0 hash. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-basenames-XXAElxMo/stage/manifest.json) · [Parent-path regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-parent-paths-XX7c0LJJ/stage/manifest.json)
+
+The ranked review accepted the stage after 32 preceding scopes. It rejected the parent projection that shares its header and a sequence that skips the ZIP reader scope. The next ranked binding is `field_text_length` for H048, where title length means Unicode code points. [Ranked review and controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-basenames-rank-controls-H1dtubY3/accepted.json)

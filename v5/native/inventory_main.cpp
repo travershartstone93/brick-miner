@@ -350,6 +350,7 @@ int main(int argc, char **argv) try {
       {"--qualify-tsv-writer", qualify_tsv_writer},
       {"--qualify-recursive-files", qualify_recursive_files},
       {"--qualify-parent-paths", qualify_parent_paths},
+      {"--qualify-basenames", qualify_basenames},
       {"--qualify-uri-reader", qualify_uri_reader},
       {"--qualify-archive-names", qualify_archive_names},
       {"--qualify-zip-records", qualify_zip_records},
@@ -397,7 +398,7 @@ int main(int argc, char **argv) try {
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, "
       "--qualify-recursive-files "
-      "--qualify-parent-paths, --qualify-archive-names, --qualify-zip-records, "
+      "--qualify-parent-paths, --qualify-basenames, --qualify-archive-names, --qualify-zip-records, "
       "--qualify-tree-records, --qualify-json-records, --qualify-csv-records, --qualify-uri-records, "
       "--qualify-sqlite-records, --qualify-xml-records, "
       "--qualify-filter-extension, "

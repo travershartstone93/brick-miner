@@ -1,0 +1,27 @@
+{
+  "description":"Return the final lexical component of each supplied path string on the tested Linux implementation.",
+  "primary_family":"files_storage",
+  "interface":{"semantic_input":"Ordered path strings with slash separators.","semantic_output":"One final component per input in encounter order, including duplicates and empty components.","parameters":{}},
+  "facets":{
+    "technical_hierarchy":["files_storage","path decomposition"],"application":["archive inventories","file reports"],
+    "construction_role":["transform"],"abstraction":["ordered sequence of path strings"],
+    "implementation_form":["retained C++ header over std::filesystem::path"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library and filesystem support"],
+    "resources":["Allocates a result vector and constructs path objects. Peak memory and input-size limits are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a vector of strings. The binding uses Linux std::filesystem lexical path decomposition.","evidence":["original/headers/path_ops.hpp","client.cpp"]},
+    "postconditions":{"status":"observed","detail":"The tested output had exactly one final component for each input, with positions and repetitions preserved.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested empty and slash-terminated paths yielded empty results. Backslash was ordinary text. Case, leading and trailing spaces, and distinct Unicode spellings were preserved.","evidence":["standalone.json","spec.json"]},
+    "effects":{"status":"observed","detail":"The direct client observed unchanged input bytes, including NUL, CR and LF within strings. File I/O in the emitted programs belongs to their surrounding providers.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"The tested final dot and dot-dot components were returned literally. Archive duplicates were retained during projection and removed only by the separate stable uniqueness step.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"observed","detail":"In 35 constructed triples, the binding returned the chosen final component, an empty component after adding a terminal slash, and the chosen component again.","evidence":["client.cpp","standalone.json"]},
+    "formal_predicates":{"status":"unknown","detail":"General equivalence and cross-platform pathname behavior are unproved.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"The synchronous interface has no retained client object.","evidence":["original/headers/path_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the input vector for the call and returns owned strings by value.","evidence":["client.cpp","original/headers/path_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent calls were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned catalog example projects a compound-suffix filename, a bare filename and a nested filename.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"Does the result keep repeated basenames or need a separate first-occurrence deduplication step?","evidence":["integration.json"]}
+  }
+}

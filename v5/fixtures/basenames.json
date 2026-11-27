@@ -1,0 +1,18 @@
+{
+  "binding":{"component_id":"x26","binding_id":"basenames","from":"strings","to":"strings"},
+  "cases":[
+    {"name":"archived-example","records":["dir/../log/a.tar.gz","f","dir/b.log"],"expected":["a.tar.gz","f","b.log"]},
+    {"name":"repeated-leaves","records":["z/root.txt","a/Bin","b/bin","Bin","q/root.txt","z/root.txt"],"expected":["root.txt","Bin","bin","Bin","root.txt","root.txt"]},
+    {"name":"lexical-boundaries","records":["",".","..","./.","../..","x/..","x/.","/","///","/at-root","a//b///c","a/b/","a/b///"],"expected":["",".","..",".","..","..",".","","","at-root","c","",""]},
+    {"name":"exact-labels","records":["café/µ","a/b\u0000c","a/b\\c","C:\\dir\\file","x/.hidden","x/ lead ","x/e\u0301","x/é"],"expected":["µ","b\u0000c","b\\c","C:\\dir\\file",".hidden"," lead ","e\u0301","é"]},
+    {"name":"empty-sequence","records":[],"expected":[]},
+    {"name":"record-bytes","records":["x/with\ninside","x/with\rinside"],"expected":["with\ninside","with\rinside"],"standalone_only":true}
+  ],
+  "archive_cases":[
+    {"name":"main","sha256":"155adbf0196baf2d17778e87e13e0f8a7a0934856d66e65340c57aa92fe6c773",
+     "projected":["rootname.txt","zTop.txt","same.bin","readme.txt","same.bin","rootname.txt","collide.bin","collide.bin","collide.bin","collide.bin","Collide.bin","Root.CSV","zero.dat","bare-empty","final.txt"],
+     "distinct":["rootname.txt","zTop.txt","same.bin","readme.txt","collide.bin","Collide.bin","Root.CSV","zero.dat","bare-empty","final.txt"]},
+    {"name":"directories-only","sha256":"05c6c1f2037deda3b238a933b02ff1acd13baf337b35bde776bd92fdb8df466e",
+     "projected":[],"distinct":[]}
+  ]
+}
