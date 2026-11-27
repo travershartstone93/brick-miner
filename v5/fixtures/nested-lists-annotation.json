@@ -1,0 +1,32 @@
+{
+  "description":"Read an ordered JSON array of string arrays into a collection of ordered groups.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A readable file containing a JSON array whose elements are arrays of strings.",
+    "semantic_output":"Owned ordered groups of strings, preserving empty groups, duplicates and encounter order.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","JSON","ordered string groups"],
+    "application":["ordered collections","file conversion"],"construction_role":["reader"],
+    "abstraction":["JSON file to in-memory groups"],
+    "implementation_form":["retained C++ adapter over Qt6 JSON and file APIs"],
+    "platform":["tested Linux x86_64"],"dependencies":["C++17","Qt6Core","pugixml headers for the shared header"],
+    "resources":["Reads the file into memory and materializes the decoded groups. Memory and input-size bounds are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply an accessible JSON file with an outer array and arrays of strings as its elements. The tested text scope uses valid Unicode scalar values.","evidence":["original/providers/structure.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"Accepted fixtures returned the independently checked decoded arrays, preserving order and duplicate strings and groups.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"Nonempty telemetry object arrays and non-string group members were rejected. The empty array returned zero groups. Escaped NUL and decoded multibyte text survived in memory and through the tested writer.","evidence":["standalone.json","integration.json","source.json"]},
+    "effects":{"status":"observed","detail":"The direct reader left input bytes untouched. On tested invalid inputs and missing files, the emitted program left its destination absent or preserved the existing sentinel.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Empty groups and repeated elements retained their positions in tested arrays. Combining text and precomposed text remained distinct.","evidence":["standalone.json","spec.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General round-trip equivalence and resource bounds are unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"These conclusions are bounded observations from fixed native fixtures.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"The interface is a synchronous read without a retained reader object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the path during the call and returns an owned collection of owned strings.","evidence":["original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads and concurrent file modification were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The historical binding reads ordered arrays with repetitions and empty groups through the Qt JSON parser.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"Is the outer JSON array composed of string arrays or objects?","evidence":["spec.json","standalone.json"]}
+  }
+}

@@ -1404,3 +1404,25 @@ pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
 Both qualification runs reproduced all 15 file hashes and manifest SHA-256 `0d5b03335792b1d4ba6989ebcb51d9b1e09d58e3f093a2df80912c220ad8803d`. Both reconciliation runs reproduced report SHA-256 `c41471b948679ba1d2e6fdb42ff1b14b3009698264bd336a9aaec27629af48d0`. Only x23's evidence changed among the 105 binding rows. The report counts nine regular-stage bindings, 37 with current-parent detached evidence, and 59 pending. The verifier rejected the earlier receipt when submitted as current and reproduced the original reconciliation from its frozen registry. Language, harness and capability-gap checks passed. The active catalog kept its hash. [Reconciled report](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXHX5m4v/report.json) · [Earlier-parent control](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recursive-reconciliation-control-aTMg95JU/wrong-parent.stderr)
 
 The next pending binding is x03 `nested_lists`, selected in three saved interpretations. Its retained `structure.hpp` matches the MIT project header at revision `a13caea`. Qualification should cover ordered JSON string arrays and preserve the archived refusal cases for nonempty telemetry object arrays. [Telemetry reader observations](../replay-gaps/RESULTS.md#telemetry-reader-and-output-format-controls-h033-h035-h038)
+
+### H1b ordered JSON string-array reader
+
+The native qualifier matched x03 `nested_lists` and its provider ABI to the pinned MIT project archive. It checked the project operation declaration, independent example, installed Qt6Core runtime digest, and retained dependency notices. Seventeen direct cases passed. The valid cases preserved empty groups, duplicates, order, Unicode escapes and embedded NUL. All four nonempty archived telemetry object arrays reproduced the expected refusal. Their shared empty array returned zero groups. These observations qualify the string-array reader's own domain. [Fixture and expectations](fixtures/nested-lists.json) · [Source evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-XXv1K9VG/stage/source.json) · [Standalone receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-XXv1K9VG/stage/standalone.json)
+
+The ordinary `nested_lists → write_nested_lists` path passed 34 checks per catalog arm with identical binaries and observations. In the tested failure cases, a destination stayed absent or retained its sentinel. Exact x03 removal blocked the nested-list plan. The same-header named-collection sibling still passed both destination states. [Ordinary and removal receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-XXv1K9VG/stage/integration.json)
+
+```sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+pkg="$r/v5-queue-XXH5XMi9/stage/package"
+pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
+.build/v5-inventory --qualify-nested-lists "$pkg" "$pin" \
+  --source-registry "$r/v5-nested-lists-input-ENKRacmr/sources.json" 3b36d82559f265042879f59c54cd6bc0388160373b59e68e480c94a147f72bdb
+.build/v5-inventory --reconcile-active-bindings "$pkg" "$pin" \
+  --source-registry "$r/v5-nested-lists-reconciliation-input-eozk8JdW/sources.json" cb420cdbe8e5a528e3a08642cd9b470ff8e68888e8cae5e6daf861b9561684e9
+```
+
+Two qualification runs reproduced all 22 file pins and manifest SHA-256 `5f6f25e7d046196d521369519995cc8deee3cf01d3a6817bf155430a3ca53d03`. They retained four program hashes and released the scratch executables. Reconciliation changed only x03 among the 105 reviewed rows, yielding nine regular-stage bindings, 38 with current-parent detached evidence and 58 pending. Two reconciliation runs reproduced report SHA-256 `59249188fbfa514d4dfbc8c9def46edab4809a3223a270746c92b439d740db4d`. The verifier rejected changed telemetry fixture metadata and an attempt to credit the x03 stage to its named-list sibling. Language, harness and capability-gap checks passed. The active catalog kept its hash. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-XXCIN9Bx/stage/manifest.json) · [Updated reconciliation](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXh8RHqO/report.json)
+
+The next pending binding in the frozen usage ordering is x41 `archive_members_zip`, which appears in H052 and ties with ten other once-selected bindings. Its approved retained archive header and installed libarchive runtime are already available. Its all-entry behavior can be distinguished from x42's regular-member scope using the earlier archive witnesses. [Regular-member qualification](#h1b-zip-regular-member-names)

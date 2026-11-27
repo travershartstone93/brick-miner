@@ -1497,9 +1497,45 @@
       "approval":"local-pilot","approval_reference":"V5 H1b local migration of the existing ZIP member-name binding and installed runtime.",
       "runtime":{"upstream":"https://libarchive.org/","archive":"/var/cache/pacman/pkg/libarchive-3.8.11-2.1-x86_64_v3.pkg.tar.zst","sha256":"af0e5fe522f1b4983c17f8d85add2ecd3be3187aabc0357ca30f5db8a54a0266","signature_sha256":"4ac978550c842ea5d6537e5b59d48fc70c14c94a68fd6af2582f54dd8740242e","signer":"882DCFE48E2051D48E2562ABF3B607488DB35A47","pkgver":"3.8.11-2.1","arch":"x86_64_v3","licenses":["BSD-2-Clause","BSD-4-Clause-UC"],
         "files":{"usr/include/archive.h":"7c1f9a5858cf11b4097e61489eb498ea955067287a9f754312c60cce3a3e54de","usr/include/archive_entry.h":"0f76dc1de6cd51be76c946c27ab5af0e9b29b3f0991d50a498cf17e0ee0c2ffc","usr/lib/libarchive.so.13.8.11":"f4483e37053d5322132793f5badde9a08c0877f72b1044a107efe39d3644db13","usr/share/licenses/libarchive/BSD-2-Clause.txt":"0f9c97a2f7a75d3303d6b3cbf61d782a5f242ca7f510deaf220b4ba3e89952eb","usr/share/licenses/libarchive/BSD-4-Clause-UC.txt":"e2d8e88f20fc73195792b45502399fa7c012a91bf07ec6c9ee015b5f78a8b709"}}
+    },
+    {
+      "id":"retained-nested-lists","family":"retained project provider","upstream":"../unllm-upgrade",
+      "revision":"a13caea53e2db128e4a2b62ffd1d38c3ae3a709a","method":"reviewed-local-git-archive",
+      "archive":"/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-source-qyeom4Pv/structure.tar","sha256":"8198f16f2091f5d872f8a6271938f129ce9390da018b42a74c5386eb4e2ae2c5",
+      "members":{
+        "providers/structure.hpp":["experiments/boilerplate/component-trial/expanded/structure.hpp","0dafc3148bacb22247f938e89aa15b732edbbfeb5b1c4891d7d79fba98645dfe"],
+        "providers/provider_types.hpp":["experiments/boilerplate/component-trial/providers/provider_types.hpp","70f9703c46cfa989382bda5322ec4c0b92c27f701abcf7da1f06678eb93122b8"]
+      },
+      "symbols":["bricks::groups"],"families":["files_storage"],
+      "documentation":"experiments/boilerplate/component-trial/expanded/operations.tsv","documentation_sha256":"15459d1462e44736ce30c63c82ded87d5f6188b69390a6e7aaedab6a13316599",
+      "examples":"experiments/boilerplate/component-trial/expanded/behavior-fixtures.json","examples_sha256":"22cb518edc2902235202a3c8830ddb738d2b5298e6e71bab64e7354f7ffdabe7",
+      "tests":"v5/fixtures/nested-lists.json",
+      "dependencies":["C++17 standard library","Qt6Core 6.12.0","pugixml 1.16 headers for the shared interface"],
+      "qt_version":"6.12.0\n","qt_core_sha256":"cd9b9a3e18251ff16d77b1379c933fc98e14e1ed43aeeaa7f74978f3c15853ce",
+      "pugixml_version":"1.16\n",
+      "dependency_notices":[
+        {"path":"qt6-base/LGPL-3.0-only.txt","sha256":"da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"},
+        {"path":"qt6-base/GPL-3.0-only.txt","sha256":"8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"},
+        {"path":"qt6-base/Qt-GPL-exception-1.0.txt","sha256":"40678d338ce53cd93f8b22b281a2ecbcaa3ee65ce60b25ffb0c462b0530846b2"},
+        {"path":"qt6-base/LicenseRef-Qt-Commercial.txt","sha256":"9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700"},
+        {"path":"pugixml/LICENSE.md","sha256":"90974fbb120e966b452654eaae3ba6ee55f3647db3b28918a7649733ee99da97"},
+        {"path":"jsoncpp/LICENSE","sha256":"cec0db5f6d7ed6b3a72647bd50aed02e13c3377fd44382b96dc2915534c042ad"}
+      ],
+      "rights":{"scope":"Local requalification of the retained x03 reader under the reviewed project source policy.",
+                "upstream_files":"Project MIT notice applies to retained project source. Installed Qt6 and pugixml notices are pinned. JsonCpp is a verification dependency.",
+                "redistribute":"Local staged review with the archived project and observed dependency notices.",
+                "notice_sha256":"8c0715f164dad8db85ddd3d9fc0bc8c89af92bf59a9a8db1f97f7da34fe72c0e"},
+      "approval":"local-pilot","approval_reference":"Existing project-owned provider and MIT license at the pinned revision. No external acquisition."
     }
   ],
   "jobs": [
+    {
+      "source":"retained-nested-lists","route":"direct","target":"nested_lists","callable":"bricks::groups",
+      "tests":"v5/fixtures/nested-lists.json","stream":"foundational",
+      "priority":{"path":"v5-active-binding-review-XXHX5m4v/report.json","sha256":"c41471b948679ba1d2e6fdb42ff1b14b3009698264bd336a9aaec27629af48d0"},
+      "telemetry":{"receipt":"v5-telemetry-replay-XX5OHDSR/reader.json","sha256":"e21bbca046bf9b5c51f05de39378e92bdbb11e04a2e32aba757e123529979da4",
+                   "input_root":"english-audit-bcsgf8pi/replay-staged/H033"}
+    },
     {
       "source":"retained-text-measures",
       "route":"direct",
@@ -3261,6 +3297,11 @@
         "binding_id": "recursive_files",
         "manifest": "v5-recursive-files-XXve0VFr/stage/manifest.json",
         "sha256": "0d5b03335792b1d4ba6989ebcb51d9b1e09d58e3f093a2df80912c220ad8803d"
+      },
+      {
+        "binding_id": "nested_lists",
+        "manifest": "v5-nested-lists-XXv1K9VG/stage/manifest.json",
+        "sha256": "5f6f25e7d046196d521369519995cc8deee3cf01d3a6817bf155430a3ca53d03"
       }
     ]
   },

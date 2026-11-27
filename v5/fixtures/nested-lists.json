@@ -1,0 +1,19 @@
+{
+  "binding":{"component_id":"x03","binding_id":"nested_lists","from":"in:application/json","to":"layers"},
+  "cases":[
+    {"name":"archived-example","input":"[[\"four\", \"\\u00c5\", \"four\"], [], [\"one\"]]","expected":[["four","Å","four"],[],["one"]]},
+    {"name":"repeated-groups-and-strings","input":"[\n [],[\"z\",\"a\",\"z\",\"\"],[],[\"z\",\"a\",\"z\",\"\"],[\"a\",\"z\"]\n]\n","expected":[[],["z","a","z",""],[],["z","a","z",""],["a","z"]]},
+    {"name":"escaped-and-exact-strings","input":"[[\"\\ud83d\\ude80\",\"e\\u0301\",\"\\u00e9\",\"a\\u0000b\",\"line\\nnext\",\" \\t \",\"quote\\\"slash\\\\\"]]","expected":[["🚀","é","é","a\u0000b","line\nnext"," \t ","quote\"slash\\"]]},
+    {"name":"empty-outer-array","input":"[]","expected":[]},
+    {"name":"named-object","input":"{\"z\":[\"k\"]}","error":"invalid_argument","message":"Expected an array"},
+    {"name":"mixed-groups-after-valid","input":"[[\"accepted\"],{\"note\":\"object\"},[]]","error":"invalid_argument","message":"Expected an array"},
+    {"name":"number-inside-group","input":"[[\"x\",0]]","error":"invalid_argument","message":"Expected a string"},
+    {"name":"boolean-inside-group","input":"[[true]]","error":"invalid_argument","message":"Expected a string"},
+    {"name":"null-inside-group","input":"[[null]]","error":"invalid_argument","message":"Expected a string"},
+    {"name":"third-array-level","input":"[[[\"deeper\"]]]","error":"invalid_argument","message":"Expected a string"},
+    {"name":"malformed-json","input":"[[\"x\"],","error":"invalid_argument"},
+    {"name":"missing-input","error":"runtime_error","message":"Cannot open JSON"}
+  ],
+  "telemetry":["ordinary","boundary","empty","transfer","sparse"],
+  "named_sibling":{"name":"named-collections","input":"{\"z\":[\"k\",\"k\"],\"p\":[]}","expected":{"p":[],"z":["k","k"]}}
+}
