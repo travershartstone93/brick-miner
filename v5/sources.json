@@ -1621,6 +1621,35 @@
   ],
   "jobs": [
     {
+      "source": "retained-json-text-writer",
+      "route": "direct",
+      "target": "write_numbers",
+      "callable": "unllm::write_json_sequence",
+      "tests": "v5/fixtures/write-numbers.json",
+      "stream": "foundational",
+      "approval_reference": "Local H1b review of the signed 64-bit specialization in the already reviewed MIT writer archive. Use its existing pinned json-c runtime and retain both notices.",
+      "priority": {
+        "path": "v5-active-binding-review-XXUPrr1K/report.json",
+        "sha256": "cb98612e6d79c371159004ec4f0250a19ef8d1bb359d69aed4ccd9405e52d204",
+        "ledger_revision": "e7d63603667ac1da5cbf12f0c0bfd134bf946a76448d8eb6e12899cba8377db5"
+      },
+      "preflight": {
+        "byte_lengths": {
+          "path": "v5-numeric-writer-preflight-z7FkrtNf/byte_lengths/components/emission.json",
+          "sha256": "34947f4670a5c958d7a8ececf0e9fb6b5fe97a8e81952d1057b69a2265402e88"
+        },
+        "item_count": {
+          "path": "v5-numeric-writer-preflight-z7FkrtNf/item_count/components/emission.json",
+          "sha256": "853d984367730850c136a763ee3448fc6187badf0ed3363a2f535994d7d0fe44"
+        }
+      },
+      "fixture_files": {
+        "spec.json": "9ab05dad44ef38fe21eac356dfd163ad245397ca9c7285fa296c4a96b3607b26",
+        "client.cpp": "704625eb7d7850109d342d65261b2b56485632343f187d3e762841ac14500ebd",
+        "annotation.json": "315a778e8099e2f321f4e071d3e848d878653bf762812bf6488f79527a0feac6"
+      }
+    },
+    {
       "source": "retained-text-measures",
       "route": "direct",
       "target": "reverse_groups",
@@ -3742,6 +3771,11 @@
         "binding_id": "reverse_groups",
         "manifest": "v5-reverse-groups-XXCgWJOr/stage/manifest.json",
         "sha256": "d2f6963f3a6d34618eb8e00ffb5b7f17e62449f6a0f8ae77cbb1cf59ae6a2144"
+      },
+      {
+        "binding_id": "write_numbers",
+        "manifest": "v5-write-numbers-XX4pevSw/stage/manifest.json",
+        "sha256": "039d3c68859a10d23a6537a65360c1b498d853ebb9171e6d441d9e9d702590aa"
       }
     ]
   },

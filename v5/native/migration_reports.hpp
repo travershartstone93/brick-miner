@@ -60,6 +60,8 @@ miner::Path qualify_json_writer(const miner::Path &package,
                                 const std::string &pin,
                                 const miner::Path &registry,
                                 const std::string &registry_pin);
+miner::Path qualify_numeric_writer(const miner::Path &package, const std::string &pin,
+                                    const miner::Path &registry, const std::string &registry_pin);
 miner::J sequence_writer_identities(const miner::Path &package);
 miner::J file_binding_identity(const miner::J &row, const miner::Path &bundle);
 miner::Path binding_header(const miner::Path &bundle, const std::string &name);

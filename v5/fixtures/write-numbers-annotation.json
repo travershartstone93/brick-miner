@@ -1,0 +1,34 @@
+{
+  "description":"Write an ordered sequence of signed 64-bit integers as a compact JSON array.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A destination path followed by an ordered sequence of signed 64-bit integers.",
+    "semantic_output":"A JSON file with the input integers in their original order.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","JSON array writers"],
+    "application":["measurement reports","numeric serialization"],
+    "construction_role":["file writer"],
+    "abstraction":["signed integer sequence to JSON array"],
+    "implementation_form":["retained C++ template using json-c and std::ofstream"],
+    "platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned json-c"],
+    "resources":["Constructs the JSON array in memory before opening the output. Aggregate allocation and scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a destination path and a vector of signed 64-bit integers. Successful output requires writable file and environmental resources.","evidence":["client.cpp","source.json","original/headers/json_sequence.hpp"]},
+    "postconditions":{"status":"observed","detail":"Successful writes matched the frozen decimal JSON bytes and were parsed independently as the original ordered integer values. Tests covered both signed limits, zero, repetitions and values beyond the binary64 exact-integer range.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"declared","detail":"This specialization passes signed integers to json_object_new_int64. The string specialization's per-record byte and encoding obligations apply to its own binding.","evidence":["original/headers/json_sequence.hpp","client.cpp"]},
+    "effects":{"status":"observed","detail":"Success created or replaced the tested file. Missing-parent and directory destinations were preserved on failure. File-size-limit failures created an incomplete file or truncated an existing file to the same prefix.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"The empty input vector produced an empty JSON array. The tested nonempty arrays retained order and multiplicity.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General serializer correctness and resource bounds remain unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The signed-width check and independent-decoding fixtures provide bounded executable evidence.","evidence":[]},
+    "state_protocol":{"status":"declared","detail":"Build the array, open the output stream, write the compact JSON and close the stream. The caller retains no writer object.","evidence":["original/headers/json_sequence.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the destination path and input vector while managing temporary json-c values locally.","evidence":["original/headers/json_sequence.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent writers and concurrent filesystem changes remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The archived provider registrations define write_numbers. The pinned byte-length and item-count preflights both chose it for integer JSON output.","evidence":["source.json","integration.json"]},
+    "specification_question":{"status":"declared","detail":"Should the program write its integer results as a JSON array?","evidence":["spec.json","integration.json"]}
+  }
+}

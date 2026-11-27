@@ -1,0 +1,29 @@
+{
+  "binding":{"component_id":"j85","binding_id":"write_numbers","from":"integers","to":"out:application/json"},
+  "cases":[
+    {"name":"empty","values":[],"expected_bytes":"[]"},
+    {"name":"signed-limits-and-zero","values":[-9223372036854775808,0,9223372036854775807,-9223372036854775808],"expected_bytes":"[-9223372036854775808,0,9223372036854775807,-9223372036854775808]"},
+    {"name":"beyond-binary64-exact-range","values":[9007199254740993,-9007199254740993,9007199254740992],"expected_bytes":"[9007199254740993,-9007199254740993,9007199254740992]"},
+    {"name":"beyond-int32","values":[2147483648,-2147483649,1,1,-1],"expected_bytes":"[2147483648,-2147483649,1,1,-1]"},
+    {"name":"directory","values":[0],"fault":"directory"},
+    {"name":"missing-parent","values":[0],"fault":"missing-parent"},
+    {"name":"short-write","values":[-9223372036854775808,9223372036854775807],"expected_bytes":"[-922337","fault":"limit-8"}
+  ],
+  "byte_lengths":[
+    {"name":"empty","input":"","values":[],"expected_bytes":"[]"},
+    {"name":"archived-integer-route","input":"aa\n\nz\n","values":[2,0,1],"expected_bytes":"[2,0,1]"},
+    {"name":"utf8-nul-and-unterminated-tail","input":"é\n🚀\na\u0000b\n\r","values":[2,4,3,1],"expected_bytes":"[2,4,3,1]"},
+    {"name":"directory","input":"a\n","values":[1],"fault":"directory"},
+    {"name":"missing-parent","input":"a\n","values":[1],"fault":"missing-parent"},
+    {"name":"short-write","input":"1234567890\nabcdefghij\n0123456789\n","values":[10,10,10],"expected_bytes":"[10,10,1","fault":"limit-8"}
+  ],
+  "item_count":[
+    {"name":"empty","input":"","values":[0],"expected_bytes":"[0]"},
+    {"name":"empty-record-and-tail","input":"aa\n\né","values":[3],"expected_bytes":"[3]"},
+    {"name":"ten-records","input":"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n","values":[10],"expected_bytes":"[10]"},
+    {"name":"directory","input":"a\n","values":[1],"fault":"directory"},
+    {"name":"missing-parent","input":"a\n","values":[1],"fault":"missing-parent"},
+    {"name":"short-write","input":"a\n","values":[1],"expected_bytes":"[1","fault":"limit-2"}
+  ],
+  "string_control":{"name":"remaining-string-writer","records":["7a","","61","7a"],"expected_hex":"5b227a222c22222c2261222c227a225d"}
+}
