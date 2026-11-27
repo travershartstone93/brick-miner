@@ -1384,3 +1384,23 @@ r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
 ```
 
 Two fresh runs reproduced report SHA-256 `cfbea733600dd72e6a9fab2dfbf2039abcffaa0db81b811ace8e7ee1bc447cbf`. A separate read-only SQLite query matched all 105 revision IDs and the nine regular-stage rows. Five controls rejected a wrong registry pin, a skipped rank predecessor, earlier-parent evidence submitted as current, a sibling sharing the same header, and altered replay metadata naming a different component. The frozen ledger and active catalog kept their hashes. Language, harness and capability-gap regressions passed. [Repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXm06Zwt/report.json) · [Refusal controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-controls-xSbqLA3b)
+
+### H1b recursive directory reader on the current parent
+
+The existing qualifier reused the pinned MIT archive and verified the exact x23 binding. Both current-parent runs passed eight standalone cases and 16 ordinary executions per arm. They reproduced the contract, SQLite binding, all four program hashes, and the old behavioral receipts. Exact removal blocked the recursive plan while the shallow reader still passed both destination-state checks. The current manifest pins the new parent and planner version. [Current stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recursive-files-XXve0VFr/stage/manifest.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recursive-files-XXFjw7NU/stage/manifest.json) · [Ordinary and removal evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recursive-files-XXve0VFr/stage/integration.json)
+
+```sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+pkg="$r/v5-queue-XXH5XMi9/stage/package"
+pin=d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63
+.build/v5-inventory --qualify-recursive-files "$pkg" "$pin" \
+  --source-registry "$r/v5-recursive-files-XX1WSLM2/stage/sources.json" 4237aa418252c5a1f10ccf1dd1fcf364108c1a2cf42d6e60fe0ad0cdc67460c2
+.build/v5-inventory --reconcile-active-bindings "$pkg" "$pin" \
+  --source-registry "$r/v5-recursive-reconciliation-input-UqMBnLKv/sources.json" 4b3a583e5bb89e35234f39a51552fc793a4cad00f4a5b67498ff24244b5d9153
+```
+
+Both qualification runs reproduced all 15 file hashes and manifest SHA-256 `0d5b03335792b1d4ba6989ebcb51d9b1e09d58e3f093a2df80912c220ad8803d`. Both reconciliation runs reproduced report SHA-256 `c41471b948679ba1d2e6fdb42ff1b14b3009698264bd336a9aaec27629af48d0`. Only x23's evidence changed among the 105 binding rows. The report counts nine regular-stage bindings, 37 with current-parent detached evidence, and 59 pending. The verifier rejected the earlier receipt when submitted as current and reproduced the original reconciliation from its frozen registry. Language, harness and capability-gap checks passed. The active catalog kept its hash. [Reconciled report](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-active-binding-review-XXHX5m4v/report.json) · [Earlier-parent control](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recursive-reconciliation-control-aTMg95JU/wrong-parent.stderr)
+
+The next pending binding is x03 `nested_lists`, selected in three saved interpretations. Its retained `structure.hpp` matches the MIT project header at revision `a13caea`. Qualification should cover ordered JSON string arrays and preserve the archived refusal cases for nonempty telemetry object arrays. [Telemetry reader observations](../replay-gaps/RESULTS.md#telemetry-reader-and-output-format-controls-h033-h035-h038)

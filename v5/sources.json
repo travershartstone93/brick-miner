@@ -3259,12 +3259,8 @@
       },
       {
         "binding_id": "recursive_files",
-        "manifest": "v5-recursive-files-XX1WSLM2/stage/manifest.json",
-        "sha256": "76469d0a0b233b2f02ffb1923bc87b92b635e3d03e7083fe347d8cac14b2e680",
-        "earlier_parent": {
-          "manifest": "v5-queue-XXAzBQty/stage/package/manifest.json",
-          "sha256": "162704a6d532a566f4c9bef717a1700399bb25ec2db86b4e83f2cb4c05999cdf"
-        }
+        "manifest": "v5-recursive-files-XXve0VFr/stage/manifest.json",
+        "sha256": "0d5b03335792b1d4ba6989ebcb51d9b1e09d58e3f093a2df80912c220ad8803d"
       }
     ]
   },
