@@ -1,0 +1,56 @@
+{
+  "binding":{"component_id":"miner_conditional_field","binding_id":"conditional_field","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"saved-field-choices","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]],[-3,["undo","b","y","1","fallback","unused"]],[17,["Book","c","z","2","case","unused"]],[5,["book","a","x","0","unselected","picked"]],[0,["book","d","w","3","else",""]]],"branches":["picked","fallback","case","picked",""]},
+    {"name":"saved-signed-literals","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"text:1","when_false":"text:-1"},"rows":[[17,["book","a"]],[-3,["undo","a"]],[17,["Book","b"]],[5,["book","q"]],[0,["","b"]],[7,["book ","b"]]],"branches":["1","-1","-1","1","-1","-1"]},
+    {"name":"saved-numeric-cutoff","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]],[-3,["a","b","c","6"]],[17,["a","b","c","-9223372036854775808"]],[5,["a","b","c","9223372036854775807"]],[0,["a","b","c","-0"]],[7,["a","b","c","0005"]]],"branches":["1","0","1","0","1","1"]},
+    {"name":"empty-input","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[],"branches":[]},
+    {"name":"unselected-missing-field","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["undo","b","y","1","fallback"]],[-3,["book","a","x","0","unselected","picked"]]],"branches":["fallback","picked"]},
+    {"name":"mixed-branch-choices","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"text:"},"rows":[[17,["undo","b","y","1","fallback","unused"]],[-3,["book","a","x","0","unselected","picked"]],[17,["book","a","x","0","unselected","picked"]]],"branches":["","picked","picked"]},
+    {"name":"embedded-nul-and-utf8","parameters":{"column":0,"type":"text","comparison":"eq","value":"b\u0000ook","when_true":"text:✓\u0000'","when_false":"field:1"},"rows":[[17,["b\u0000ook","unused"]],[-3,["b","café\u0000"]]],"branches":["✓\u0000'","café\u0000"]},
+    {"name":"text-not-equal","parameters":{"column":0,"type":"text","comparison":"ne","value":"book","when_true":"text:1","when_false":"text:-1"},"rows":[[17,["Book","b"]],[-3,["book","a"]],[17,["book ","b"]]],"branches":["1","-1","1"]},
+    {"name":"numeric-strict-cutoff","parameters":{"column":3,"type":"int","comparison":"lt","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]],[-3,["a","b","c","6"]],[17,["a","b","c","-9223372036854775808"]],[5,["a","b","c","0005"]]],"branches":["0","0","1","0"]}
+  ],
+  "errors":[
+    {"name":"unsupported-type","parameters":{"column":0,"type":"float","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"invalid_argument"},
+    {"name":"unsupported-comparison","parameters":{"column":0,"type":"text","comparison":"matches","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"out_of_range"},
+    {"name":"unsupported-true-branch","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"literal:x","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"invalid_argument"},
+    {"name":"unsupported-false-branch","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"literal:x"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"invalid_argument"},
+    {"name":"negative-branch-index","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:-1","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"invalid_argument"},
+    {"name":"comparison-index-limit","parameters":{"column":2147483647,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]]],"error":"invalid_argument"},
+    {"name":"missing-comparison-field","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]],[-3,["a","b","c"]]],"error":"missing column"},
+    {"name":"missing-selected-true-field","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["undo","b","y","1","fallback","unused"]],[-3,["book","a","x","0","unselected"]]],"error":"missing column"},
+    {"name":"missing-selected-false-field","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},"rows":[[17,["book","a","x","0","unselected","picked"]],[-3,["undo","b","y","1"]]],"error":"missing column"},
+    {"name":"invalid-integer-field","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]],[-3,["a","b","c","5.0"]]],"error":"invalid integer"},
+    {"name":"overflow-integer-field","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]],[-3,["a","b","c","9223372036854775808"]]],"error":"Could not convert"},
+    {"name":"invalid-threshold","parameters":{"column":3,"type":"int","comparison":"le","value":"5 ","when_true":"text:1","when_false":"text:0"},"rows":[[17,["a","b","c","+05"]]],"error":"invalid integer"}
+  ],
+  "controls":[
+    {"name":"opposite-text-comparator","witness":"saved-field-choices","field":"comparison","value":"ne","branches":["unselected","unused","unused","unselected","else"]},
+    {"name":"wrong-true-field","witness":"saved-field-choices","field":"when_true","value":"field:4","branches":["unselected","fallback","case","unselected","else"]},
+    {"name":"strict-integer-instead-of-inclusive","witness":"saved-numeric-cutoff","field":"comparison","value":"lt","branches":["0","0","1","0","1","0"]},
+    {"name":"changed-integer-threshold","witness":"saved-numeric-cutoff","field":"value","value":"6","branches":["1","1","1","0","1","1"]}
+  ],
+  "ordinary":[
+    {"name":"saved-field-choices","fields":"pos,0,1,2,3,4,5,6","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"field:5","when_false":"field:4"},
+     "cases":[
+       {"name":"field-or-field-in-encounter-order","input":"book\ta\tx\t0\tunselected\tpicked\nundo\tb\ty\t1\tfallback\tunused\nBook\tc\tz\t2\tcase\tunused\nbook\ta\tx\t0\tunselected\tpicked\nbook\td\tw\t3\telse\t\n","output":"1\tbook\ta\tx\t0\tunselected\tpicked\tpicked\n2\tundo\tb\ty\t1\tfallback\tunused\tfallback\n3\tBook\tc\tz\t2\tcase\tunused\tcase\n4\tbook\ta\tx\t0\tunselected\tpicked\tpicked\n5\tbook\td\tw\t3\telse\t\t\n"},
+       {"name":"empty","input":"","output":""},
+       {"name":"absent-true-field","input":"undo\tb\ty\t1\tfallback\tunused\nbook\ta\tx\t0\tunselected\n","error":true},
+       {"name":"absent-false-field","input":"book\ta\tx\t0\tunselected\tpicked\nundo\tb\ty\t1\n","error":true}
+     ]},
+    {"name":"saved-signed-literals","fields":"pos,0,1,2","parameters":{"column":0,"type":"text","comparison":"eq","value":"book","when_true":"text:1","when_false":"text:-1"},
+     "cases":[
+       {"name":"strict-text-equality-and-literals","input":"book\ta\nundo\ta\nBook\tb\nbook\tq\n\tb\nbook \tb\n","output":"1\tbook\ta\t1\n2\tundo\ta\t-1\n3\tBook\tb\t-1\n4\tbook\tq\t1\n5\t\tb\t-1\n6\tbook \tb\t-1\n"},
+       {"name":"empty","input":"","output":""}
+     ]},
+    {"name":"saved-numeric-cutoff","fields":"pos,0,1,2,3,4","parameters":{"column":3,"type":"int","comparison":"le","value":"5","when_true":"text:1","when_false":"text:0"},
+     "cases":[
+       {"name":"inclusive-cutoff-and-signed-bounds","input":"a\tb\tc\t+05\na\tb\tc\t6\na\tb\tc\t-9223372036854775808\na\tb\tc\t9223372036854775807\na\tb\tc\t-0\na\tb\tc\t0005\n","output":"1\ta\tb\tc\t+05\t1\n2\ta\tb\tc\t6\t0\n3\ta\tb\tc\t-9223372036854775808\t1\n4\ta\tb\tc\t9223372036854775807\t0\n5\ta\tb\tc\t-0\t1\n6\ta\tb\tc\t0005\t1\n"},
+       {"name":"empty","input":"","output":""},
+       {"name":"malformed-integer","input":"a\tb\tc\t+05\na\tb\tc\t5.0\n","error":true},
+       {"name":"overflow-integer","input":"a\tb\tc\t+05\na\tb\tc\t9223372036854775808\n","error":true},
+       {"name":"missing-predicate","input":"a\tb\tc\t+05\na\tb\tc\n","error":true}
+     ]}
+  ]
+}

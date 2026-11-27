@@ -173,7 +173,7 @@ check-language: $(BUILD_DIR)/language-check
 	"$<" .
 check: check-language check-project
 
-$(BUILD_DIR)/v5-harness: v5/native/test_harness.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/language-check $(BUILD_DIR)/project-regression
+$(BUILD_DIR)/v5-harness: v5/native/test_harness.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/language-check $(BUILD_DIR)/project-regression $(BUILD_DIR)/v5-inventory
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
 
 $(BUILD_DIR)/v5-harness-check: tests/v5/harness.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/v5-harness

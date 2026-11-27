@@ -45,6 +45,7 @@ struct RunOptions {
   Path output, errors;
   int wall_ms = 0;
   std::size_t max_output_bytes = 0;
+  bool own_process_group = false;
 };
 Result execute(const Strings &args, const RunOptions &options = {});
 std::string run(const Strings &args, const RunOptions &options = {});

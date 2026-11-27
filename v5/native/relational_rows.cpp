@@ -820,7 +820,7 @@ J select_ranked_scope(const Path &package, const std::string &parent,
 namespace {
 Path qualify_rows(const Path &package, const std::string &pin,
                   const Path &registry, const std::string &registry_pin,
-                  const RowScope &scope) {
+                  const RowScope &scope, const Path &destination = {}) {
   verify(package, pin);
   const auto src = sources()[scope.source_id];
   const auto job =
@@ -839,7 +839,14 @@ Path qualify_rows(const Path &package, const std::string &pin,
                    job["migration_snapshot"].asString() + "/ledger.sqlite")
           .parent_path(),
       job["ledger_sha256"].asString());
-  const auto work = fresh_run("v5-" + scope.fixture), stage = work / ".stage";
+  auto work = destination;
+  if (work.empty()) {
+    work = fresh_run("v5-" + scope.fixture);
+  } else {
+    check_corpus(work);
+    check(fs::create_directory(work), "Use a fresh detached-row work directory");
+  }
+  const auto stage = work / ".stage";
   const auto bundle = package / "bundle", base = verified_base();
   fs::create_directory(work / ".test-programs");
   save_file_registry(stage, src, registry, registry_pin);
@@ -1094,16 +1101,32 @@ Path qualify_filter_membership(const Path &package, const std::string &pin,
        "memberships", "calls_per_membership", "exact_row_membership", "sequences"});
 }
 
-Path qualify_first_matching_field(const Path &package, const std::string &pin,
-                                  const Path &registry,
-                                  const std::string &registry_pin) {
-  return qualify_rows(
-      package, pin, registry, registry_pin,
-      {"first_matching_field", "retained-first-matching-field", "first-matching-field",
+Path qualify_detached_row(const std::string &target, const Path &package,
+                          const std::string &pin, const Path &registry,
+                          const std::string &registry_pin, const Path &work) {
+  static const RowScope first_matching{
+      "first_matching_field", "retained-first-matching-field", "first-matching-field",
        "rows", "src/function/window/window_value_function.cpp",
        array({"keys", "order_by", "frame", "condition", "value", "field"}),
        "Detached whole-partition and strictly preceding first-match fixtures.",
        "Presence flags, exact carried fields, stable window ties and original row order.",
-       "windows", "calls_per_window", "first_matching_window", "sequences"});
+       "windows", "calls_per_window", "first_matching_window", "sequences"};
+  static const RowScope conditional{
+      "conditional_field", "retained-conditional-field", "conditional-field",
+       "rows", "src/execution/expression_executor/execute_case.cpp",
+       array({"column", "type", "comparison", "value", "when_true", "when_false"}),
+       "Detached text and integer comparisons with independently checked branch values.",
+       "Selected field or literal, signed decimal boundaries and preserved row positions.",
+       "branches", "calls_per_branch", "conditional_row_field", "decisions"};
+  if (target == first_matching.operation)
+    return qualify_rows(package, pin, registry, registry_pin, first_matching, work);
+  check(target == conditional.operation, "Unknown registered detached-row qualification");
+  return qualify_rows(package, pin, registry, registry_pin, conditional, work);
+}
+
+Path qualify_first_matching_field(const Path &package, const std::string &pin,
+                                  const Path &registry,
+                                  const std::string &registry_pin) {
+  return qualify_detached_row("first_matching_field", package, pin, registry, registry_pin, {});
 }
 } // namespace v5

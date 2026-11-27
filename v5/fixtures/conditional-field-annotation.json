@@ -1,0 +1,32 @@
+{
+  "description":"Append a field or literal selected by a typed comparison on each positioned row.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows with a chosen comparison field and textual branch selectors.",
+    "semantic_output":"Every original row in encounter order with the selected text appended.",
+    "parameters":{"column":"Zero-based comparison field","type":"text or int","comparison":"eq, ne, lt, le, gt or ge","value":"Comparison operand supplied as text","when_true":"field:N or text:literal for a matching row","when_false":"field:N or text:literal for a nonmatching row"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","rows","conditional field selection"],
+    "application":["data transformations","conditional reports","signed thresholds"],
+    "construction_role":["transform"],"abstraction":["positioned rows to annotated positioned rows"],
+    "implementation_form":["retained C++ adapter with linked DuckDB CASE evaluation"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_decisions","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes the input and result. The helper sets one DuckDB thread and a 64MB database memory setting. Peak process memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply valid selectors, an existing comparison field and any field used by the selected branch. Integer comparisons require signed decimal text within int64 for both operands.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"The tested rows retained original fields, positions and encounter order. Each appended field or literal preserved the tested bytes, including empty values and embedded NUL.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested integer cases preserve signed bounds and leading-zero spellings in the input. A tested missing field in the unselected branch did not cause an error.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The emitted file programs preserved the destination state for tested missing fields, malformed integers and overflowing integer operands. File I/O belongs to the surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Duplicate rows and positions retained their multiplicity. Repeated visitation reproduced outputs. Tested strict and inclusive comparisons selected different branches at the threshold.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General equivalence and resource complexity are unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached scope records executable examples.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Tested invalid selectors failed before source enumeration. Tested missing fields and malformed integer operands failed during result visitation before any row was emitted.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. Its source captures must remain valid during visitation.","evidence":["original/table.hpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent construction and visitation were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The retained adapter uses a DuckDB CASE expression with a typed comparison and explicit field or hexadecimal-decoded text branch expressions, ordered by original encounter ordinal.","evidence":["original/adapter.cpp","original/table.hpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which field and value determine the branch, and what field or literal should each branch append?","evidence":["spec.json"]}
+  }
+}

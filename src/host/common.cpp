@@ -5,6 +5,7 @@
 #include <QProcessEnvironment>
 #include <QStringList>
 #include <algorithm>
+#include <csignal>
 #include <fstream>
 #include <sstream>
 #include <sys/resource.h>
@@ -142,6 +143,13 @@ Result execute(const Strings &args, const RunOptions &options) {
   check(!options.max_output_bytes || (options.output.empty() && options.errors.empty()),
         "bounded capture cannot use redirected output");
   QProcess proc;
+  if (options.own_process_group)
+    proc.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+  const auto stop = [&] {
+    if (options.own_process_group && proc.processId() > 0)
+      ::kill(-static_cast<pid_t>(proc.processId()), SIGKILL);
+    proc.kill();
+  };
   proc.setProgram(QString::fromStdString(args.front()));
   QStringList argv;
   for (size_t i = 1; i < args.size(); ++i)
@@ -176,7 +184,7 @@ Result execute(const Strings &args, const RunOptions &options) {
     dest.append(chunk.constData(), std::min(count, left));
     if (count > left) {
       captured.output_exhausted = true;
-      proc.kill();
+      stop();
     }
   };
   if (options.max_output_bytes) {
@@ -193,7 +201,7 @@ Result execute(const Strings &args, const RunOptions &options) {
   if (!proc.waitForStarted(options.wall_ms ? remaining() : 30000)) {
     check(options.wall_ms && proc.error() == QProcess::Timedout,
           args[0] + ": " + proc.errorString().toStdString());
-    proc.kill();
+    stop();
     proc.waitForFinished();
     captured.timed_out = true;
     return captured;
@@ -204,7 +212,7 @@ Result execute(const Strings &args, const RunOptions &options) {
   const bool finished = proc.waitForFinished(options.wall_ms ? remaining()
                                                             : options.seconds * 1000);
   if (!finished) {
-    proc.kill();
+    stop();
     proc.waitForFinished();
   }
   captured.timed_out = !finished;

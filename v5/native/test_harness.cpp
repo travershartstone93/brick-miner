@@ -42,13 +42,20 @@ std::string bounded_file(const Path &path, std::uintmax_t limit) {
   return content;
 }
 
-enum class Runner { maintained, forbidden_cache, absent, cross_file };
+enum class Runner { maintained, forbidden_cache, absent, cross_file, detached_row };
 
 struct TestCase {
   J spec;
   Runner runner;
   int wall_ms, output_bytes;
 };
+
+void validate_reference(const J &reference) {
+  fields_only(reference, {"path", "sha256"});
+  check(!Path(text_field(reference, "path")).is_absolute() &&
+            pin(text_field(reference, "sha256")),
+        "Invalid corpus evidence reference");
+}
 
 TestCase selected_test(const std::string &data, const std::string &test_id) {
   Json::CharReaderBuilder parser;
@@ -91,11 +98,7 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
   fields_only(spec["oracle"], {"id", "scope"});
   check(spec["oracle"]["scope"] == "public_development", "Unsupported miner oracle scope");
   fields_only(spec["evidence"], {"baseline"});
-  const auto &baseline = spec["evidence"]["baseline"];
-  fields_only(baseline, {"path", "sha256"});
-  check(!Path(text_field(baseline, "path")).is_absolute() &&
-            pin(text_field(baseline, "sha256")),
-        "Invalid baseline evidence reference");
+  validate_reference(spec["evidence"]["baseline"]);
   const auto &inputs = spec["inputs"];
   Runner runner;
   if (spec["runner"] == "miner.cross_file") {
@@ -106,6 +109,20 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
               pin(text_field(inputs, "fixture_tree_sha256")),
           "Invalid pinned cross-file fixture");
     runner = Runner::cross_file;
+  } else if (spec["runner"] == "miner.detached_row") {
+    check(spec["oracle"]["id"] == "miner.detached_row.frozen_observations",
+          "Unsupported detached-row oracle");
+    fields_only(inputs, {"qualification", "parent", "source_registry", "fixtures"});
+    check(inputs["qualification"] == "first_matching_field" ||
+              inputs["qualification"] == "conditional_field",
+          "Unsupported registered detached-row worker");
+    validate_reference(inputs["parent"]);
+    validate_reference(inputs["source_registry"]);
+    const auto &fixtures = inputs["fixtures"];
+    fields_only(fixtures, {"spec.json", "client.cpp", "annotation.json"});
+    for (const auto *file : {"spec.json", "client.cpp", "annotation.json"})
+      check(pin(text_field(fixtures, file)), "Invalid detached fixture pin");
+    runner = Runner::detached_row;
   } else {
     check(spec["runner"] == "miner.language", "Unsupported miner runner");
     check(spec["oracle"]["id"] == "miner.language.audit_policy",
@@ -126,7 +143,8 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
         "Expected disposition differs from the registered case");
   const auto &budget = spec["budget"];
   fields_only(budget, {"wall_ms", "max_output_bytes"});
-  return {spec, runner, positive(budget, "wall_ms", runner == Runner::cross_file ? 600000 : 180000),
+  const bool lengthy = runner == Runner::cross_file || runner == Runner::detached_row;
+  return {spec, runner, positive(budget, "wall_ms", lengthy ? 600000 : 180000),
           positive(budget, "max_output_bytes", 2 * 1024 * 1024)};
 }
 
@@ -234,6 +252,118 @@ void observe_cross_file(const Result &process, const Path &work, J &observations
   failure.clear();
 }
 
+Path pinned_corpus_input(const J &reference, J &resolved, const std::string &key) {
+  const auto file = project_file(runs, reference["path"].asString());
+  const auto actual = sha(bounded_file(file, config_limit));
+  resolved[key] = actual;
+  check(actual == reference["sha256"].asString(), "Corpus input pin mismatch: " + key);
+  return file;
+}
+
+Strings detached_row_command(const TestCase &test, const Path &tool, const Path &work,
+                             J &resolved) {
+  const auto &inputs = test.spec["inputs"];
+  const auto key = inputs["qualification"].asString();
+  const auto parent = pinned_corpus_input(inputs["parent"], resolved, "parent_catalog_sha256");
+  check(parent.filename() == "manifest.json", "Invalid detached-row parent manifest");
+  const auto registry = pinned_corpus_input(inputs["source_registry"], resolved, "source_registry_sha256");
+  const auto fixture = root / "v5/fixtures" / replace(key, "_", "-");
+  const std::map<std::string, Path> named{
+      {"spec.json", fixture.string() + ".json"},
+      {"client.cpp", fixture.string() + "-client.cpp"},
+      {"annotation.json", fixture.string() + "-annotation.json"}};
+  for (const auto &[name, path] : named) {
+    const auto actual = sha(bounded_file(path, config_limit));
+    resolved["fixtures"][name] = actual;
+    check(actual == inputs["fixtures"][name].asString(), "Detached fixture pin mismatch: " + name);
+  }
+  resolved["active_catalog_sha256"] = sha(bytes(volume / "unllm/boilerplate/active/SHA256SUMS"));
+  fs::create_directory(work / "scratch");
+  return {tool, "--qualify-detached-row", key, parent.parent_path(),
+          inputs["parent"]["sha256"].asString(), "--source-registry", registry,
+          inputs["source_registry"]["sha256"].asString(), work / "qualification"};
+}
+
+void observe_detached_row(const TestCase &test, const Result &process, const Path &work,
+                           const J &resolved, J &artifacts, J &observations,
+                           std::string &status, std::string &failure) {
+  if (process.status != 0) {
+    failure = "runner_failure_unlocalized";
+    return;
+  }
+  failure = "invalid_runner_receipt";
+  const auto path = project_file(work, "qualification/stage/manifest.json");
+  const auto stage = path.parent_path();
+  const auto raw = bounded_file(path, config_limit);
+  const auto manifest_sha = sha(raw);
+  check(process.out == path.string() + "\n" + manifest_sha + "\n",
+        "Worker did not report the freshly sealed stage");
+  const auto manifest = parse(raw);
+  auto files = manifest["files"];
+  check(manifest["schema"] == "unllm.scoped-row-evidence/1" && files.isObject() &&
+            !files.empty() && manifest["catalog_sha256"] == resolved["parent_catalog_sha256"] &&
+            manifest["active_manifest_sha256"] == resolved["active_catalog_sha256"] &&
+            files["sources.json"] == resolved["source_registry_sha256"],
+        "Detached manifest differs from the admitted context");
+  for (const auto &name : files.getMemberNames())
+    check(sha(bytes(project_file(stage, name))) == files[name].asString(),
+          "Detached stage file pin mismatch: " + name);
+  for (const auto &name : resolved["fixtures"].getMemberNames())
+    check(files[name] == resolved["fixtures"][name], "Sealed fixture differs: " + name);
+  for (const auto *name : {"spec.json", "domain.json", "selection.json", "standalone.json",
+                          "integration.json", "tested-programs.json", "environment.json"})
+    check(files.isMember(name), "Missing detached stage record: " + std::string(name));
+
+  const auto key = test.spec["inputs"]["qualification"];
+  const auto domain = load(stage / "domain.json");
+  const auto spec = load(stage / "spec.json");
+  const auto tested = load(stage / "tested-programs.json");
+  const auto direct = load(stage / "standalone.json");
+  const auto integrated = load(stage / "integration.json");
+  check(domain["logical_id"] == manifest["binding_id"] &&
+            domain["binding_key"] == spec["binding"] &&
+            domain["binding_key"]["binding_id"] == key &&
+            load(stage / "selection.json")["selected"]["binding_id"] == key &&
+            tested["verdict"] == "passed" && !tested["programs_sha256"].empty() &&
+            !fs::exists(work / "qualification/.test-programs") && fs::is_empty(work / "scratch"),
+        "Detached receipt lacks the qualified binding or retired programs");
+  for (const std::string name : {"standalone", "integration", "environment", "spec"})
+    check(tested[name + "_sha256"] == files[name + ".json"],
+          "Detached worker verdict does not pin " + name);
+  const auto &trials = integrated["trials"];
+  const auto &removals = integrated["removed"]["gaps"];
+  const auto family = key == "conditional_field" ? "branches" : "windows";
+  const auto &observed = direct["observations"];
+  check(direct["fresh_processes"] == 2 && !spec["direct"].empty() &&
+            observed[family].size() == spec["direct"].size() &&
+            observed["errors"].size() == spec["errors"].size() &&
+            observed["controls"].size() == spec["controls"].size() &&
+            trials.isArray() && !trials.empty() && trials.size() == spec["ordinary"].size() &&
+            removals.size() == trials.size(),
+        "Incomplete detached test coverage");
+  unsigned executions = 0;
+  for (Json::ArrayIndex i = 0; i < trials.size(); ++i) {
+    const auto &trial = trials[i];
+    const auto count = trial["staged"]["observations"].size();
+    check(trial["name"] == spec["ordinary"][i]["name"] &&
+              trial["baseline"] == trial["staged"] && count == 2 * spec["ordinary"][i]["cases"].size() &&
+              removals[i]["r"].asString().find(key.asString()) != std::string::npos,
+          "Detached trial or exact-removal control differs");
+    executions += count;
+  }
+  artifacts["qualification/stage/manifest.json"] = manifest_sha;
+  observations = object({{"binding_id", key},
+                         {"verified_stage_files", files.size()},
+                         {"direct_cases", observed[family].size()},
+                         {"direct_errors", observed["errors"].size()},
+                         {"direct_controls", observed["controls"].size()},
+                         {"ordinary_executions_per_arm", executions},
+                         {"removals", removals.size()},
+                         {"application_delivered", false}});
+  status = "pass_verified";
+  failure.clear();
+}
+
 J run_test(const TestCase &test, const Path &bin, const Path &work) {
   const auto start = Clock::now();
   J row = object({{"test", test.spec}}), resolved = object(), artifacts = object();
@@ -242,14 +372,15 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
   try {
     const auto &baseline = test.spec["evidence"]["baseline"];
     failure = "pinned_input_unavailable";
-    const auto evidence = project_file(runs, baseline["path"].asString());
-    const auto baseline_pin = sha(bounded_file(evidence, config_limit));
-    resolved["baseline_sha256"] = baseline_pin;
-    check(baseline_pin == baseline["sha256"].asString(), "Baseline evidence pin mismatch");
+    (void)pinned_corpus_input(baseline, resolved, "baseline_sha256");
 
     Strings argv;
     Path tool;
-    if (test.runner == Runner::cross_file) {
+    const bool worker = test.runner == Runner::detached_row;
+    if (worker) {
+      tool = bin / "v5-inventory";
+      argv = detached_row_command(test, tool, work, resolved);
+    } else if (test.runner == Runner::cross_file) {
       tool = bin / "project-regression";
       argv = cross_file_command(test, tool, work, resolved, failure);
     } else {
@@ -273,7 +404,8 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
     }
     failure = "runner_unavailable";
     resolved["runner_binary_sha256"] = sha(bytes(tool));
-    argv.front() = bwrap.string();
+    if (!worker)
+      argv.front() = bwrap.string();
     row["argv"] = string_array(argv);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         Clock::now() - start).count();
@@ -281,8 +413,12 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
       status = "timeout";
       failure = "wall_budget";
     } else {
-      const auto process = execute(argv, {.wall_ms = test.wall_ms - static_cast<int>(elapsed),
-                                          .max_output_bytes = static_cast<std::size_t>(test.output_bytes)});
+      RunOptions options{.wall_ms = test.wall_ms - static_cast<int>(elapsed),
+                         .max_output_bytes = static_cast<std::size_t>(test.output_bytes),
+                         .own_process_group = worker};
+      if (worker)
+        options.environment = {{"PATH", "/usr/bin"}, {"LC_ALL", "C"}, {"TMPDIR", work / "scratch"}};
+      const auto process = execute(argv, options);
       if (process.status >= 0)
         exit = process.status;
       save(work / "stdout", process.out);
@@ -297,6 +433,8 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
         failure = "wall_budget";
       } else if (test.runner == Runner::cross_file) {
         observe_cross_file(process, work, observations, status, failure);
+      } else if (worker) {
+        observe_detached_row(test, process, work, resolved, artifacts, observations, status, failure);
       } else {
         observe_language(test, process, observations, status, failure);
       }

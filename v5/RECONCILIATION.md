@@ -1183,4 +1183,26 @@ Run `make check-v5-harness` for the cleanup, language and cross-file protocol co
 
 The end-to-end retry passed in 144.32 seconds with fixture tree SHA-256 `628063be4306436f5678f68740da26f23bfd316380ae8180b2ee6bfaa9d2cb04`. Both inventory hashes matched the direct sandbox probe, stdout and stderr matched their recorded digests, and the run released its scratch files before recording the passing receipt. The receipt SHA-256 is `d7d4c48daecca26b44eef2181ed9b4b71159397219fcd35cf24ace6dd7976021`. The active catalog still matched the T0 baseline. [Cross-file receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-miner-harness-XXL09YMM/cross/receipt.json)
 
-Next, register the pinned detached-row qualification route and use it for the next H1b binding, `conditional_field`, at three replay uses.
+### Registered detached-row qualification
+
+The `miner.detached_row` adapter resolves the pinned parent manifest, source registry, and three fixture files before launching an allowlisted native inventory worker. The worker writes to a fresh directory inside the case. Its material and build steps use an owned process group with bounded wall time and output. Generated clients and emitted programs retain the worker's existing network-isolated execution path. The protocol checks verified descendant cleanup on a deadline and an output-cap stop. A stale fixture pin stopped the adapter before it started a worker. [Owned group controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-miner-harness-XXGEThf4/group-cleanup.json) · [Stale fixture control](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-miner-harness-XXGEThf4/stale-detached-fixture/receipt.json)
+
+The adapter verifies each recorded stage member and joins the sealed binding to the selected test. It checks that the native verdict pins the recorded fixture, environment and observations, that baseline and staged executions agree, and that exact removal blocked every fixture plan. The shared receipt records `application_delivered: false` because this is qualification evidence for a scoped binding. [Registry](test-registry.json) · [Adapter](native/test_harness.cpp)
+
+### H1b conditional field
+
+The frozen replay ranking selected `conditional_field` at H011, H012 and H034 after twenty-five reviewed scopes. The worker matched the retained C++ adapter and table helper to Git, associated `ExpressionExecutor::FillSwitch` with the extracted symbol and signed Arch debug source, and matched the retained DuckDB runtime to the signed binary package. All inputs were local. [Frozen fixtures](fixtures/conditional-field.json) · [Direct source evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-conditional-field-direct-qUZnLuc1/qualification/stage/source.json)
+
+The direct clients reproduced nine success cases, twelve errors and four substitutions in two fresh processes. The cases cover exact case-sensitive text, selected fields and literals, signed int64 boundaries, an inclusive cutoff, duplicates, empty strings and embedded NUL. One direct case verified that a missing unselected branch field can be skipped. Three emitted programs used the saved parameter tuples. They passed all 22 executions per catalog arm, including tested error cases with both destination states. Removing the exact binding blocked all three plans. [Standalone evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-conditional-field-direct-qUZnLuc1/qualification/stage/standalone.json) · [Ordinary evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-conditional-field-direct-qUZnLuc1/qualification/stage/integration.json)
+
+```sh
+make .build/v5-harness
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+d=$(mktemp -d "$r/v5-conditional-replay-XXXXXXXX")
+.build/v5-harness run v5/test-registry.json 18f59e16363856b6043777cc6ff2572cc92b3094995d8fd3f7c17387bd183fbd \
+  "$d/conditional" --test miner.detached_row.conditional_field
+```
+
+The registered replay took 53.61 seconds. It reproduced the direct stage manifest SHA-256 `7caddc5343eeedaa4bee3da1dd13d90cdd1f34c3317899ebb9ed28061304f578` and verified all 24 member hashes. The stage retained seven program digests and released the scratch executables. The canonical verifier rejected the detached schema. The ranked control accepted this exact scope, rejected omission of `first_matching_field`, and selected `graph_witnesses` at three replay uses. [Harness receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-detached-row-harness-3mOFBl3Y/conditional/receipt.json) · [Stage manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-detached-row-harness-3mOFBl3Y/conditional/miner.detached_row.conditional_field/qualification/stage/manifest.json) · [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-conditional-field-controls-eHHJx22k/controls.json)
+
+The registered first-match regression reproduced all 24 members of its prior manifest and passed 26 executions per arm. The language, cross-file harness, capability-gap and process cleanup controls passed. The active catalog hash still matches the T0 baseline. [First-match regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-match-harness-regression-awPfoYIZ/first-matching/receipt.json) · [Capability-gap controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXCtkEAA/controls.json)

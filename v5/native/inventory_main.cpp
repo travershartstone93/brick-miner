@@ -320,6 +320,15 @@ int main(int argc, char **argv) try {
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
+  if (argc >= 2 && std::string_view(argv[1]) == "--qualify-detached-row") {
+    check(argc == 9 && std::string_view(argv[5]) == "--source-registry" &&
+              std::string_view(argv[7]).size() == 64,
+          "Expected --qualify-detached-row TARGET PACKAGE SHA256 --source-registry FILE SHA256 NEW_DIR");
+    auto stage = qualify_detached_row(argv[2], fs::canonical(argv[3]), argv[4],
+                                      argv[6], argv[7], argv[8]);
+    std::cout << stage.string() << '\n' << digest(stage) << '\n';
+    return 0;
+  }
   const std::map<std::string, decltype(&qualify_uri_reader)> file_trials{
       {"--qualify-tsv-writer", qualify_tsv_writer},
       {"--qualify-recursive-files", qualify_recursive_files},

@@ -149,6 +149,12 @@ miner::Path qualify_filter_membership(const miner::Path &package,
                                       const std::string &pin,
                                       const miner::Path &registry,
                                       const std::string &registry_pin);
+miner::Path qualify_detached_row(const std::string &target,
+                                 const miner::Path &package,
+                                 const std::string &pin,
+                                 const miner::Path &registry,
+                                 const std::string &registry_pin,
+                                 const miner::Path &work);
 miner::Path qualify_first_matching_field(const miner::Path &package,
                                          const std::string &pin,
                                          const miner::Path &registry,
