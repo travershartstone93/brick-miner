@@ -1,6 +1,10 @@
 # V5 reconciliation and handoff
 
-The H1b worker qualified `filter_membership` at four supplied requests. Six ordinary TSV-input variants passed 22 executions per catalog arm, and exact removal blocked every plan. The next ranked binding is `first_matching_field` at four. [Membership qualification](#h1b-exact-row-membership)
+The November 27 testing harness supplement is active during V5. It calls for an inventory of existing native tests and then a shared runner and receipt slice. The November 27 research directions are deferred until after V5 evaluation. [Harness adoption](#testing-harness-adoption)
+
+The H1b worker qualified `first_matching_field` at four supplied requests. Six ordinary TSV-input variants passed 26 executions per catalog arm, and exact removal blocked every plan. [First-match qualification](#h1b-first-matching-field)
+
+The H1b worker qualified `filter_membership` at four supplied requests. Six ordinary TSV-input variants passed 22 executions per catalog arm, and exact removal blocked every plan. [Membership qualification](#h1b-exact-row-membership)
 
 The H1b worker qualified `first_items` at five supplied requests. Five ordinary count variants passed 18 executions per catalog arm, and exact removal blocked every plan. [Prefix selection qualification](#h1b-ordered-prefix-selection)
 
@@ -1116,3 +1120,40 @@ registry="$r/v5-filter-membership-XXPUC8CM/stage/sources.json"
 The ranked check accepted the exact detached binding and selected `first_matching_field` at four supplied requests. Omitting the preceding `first_items` scope blocked advancement. [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-controls-y1dVlUi8/controls.json)
 
 The primary and clean replay took 96.84 and 65.89 wall seconds. Both reproduced all 24 files and manifest SHA-256 `857cf23223b8cc6a8afdbce1c59dcb66eff67a3a87aedea263580a4bc6faeffd`, including contract `552ee9f6d4b3e6f9a210e2d278db9d6a3d0f5878e4ec8b510bce72ae6ca49771` and domain `10de5dfe0eed399e9e44ce9f07565a0bf8c43f4c16c29246a76683b6bf87867e`. Each kept thirteen program digests and released scratch executables. The `first_items` manifest reproduced. The C++ language, cross-file and capability-gap regressions passed. [Primary manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXPUC8CM/stage/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XX0NM1yI/stage/manifest.json) · [Prefix regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-items-XXf6mpJX/stage/manifest.json) · [Gap regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7E3PKg/controls.json)
+
+## H1b first matching field
+
+The frozen ranking selected `first_matching_field` after twenty-four reviewed scopes. The four replay uses are H009, H023, H026 and H056. The worker matched the retained adapter and table helper to Git, checked the extracted `WindowFirstValueExecutor::EvaluateInternal` and source unit against retained provenance and the signed Arch debug package, and matched the linked DuckDB library to the signed binary package. All inputs were local. [Ranked selection](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXtTGsyK/stage/selection.json) · [Source evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXtTGsyK/stage/source.json)
+
+Ten success cases, fourteen failure cases and five parameter substitutions reproduced in two fresh C++ client processes. The fixtures distinguished a missing match from a matched empty field, whole and strictly preceding frames, encounter and declared sort order, signed numeric and text comparisons, and stable ties across interleaved compound keys. They also checked duplicate positions, embedded NUL and a nonmatching row with an absent carry field. Tested invalid selectors failed before source enumeration. Tested missing fields and invalid integer operands failed during result visitation before any output row. [Frozen expectations](fixtures/first-matching-field.json) · [Standalone results](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXtTGsyK/stage/standalone.json)
+
+Six ordinary programs covered the four saved selector tuples and a matched whole versus strictly preceding pair over sorted input. Both catalog arms passed all 26 executions per arm with identical binaries. On the tested errors, existing destinations were preserved and absent destinations stayed absent. Exact binding removal blocked all six plans. The detached evidence covers the recorded fixtures and runtime. It establishes zero additional passing archived requests and zero activations. [Ordinary and removal evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXtTGsyK/stage/integration.json)
+
+```sh
+make .build/v5-inventory
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+pkg="$r/v5-queue-XXH5XMi9/stage/package"
+registry="$r/v5-first-matching-field-XXtTGsyK/stage/sources.json"
+.build/v5-inventory --qualify-first-matching-field "$pkg" d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63 \
+  --source-registry "$registry" 77556145128a238aa29cee63cca1d90d7203d34d55c56f353970a06fa363ab23
+```
+
+The canonical catalog verifier rejected the detached schema. The ranked check accepted the scope and selected `conditional_field` at three supplied requests. Omitting `filter_membership` blocked advancement. [Rank controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-controls-6ha2t2rM/controls.json)
+
+The primary and clean replay took 71.22 and 140.29 wall seconds. Both reproduced all 24 files and manifest SHA-256 `ac6bd24e4fc80f511011172e9784f1cf9277c328c4eb080f746e68b9b1b05236`, including contract `d05329e7a1ef1f95fb89d8a3d692ccfdc47ffdadef697c290fc20b640abe996a` and domain `f9882aec5a3d30505de57f39777011513486fe2d6c7f0025d0db36f02d07a945`. Each kept thirteen program digests and released scratch executables. The language, cross-file and capability-gap checks passed, and the membership regression reproduced its manifest. [Primary manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXtTGsyK/stage/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-first-matching-field-XXgfBqNL/stage/manifest.json) · [Membership regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-filter-membership-XXFOrm39/stage/manifest.json) · [Gap regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXmsTBvn/controls.json)
+
+## Testing harness adoption
+
+The active *Automated Testing and Experimental Evaluation Harness* supplement reviewed here has SHA-256 `4ae557855c8e0d0a9855ca14d8b989b959cd93d7426e90aa06e7b1f9b6ea65c5`. V5 retains its milestone and promotion rules, including amended §9.1e. The separately supplied *Research directions and experimental techniques* has SHA-256 `14cec3c27f83cf19a09c17681460f73d3e9a92fe40921078cfc793d704fd5482` and is the post-V5 research backlog. [Active supplement](</home/whisper/Downloads/Automated Testing and Experimental Evaluation Harness.md>) · [Research backlog](</home/whisper/Downloads/Research directions and experimental techniques.md>)
+
+The initial T0 inspection found the following miner-owned native development checks. The shared registry and receipt interface require coordination with unllm-upgrade, which owns the fixed-goal and application-side adapters. Independent acceptance policy and sealed examples stay with the evaluator.
+
+| Existing entry point | Existing check and evidence | T0 disposition |
+|---|---|---|
+| `.build/language-check .` | C++ source-tree policy, including ignored and extensionless files. Native audit exits nonzero on a violation. | Reusable native |
+| `.build/project-regression` | Cross-file discovery, relocation, rejection and an isolated compiled client against explicit fixture expectations. | Reusable native |
+| `.build/v5-gap-check` | Positive and malformed capability-gap receipts checked against fixed public source inputs. Writes `controls.json` under the corpus experiment root. | Reusable native |
+| `.build/v5-recovery` | Faults and expected queue states are specified in the native test. Writes `recovery.json` with queue, completed-stage pin and control names. | Reusable native |
+| `.build/v5-inventory --qualify-first-matching-field` | Versioned detached provider scope with signed source, frozen C++ expectations, baseline/parent plans, byte output, exact removal and immutable stage. Uses a 30-second bound per direct client and 10 seconds per emitted application check. | Adapt the existing receipts |
+
+The joint proposal uses `unllm.test-registry/1` for fixed runner IDs with structured inputs and `unllm.test-receipt/1` for resolved pins, outcomes and artifact digests. The T1 slice should reuse a native miner check and the existing main-side fixed-goal and application entry points. Include an intentional failure and demonstrate its classification. Reuse existing process supervision and the mounted corpus staging path, and verify effective descendant-process isolation before registering execution of generated programs.

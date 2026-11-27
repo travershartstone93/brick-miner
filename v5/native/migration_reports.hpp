@@ -149,6 +149,10 @@ miner::Path qualify_filter_membership(const miner::Path &package,
                                       const std::string &pin,
                                       const miner::Path &registry,
                                       const std::string &registry_pin);
+miner::Path qualify_first_matching_field(const miner::Path &package,
+                                         const std::string &pin,
+                                         const miner::Path &registry,
+                                         const std::string &registry_pin);
 miner::Path qualify_csv_records(const miner::Path &package,
                                  const std::string &pin,
                                  const miner::Path &registry,

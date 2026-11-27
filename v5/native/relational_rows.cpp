@@ -1093,4 +1093,17 @@ Path qualify_filter_membership(const Path &package, const std::string &pin,
        "Exact matching and preserved rows, positions, multiplicity and encounter order.",
        "memberships", "calls_per_membership", "exact_row_membership", "sequences"});
 }
+
+Path qualify_first_matching_field(const Path &package, const std::string &pin,
+                                  const Path &registry,
+                                  const std::string &registry_pin) {
+  return qualify_rows(
+      package, pin, registry, registry_pin,
+      {"first_matching_field", "retained-first-matching-field", "first-matching-field",
+       "rows", "src/function/window/window_value_function.cpp",
+       array({"keys", "order_by", "frame", "condition", "value", "field"}),
+       "Detached whole-partition and strictly preceding first-match fixtures.",
+       "Presence flags, exact carried fields, stable window ties and original row order.",
+       "windows", "calls_per_window", "first_matching_window", "sequences"});
+}
 } // namespace v5

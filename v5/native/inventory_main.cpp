@@ -348,6 +348,7 @@ int main(int argc, char **argv) try {
       {"--qualify-running-total", qualify_running_total},
       {"--qualify-first-items", qualify_first_items},
       {"--qualify-filter-membership", qualify_filter_membership},
+      {"--qualify-first-matching-field", qualify_first_matching_field},
       {"--qualify-filter-extension", qualify_filter_extension},
       {"--qualify-json-writer", qualify_json_writer}};
   if ((argc == 4 || argc == 7) && file_trials.contains(argv[1])) {
@@ -378,7 +379,7 @@ int main(int argc, char **argv) try {
       "--qualify-tab-records, --qualify-aggregate-groups, --qualify-annotate-group-measure "
       "--qualify-derive-integer, --qualify-order-records, --qualify-rank-records, "
       "--qualify-previous-field, --qualify-running-total, --qualify-first-items, "
-      "--qualify-filter-membership "
+      "--qualify-filter-membership, --qualify-first-matching-field "
       "or --qualify-uri-reader STAGED_PACKAGE EXPECTED_MANIFEST_SHA256");
   auto pack = fs::canonical(argv[1]), base = verified_base();
   auto ids = verify(pack, argv[2]);

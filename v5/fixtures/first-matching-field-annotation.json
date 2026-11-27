@@ -1,0 +1,32 @@
+{
+  "description":"Carry the first matching field in a partition and append a flag distinguishing an empty matching value from an absent match.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows with partition keys, ordering fields and predicate operands.",
+    "semantic_output":"Every original row in encounter order with a presence flag and a carried field appended.",
+    "parameters":{"keys":"all or comma-separated zero-based key columns","order_by":"encounter or comma-separated column:type:direction selectors","frame":"whole for the entire partition or before for rows strictly earlier in the specified ordering","condition":"always or a column:type:comparison predicate","value":"Comparison operand supplied as text","field":"Zero-based field to carry from the winning row"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","rows","partition first match"],
+    "application":["event history","first qualifying observation","canonical record selection"],
+    "construction_role":["transform"],"abstraction":["positioned rows to annotated positioned rows"],
+    "implementation_form":["retained C++ adapter with extracted DuckDB first-value window operator"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_sequences","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes input and query results. The table helper sets one DuckDB thread and a 64MB database memory setting. Peak memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply valid selectors and existing key, ordering and condition fields. Fields used as integer operands must be signed decimal text within int64. Matching rows require the selected carry field.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"Tested rows retained fields, positions and encounter order and received the expected first match and flag. A present empty field had flag 1 and an absent match had flag 0.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"Tested text equality distinguished case and embedded NUL. Numeric equality treated -0, +0 and 000 as zero and preserved their original text when carried. A tested unmatched row lacked the carry field and still participated in the window.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The emitted programs preserved the existing destination state on tested missing fields, malformed integers and out-of-range integers. File I/O belongs to the surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Whole windows included later matches. Strict preceding windows excluded the current row. Numeric ties used encounter order, compound keys retained separate witnesses, and repeated visitation reproduced the frozen outputs.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General window equivalence and complexity bounds are unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached domain records bounded executable observations.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Malformed selectors failed before input enumeration. Tested missing fields and malformed integer operands failed during visitation before a result row reached the consumer.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. Keep its own source captures valid during visitation.","evidence":["original/table.hpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent construction and visitation were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter uses DuckDB first_value with IGNORE NULLS, a conditional value expression, and a frame ending at either the partition end or the preceding row. Output is ordered by original encounter ordinal.","evidence":["original/adapter.cpp","original/table.hpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which fields define a partition, what determines the first qualifying row, and when should its value become visible?","evidence":["spec.json"]}
+  }
+}

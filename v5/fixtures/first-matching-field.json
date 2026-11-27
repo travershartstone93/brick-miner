@@ -1,0 +1,71 @@
+{
+  "binding":{"component_id":"miner_first_matching_field","binding_id":"first_matching_field","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"saved-numeric-zero","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2},"rows":[[19,["x","A","5"]],[-2,["y","B","0"]],[19,["x","C","-0"]],[4,["x","D","000"]],[0,["y","E","+0"]],[7,["x","F","-1"]]],"matches":[null,null,null,"-0","0","-0"]},
+    {"name":"saved-pickup","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"pickup","field":3},"rows":[[19,["k","e","drop","old"]],[-2,["a","e","pickup","other"]],[19,["k","p","pickup",""]],[4,["k","n","Pickup","wrong-case"]],[0,["k","p","pickup","second"]],[7,["a","next","done","x"]],[0,["k","later","done","y"]]],"matches":[null,null,null,"","","other",""]},
+    {"name":"saved-delivered","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"delivered","field":2},"rows":[[19,["k","a","Delivered"]],[-2,["k","a","delivered"]],[19,["q","a","noise"]],[4,["k","b","Delivered"]],[0,["q","b","delivered"]],[7,["q","b","stop"]],[0,["k","c","delivered"]]],"matches":[null,null,null,"delivered",null,"delivered","delivered"]},
+    {"name":"saved-canonical-name","parameters":{"keys":"1","order_by":"0:text:asc","frame":"whole","condition":"always","value":"","field":0},"rows":[[19,["z","team","z"]],[-2,["c","other","c"]],[19,["Z","team","Z"]],[4,["","blank","present"]],[0,["a","team","a"]],[7,["B","other","B"]],[0,["aa","blank","later"]]],"matches":["Z","B","Z","","Z","B",""]},
+    {"name":"whole-stable-ties","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc","10","win","high"]],[-2,["ab","c","0","win","other"]],[19,["a","bc","2","skip","no"]],[4,["a","bc","02","win","first"]],[0,["a","bc","+2","win","second"]],[7,["a","bc","-8","skip","earlier"]],[0,["ab","c","-1","skip","no"]],[-1,["a","none","1","skip","no"]]],"matches":["first","other","first","first","first","first","other",null]},
+    {"name":"preceding-sorted-ties","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"before","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc","10","win","high"]],[-2,["ab","c","0","win","other"]],[19,["a","bc","2","skip","no"]],[4,["a","bc","02","win","first"]],[0,["a","bc","+2","win","second"]],[7,["a","bc","-8","skip","earlier"]],[0,["ab","c","-1","skip","no"]],[-1,["a","none","1","skip","no"]]],"matches":["first",null,null,null,"first",null,null,null]},
+    {"name":"empty-input","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"before","condition":"3:text:eq","value":"win","field":4},"rows":[],"matches":[]},
+    {"name":"singleton-strict-frame","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"pickup","field":3},"rows":[[19,["k","p","pickup",""]]],"matches":[null]},
+    {"name":"sparse-nonmatching-row","parameters":{"keys":"0","order_by":"encounter","frame":"whole","condition":"2:text:eq","value":"pickup","field":3},"rows":[[19,["k","x","no"]],[-2,["k","y","pickup","café"]]],"matches":["café","café"]},
+    {"name":"embedded-nul","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"a\u0000b","field":3},"rows":[[19,["k","x","a\u0000b","win\u0000tail"]],[-2,["k","y","a","short"]],[19,["k","z","a\u0000c","other"]]],"matches":[null,"win\u0000tail","win\u0000tail"]}
+  ],
+  "errors":[
+    {"name":"unknown-frame","parameters":{"keys":"0","order_by":"encounter","frame":"through","condition":"2:int:eq","value":"0","field":2},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"bad-key-index","parameters":{"keys":"0,-1","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"bad-order-direction","parameters":{"keys":"1","order_by":"0:text:up","frame":"whole","condition":"always","value":"","field":0},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"bad-order-type","parameters":{"keys":"1","order_by":"0:number:asc","frame":"whole","condition":"always","value":"","field":0},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"malformed-condition","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int","value":"0","field":2},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"unknown-comparison","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:equals","value":"0","field":2},"rows":[[19,["x","A","5"]]],"error":"out_of_range"},
+    {"name":"invalid-selected-index","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2147483647},"rows":[[19,["x","A","5"]]],"error":"invalid_argument"},
+    {"name":"missing-key","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a"]]],"error":"missing column"},
+    {"name":"missing-order-field","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc"]]],"error":"missing column"},
+    {"name":"missing-predicate-field","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc","0"]]],"error":"missing column"},
+    {"name":"missing-carry-on-match","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc","0","win"]]],"error":"missing column"},
+    {"name":"bad-integer-predicate","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2},"rows":[[19,["x","C","-0"]],[-2,["x","B","0.1"]]],"error":"invalid integer"},
+    {"name":"overflow-integer-predicate","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2},"rows":[[19,["x","C","-0"]],[-2,["x","B","9223372036854775808"]]],"error":"Could not convert"},
+    {"name":"bad-integer-order","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},"rows":[[19,["a","bc","10","win","high"]],[-2,["a","bc","2.5","win","bad"]]],"error":"invalid integer"}
+  ],
+  "controls":[
+    {"name":"whole-instead-of-strict","witness":"preceding-sorted-ties","field":"frame","value":"whole","matches":["first","other","first","first","first","first","other",null]},
+    {"name":"encounter-instead-of-sorted","witness":"whole-stable-ties","field":"order_by","value":"encounter","matches":["high","other","high","high","high","high","other",null]},
+    {"name":"text-instead-of-number","witness":"saved-numeric-zero","field":"condition","value":"2:text:eq","matches":[null,null,null,null,"0",null]},
+    {"name":"include-nonmatching-earliest","witness":"whole-stable-ties","field":"condition","value":"always","matches":["earlier","no","earlier","earlier","earlier","earlier","no","no"]},
+    {"name":"remove-partitions","witness":"saved-pickup","field":"keys","value":"all","matches":[null,null,"other","other","other","other","other"]}
+  ],
+  "ordinary":[
+    {"name":"saved-numeric-zero","fields":"pos,0,1,2,3,4","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:int:eq","value":"0","field":2},
+     "cases":[
+       {"name":"signed-zero-and-strict-frame","input":"x\tA\t5\ny\tB\t0\nx\tC\t-0\nx\tD\t000\ny\tE\t+0\nx\tF\t-1\n","output":"1\tx\tA\t5\t0\t\n2\ty\tB\t0\t0\t\n3\tx\tC\t-0\t0\t\n4\tx\tD\t000\t1\t-0\n5\ty\tE\t+0\t1\t0\n6\tx\tF\t-1\t1\t-0\n"},
+       {"name":"empty","input":"","output":""},
+       {"name":"missing-predicate","input":"x\tA\t5\nx\tbad\n","error":true},
+       {"name":"malformed-integer","input":"x\tC\t-0\nx\tbad\t1.2\n","error":true},
+       {"name":"overflow-integer","input":"x\tC\t-0\nx\tbad\t9223372036854775808\n","error":true}
+     ]},
+    {"name":"saved-pickup","fields":"pos,0,1,2,3,4,5","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"pickup","field":3},
+     "cases":[
+       {"name":"carry-empty-and-presence","input":"k\te\tdrop\told\na\te\tpickup\tother\nk\tp\tpickup\t\nk\tn\tPickup\twrong-case\nk\tp\tpickup\tsecond\na\tnext\tdone\tx\nk\tlater\tdone\ty\n","output":"1\tk\te\tdrop\told\t0\t\n2\ta\te\tpickup\tother\t0\t\n3\tk\tp\tpickup\t\t0\t\n4\tk\tn\tPickup\twrong-case\t1\t\n5\tk\tp\tpickup\tsecond\t1\t\n6\ta\tnext\tdone\tx\t1\tother\n7\tk\tlater\tdone\ty\t1\t\n"},
+       {"name":"missing-matching-field","input":"k\tp\tpickup\nk\td\tno\tx\n","error":true}
+     ]},
+    {"name":"saved-delivered","fields":"pos,0,1,2,3,4","parameters":{"keys":"0","order_by":"encounter","frame":"before","condition":"2:text:eq","value":"delivered","field":2},
+     "cases":[
+       {"name":"exact-text-condition","input":"k\ta\tDelivered\nk\ta\tdelivered\nq\ta\tnoise\nk\tb\tDelivered\nq\tb\tdelivered\nq\tb\tstop\nk\tc\tdelivered\n","output":"1\tk\ta\tDelivered\t0\t\n2\tk\ta\tdelivered\t0\t\n3\tq\ta\tnoise\t0\t\n4\tk\tb\tDelivered\t1\tdelivered\n5\tq\tb\tdelivered\t0\t\n6\tq\tb\tstop\t1\tdelivered\n7\tk\tc\tdelivered\t1\tdelivered\n"}
+     ]},
+    {"name":"saved-canonical-name","fields":"pos,0,1,2,3,4","parameters":{"keys":"1","order_by":"0:text:asc","frame":"whole","condition":"always","value":"","field":0},
+     "cases":[
+       {"name":"whole-partition-text-order","input":"z\tteam\tz\nc\tother\tc\nZ\tteam\tZ\n\tblank\tpresent\na\tteam\ta\nB\tother\tB\naa\tblank\tlater\n","output":"1\tz\tteam\tz\t1\tZ\n2\tc\tother\tc\t1\tB\n3\tZ\tteam\tZ\t1\tZ\n4\t\tblank\tpresent\t1\t\n5\ta\tteam\ta\t1\tZ\n6\tB\tother\tB\t1\tB\n7\taa\tblank\tlater\t1\t\n"},
+       {"name":"missing-partition-key","input":"z\tteam\tz\nq\n","error":true}
+     ]},
+    {"name":"whole-stable-ties","fields":"pos,0,1,2,3,4,5,6","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"whole","condition":"3:text:eq","value":"win","field":4},
+     "cases":[
+       {"name":"sorted-ties-and-compound-key","input":"a\tbc\t10\twin\thigh\nab\tc\t0\twin\tother\na\tbc\t2\tskip\tno\na\tbc\t02\twin\tfirst\na\tbc\t+2\twin\tsecond\na\tbc\t-8\tskip\tearlier\nab\tc\t-1\tskip\tno\na\tnone\t1\tskip\tno\n","output":"1\ta\tbc\t10\twin\thigh\t1\tfirst\n2\tab\tc\t0\twin\tother\t1\tother\n3\ta\tbc\t2\tskip\tno\t1\tfirst\n4\ta\tbc\t02\twin\tfirst\t1\tfirst\n5\ta\tbc\t+2\twin\tsecond\t1\tfirst\n6\ta\tbc\t-8\tskip\tearlier\t1\tfirst\n7\tab\tc\t-1\tskip\tno\t1\tother\n8\ta\tnone\t1\tskip\tno\t0\t\n"},
+       {"name":"malformed-order","input":"a\tbc\t10\twin\thigh\na\tbc\t2.5\twin\tbad\n","error":true}
+     ]},
+    {"name":"preceding-sorted-ties","fields":"pos,0,1,2,3,4,5,6","parameters":{"keys":"0,1","order_by":"2:int:asc","frame":"before","condition":"3:text:eq","value":"win","field":4},
+     "cases":[
+       {"name":"strict-sorted-prefix","input":"a\tbc\t10\twin\thigh\nab\tc\t0\twin\tother\na\tbc\t2\tskip\tno\na\tbc\t02\twin\tfirst\na\tbc\t+2\twin\tsecond\na\tbc\t-8\tskip\tearlier\nab\tc\t-1\tskip\tno\na\tnone\t1\tskip\tno\n","output":"1\ta\tbc\t10\twin\thigh\t1\tfirst\n2\tab\tc\t0\twin\tother\t0\t\n3\ta\tbc\t2\tskip\tno\t0\t\n4\ta\tbc\t02\twin\tfirst\t0\t\n5\ta\tbc\t+2\twin\tsecond\t1\tfirst\n6\ta\tbc\t-8\tskip\tearlier\t0\t\n7\tab\tc\t-1\tskip\tno\t0\t\n8\ta\tnone\t1\tskip\tno\t0\t\n"}
+     ]}
+  ]
+}
