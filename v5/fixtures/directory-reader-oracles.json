@@ -1,0 +1,15 @@
+{
+  "schema":"unllm.directory-reader-probes/1",
+  "archived_symlinks":{"input/alias":"sub"},
+  "cases":{
+    "archived-example":{"file_names":["a.txt"],"directory_names":["sub"],"symbolic_links":["alias"]},
+    "empty":{"file_names":[],"directory_names":["empty"],"symbolic_links":[]},
+    "nested-links-and-names":{"file_names":[".hidden","z"],"directory_names":["n"],
+      "symbolic_links":["alias","dangling","escape","n/loop"]},
+    "reordered-creation":{"file_names":[".hidden","z"],"directory_names":["n"],"symbolic_links":[]},
+    "root-is-directory-symlink":{"file_names":["item"],"directory_names":["deep"],"symbolic_links":["child-link"]},
+    "missing-root":{"error":"no_such_file_or_directory"},
+    "root-is-regular-file":{"error":"not_a_directory"},
+    "dangling-root":{"error":"no_such_file_or_directory"}
+  }
+}

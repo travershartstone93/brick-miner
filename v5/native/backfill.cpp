@@ -2,6 +2,7 @@
 #include "migration_reports.hpp"
 #include "queue.hpp"
 #include <QByteArray>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <climits>
 #include <regex>
@@ -11,6 +12,7 @@ namespace {
 constexpr auto schema = "unllm.binding-backfill/1";
 constexpr auto api_profile_id = "acquired-byte-sequences";
 constexpr auto api_direct_schema = "unllm.sequence-direct/1";
+constexpr auto directory_port = "in:inode/directory";
 
 J annotation(const std::string &meaning, const J &candidate, const J &profile) {
   auto claim = [](const char *status, const char *detail, J evidence = array()) {
@@ -51,6 +53,26 @@ J annotation(const std::string &meaning, const J &candidate, const J &profile) {
                    {"dependencies", array({"C++17 standard library"})},
                    {"resources", array({"Resource scaling unmeasured"})}})}});
   const bool acquired = candidate["origin"] == "acquired";
+  if (candidate["binding"]["from"] == directory_port) {
+    auto &metadata = result["claims"];
+    result["interface"]["semantic_input"] = "Path to a Linux directory";
+    result["facets"]["construction_role"] = array({"file reader"});
+    result["facets"]["abstraction"] = array({"directory entry listing"});
+    metadata["preconditions"] = claim("declared", "Accepts a path to an existing directory.",
+                                       array({"source.json"}));
+    metadata["postconditions"] = claim("observed", meaning.c_str(),
+                                        array({"standalone.json", "integration.json"}));
+    metadata["refinements"] = claim("observed", "Tested nested entries, links, FIFO exclusion, ordering and root failures.",
+                                    array({"spec.json", "standalone.json", "integration.json"}));
+    metadata["effects"] = claim("declared", "Reads directory entry metadata. The surrounding writer owns destination effects.",
+                                 array({"source.json"}));
+    metadata["invariants"] = claim("observed", "Results were sorted relative paths on the frozen directory fixtures.",
+                                    array({"standalone.json"}));
+    metadata["state_protocol"] = claim("not-applicable", "One synchronous directory read.",
+                                        array({"source.json"}));
+    metadata["ownership"] = claim("declared", "Borrows the root path string and returns an owned sequence.",
+                                   array({"client.cpp"}));
+  }
   const auto &rule = profile[acquired ? "acquired_rules" : "retained_annotations"]
                             [candidate["binding"]["id"].asString()];
   if (acquired) {
@@ -97,15 +119,81 @@ J batch_cases(const J &profile, const J &candidate, const J &gallery = J{}) {
   return cases_for(probes, candidate, gallery);
 }
 
-J direct_sequence(const Path &exe, const Path &client, const Path &header,
-                  const J &row, const J &cases, const J &rule) {
+J directory_cases(const J &profile, const J &candidate, const J &gallery) {
+  const auto probes = load(project_file(v5_root(), profile["probes"].asString()));
+  auto cases = load(project_file(v5_root(), profile["fixtures"].asString()))["cases"];
+  const auto target = candidate["rule"].asString();
+  check(probes["schema"] == profile["probe_schema"] &&
+            !cases.empty() && probes["cases"].size() == cases.size(),
+        "Missing reviewed directory probes");
+  check(cases[0u]["name"] == "archived-example" && probes["archived_symlinks"].isObject(),
+        "Missing archived directory fixture");
+  cases[0u]["symlinks"] = probes["archived_symlinks"];
+  for (auto &fixture : cases) {
+    const auto &expected = probes["cases"][fixture["name"].asString()];
+    fixture.removeMember("expected");
+    if (fixture.isMember("error")) {
+      check(fixture["error"] == expected["error"], "Directory error oracle differs");
+    } else {
+      check(expected[target].isArray(), "Missing directory result oracle");
+      fixture["expected"] = expected[target];
+    }
+  }
+  const auto &archived = gallery["cases"][target];
+  check(archived["source"] == "directory" && archived["input_type"] == "inode/directory" &&
+            archived["output_type"] == "application/json" && archived["params"].empty() &&
+            archived["expected"] == cases[0u]["expected"],
+        "Directory archive example differs from the frozen oracle");
+  return cases;
+}
+
+void compile_batch_client(const Path &exe, const Path &client, const Path &header,
+                          const J &row, bool involution = false) {
   Strings compile{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", header.parent_path(),
                   "-DBRICK_HEADER=\"" + header.filename().string() + "\"",
                   "-DBRICK_CALL=" + row["call"].asString(), client, "-o", exe};
-  if (rule.get("involution", false).asBool())
+  if (involution)
     compile.push_back("-DBRICK_INVOLUTION");
   append(compile, flags({"jsoncpp"}));
   run(compile);
+}
+
+J direct_directory(const Path &work, const Path &exe, const J &cases) {
+  QTemporaryDir probes(QString::fromStdString((work / ".directory-probes-XXXXXX").string()));
+  check(probes.isValid(), "Cannot create directory probes in worker scratch");
+  const Path scratch = probes.path().toStdString();
+  auto expected = array();
+  for (const auto &test : cases)
+    expected.append(object({{"case", test["name"]}, {"exit", test.isMember("error") ? 1 : 0},
+                            {"observed", test[test.isMember("error") ? "error" : "expected"]}}));
+  const auto call = [&](const Path &root) {
+    auto observed = array();
+    for (const auto &test : cases) {
+      const auto dir = root / test["name"].asString();
+      make_directory_case(dir, test);
+      auto args = sandbox(exe, dir);
+      args.push_back("input");
+      const auto result = execute(args, {.seconds = 8, .probe_limits = true});
+      check(result.status == 0 || result.status == 1,
+            "Directory client failed outside the tested result protocol");
+      observed.append(object({{"case", test["name"]}, {"exit", result.status},
+                              {"observed", result.status ? J(result.out) : parse(result.out)}}));
+    }
+    return observed;
+  };
+  const auto observed = call(scratch / "direct");
+  unsigned processes = 1;
+  if (observed == expected) {
+    check(call(scratch / "direct-repeat") == observed, "Directory observations did not reproduce");
+    ++processes;
+  }
+  return object({{"observed", observed}, {"expected", expected},
+                 {"fresh_processes", processes}});
+}
+
+J direct_sequence(const Path &exe, const Path &client, const Path &header,
+                  const J &row, const J &cases, const J &rule) {
+  compile_batch_client(exe, client, header, row, rule.get("involution", false).asBool());
   auto inputs = array(), expected = array();
   for (const auto &test : cases) {
     inputs.append(test["records"]);
@@ -143,15 +231,17 @@ void check_api_input(const J &src, const J &inputs, const J &extraction,
         "Acquisition symbol is outside source approval");
 }
 
-J sequence_ordinary(const Path &out, const Path &bundle, const J &row,
-                    const J &cases, bool acquired) {
+J batch_ordinary(const Path &out, const Path &bundle, const J &row,
+                 const J &cases, bool acquired) {
   const auto id = row["id"].asString();
-  const auto spec = spec_for("text/plain", "application/json",
+  const bool directory = row["from"] == directory_port;
+  const auto spec = spec_for(directory ? "inode/directory" : "text/plain", "application/json",
       object({{"outcome", id}, {"parameters", object()}, {"uncovered", array()}}));
-  const auto chain = array({"read_lines", id, "write_texts"});
+  const auto chain = directory ? array({id, "write_texts"})
+                               : array({"read_lines", id, "write_texts"});
   auto ordinary_cases = array();
   for (const auto &fixture : cases) {
-    if (fixture.get("direct_only", false).asBool())
+    if (directory || fixture.get("direct_only", false).asBool())
       continue;
     std::string input;
     for (const auto &record : fixture["records"]) {
@@ -170,6 +260,18 @@ J sequence_ordinary(const Path &out, const Path &bundle, const J &row,
     ordinary_cases.append(object({{"name", fixture["name"]}, {"input", input},
                                    {"expected", fixture["expected"]}}));
   }
+  const auto run_arm = [&](const Path &catalog, const std::string &arm) {
+    if (!directory)
+      return emit_json_file_suite(out, catalog, arm, spec, chain, ordinary_cases);
+    const auto dir = out / arm, exe = out / ".test-programs" / arm;
+    const auto provider = complete_file_plan(catalog, dir, spec, chain);
+    build_emission(provider, dir, exe, "g++-15");
+    QTemporaryDir probes(QString::fromStdString((out / ".directory-probes-XXXXXX").string()));
+    check(probes.isValid(), "Cannot create directory probes in worker scratch");
+    return object({{"chain", chain}, {"program_sha256", digest(exe)},
+                   {"emission_sha256", digest(dir / "component.hpp")},
+                   {"cases", observe_directory_cases(exe, probes.path().toStdString(), cases)}});
+  };
   J baseline;
   if (acquired) {
     const auto prior = plan(verified_base(), spec, out / "baseline");
@@ -179,9 +281,9 @@ J sequence_ordinary(const Path &out, const Path &bundle, const J &row,
                        {"interpretation_errors", prior["interpretation_errors"]}});
     ordinary_cases.append(object({{"name", "missing-input"}, {"error", "read failure"}}));
   } else {
-    baseline = emit_json_file_suite(out, verified_base(), "baseline", spec, chain, ordinary_cases);
+    baseline = run_arm(verified_base(), "baseline");
   }
-  const auto staged = emit_json_file_suite(out, bundle, "staged", spec, chain, ordinary_cases);
+  const auto staged = run_arm(bundle, "staged");
   if (!acquired)
     check(baseline == staged, "Ordinary path differs between catalog arms");
   const auto cut = out / "control-bundle";
@@ -304,7 +406,7 @@ J integrate_pilot_api(const Path &out, const Path &bundle, const J &row,
         "Draft binding differs from shared direct qualification");
   const auto cases = batch_cases(profile, object({{"rule", id}}));
   // The integration worker releases all programs from its top-level scratch.
-  auto results = sequence_ordinary(out, bundle, row, cases, true);
+  auto results = batch_ordinary(out, bundle, row, cases, true);
   fs::remove_all(out / "control-bundle");
   results["binding"] = binding["key"];
   results["binding_sha256"] = binding["binding_sha256"];
@@ -403,8 +505,11 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
   verify(package, pin);
   const auto profile = registry["qualification_batches"][profile_id];
   const bool acquired = profile["origin"] == "acquired";
+  const auto input = profile.get("input", "strings");
   check(profile.isObject() && (!acquired || profile["acquired_rules"].isObject()) &&
             profile["probe_schema"].isString() &&
+            (input == "strings" || (!acquired && input == directory_port &&
+                                    profile["probe_schema"] == "unllm.directory-reader-probes/1")) &&
             profile["rules"].isArray() && !profile["rules"].empty(),
         "Missing reviewed qualification batch");
   const auto src = sources()[profile["source"].asString()];
@@ -464,11 +569,11 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
     } else if (std::find(rules.begin(), rules.end(), id) == rules.end() ||
                (acquired && !profile["acquired_rules"].isMember(id)))
       reason = "No approved probe rule for this binding";
-    else if (row["from"] != "strings" || row["to"] != "strings" ||
+    else if (row["from"] != input || row["to"] != "strings" ||
              row["args"] != array() || row["effect"] != id ||
              !std::regex_match(row["call"].asString(),
                                std::regex("(bricks|brick_miner)::[a-z][a-z_0-9]*")))
-      reason = "Binding differs from the approved sequence-call shape";
+      reason = "Binding differs from the approved batch call shape";
     else {
       auto job = object({{"binding", row}, {"record", record}, {"rule", id}, {"control", false}});
       job["origin"] = acquired ? "acquired" : "retained";
@@ -516,6 +621,7 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   const auto &row = candidate["binding"], &record = candidate["record"];
   const auto source_id = profile["source"].asString(), id = row["id"].asString();
   const bool acquired = candidate["origin"] == "acquired";
+  const bool directory = row["from"] == directory_port;
   const auto src = sources()[source_id];
   const auto bundle = package / "bundle";
   const auto defs = load(bundle / "providers/contracts.json");
@@ -534,27 +640,36 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
     check(sha(doc) == src["documentation_sha256"].asString() &&
               sha(examples) == src["examples_sha256"].asString(),
           "Changed path family upstream evidence");
-    const auto declaration = id + "|strings|strings|" + row["call"].asString() + "||" + meaning;
+    const auto declaration = id + "|" + row["from"].asString() + "|" +
+                             row["to"].asString() + "|" + row["call"].asString() + "||" + meaning;
     check(doc.find("\n" + declaration + "\n") != std::string::npos,
           "Changed scheduled path declaration");
     source = retained_source(stage, source_id, "project-LICENSE");
     source["declaration"] = declaration;
     gallery = parse(examples);
+    if (directory)
+      source["archived_example"] = gallery["cases"][id];
   }
   source["binding"] = row;
   source["probe_schema"] = profile["probe_schema"];
   write(stage / "source.json", source);
   save_file_registry(stage, src, v5_root() / "sources.json", "");
   fs::copy_file(project_file(v5_root(), profile["client"].asString()), stage / "client.cpp");
-  const auto cases = batch_cases(profile, candidate, gallery);
+  const auto cases = directory ? directory_cases(profile, candidate, gallery)
+                               : batch_cases(profile, candidate, gallery);
   write(stage / "spec.json", object({{"binding", record["key"]}, {"cases", cases},
                                       {"rule", candidate["rule"]}}));
   const auto tools = file_qualification_tools();
   const auto scratch = out / ".test-programs", exe = scratch / "direct";
   fs::create_directory(scratch);
-  const auto direct = direct_sequence(exe, stage / "client.cpp",
-      stage / "original/headers" / record["header"].asString(), row, cases,
-      profile["acquired_rules"][id]);
+  const auto client = stage / "client.cpp", header = stage / "original/headers" / record["header"].asString();
+  J direct;
+  if (directory) {
+    compile_batch_client(exe, client, header, row);
+    direct = direct_directory(out, exe, cases);
+  } else {
+    direct = direct_sequence(exe, client, header, row, cases, profile["acquired_rules"][id]);
+  }
   const auto &expected = direct["expected"], &observed = direct["observed"];
   const bool matches = observed == expected;
   auto result = object({{"binding", record["key"]}, {"origin", candidate["origin"]},
@@ -573,7 +688,7 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   write(stage / "standalone.json",
         object({{"observed", observed}, {"fresh_processes", direct["fresh_processes"]}}));
   write(stage / "environment.json", path_client_environment(exe, tools));
-  write(stage / "integration.json", sequence_ordinary(out, bundle, row, cases, acquired));
+  write(stage / "integration.json", batch_ordinary(out, bundle, row, cases, acquired));
   write(stage / "annotation.json", annotation(meaning, candidate, profile));
   check(tools == file_qualification_tools(), "Changed batch qualification toolchain");
   const auto contract = file_contract(stage, package, record, src, stage / "sources.json");

@@ -4,6 +4,7 @@
 #include <QStandardPaths>
 #include <QString>
 #include <sstream>
+#include <sys/stat.h>
 namespace v5 {
 Strings duckdb_sandbox(const Path &exe, const Path &directory, const Path &bundle) {
   auto args = sandbox(exe, directory);
@@ -124,6 +125,55 @@ J emit_json_file_suite(const Path &work, const Path &catalog, const std::string 
                                       test, JsonFileProbe::emitted, existing));
   return object({{"chain", chain}, {"program_sha256", digest(exe)},
                  {"emission_sha256", digest(dir / "component.hpp")}, {"cases", cases}});
+}
+
+void make_directory_case(const Path &dir, const J &fixture) {
+  fs::create_directories(dir);
+  for (const auto &p : fixture["dirs"])
+    fs::create_directories(dir / p.asString());
+  for (const auto &p : fixture["files"])
+    save(dir / p.asString(), "fixture");
+  for (const auto &p : fixture["hardlinks"].getMemberNames())
+    fs::create_hard_link(dir / fixture["hardlinks"][p].asString(), dir / p);
+  for (const auto &p : fixture["symlinks"].getMemberNames())
+    fs::create_symlink(fixture["symlinks"][p].asString(), dir / p);
+  for (const auto &p : fixture["fifos"])
+    check(::mkfifo((dir / p.asString()).c_str(), 0600) == 0,
+          "create fixture FIFO");
+}
+
+J observe_directory_cases(const Path &exe, const Path &work, const J &cases) {
+  J tested = array();
+  for (const auto &c : cases) {
+    bool failure = c.isMember("error");
+    for (bool existing : {false, true}) {
+      auto dir =
+          work / (existing ? "existing" : "absent") / c["name"].asString();
+      make_directory_case(dir, c);
+      if (existing)
+        save(dir / "out", "sentinel");
+      auto cmd = sandbox(exe, dir);
+      append(cmd, {"input", "out"});
+      auto p = execute(cmd, {.seconds = 8, .probe_limits = true});
+      check(p.status == (failure ? 1 : 0),
+            "unexpected ordinary exit " + c["name"].asString());
+      bool present = fs::exists(dir / "out");
+      check(present == (!failure || existing), "unexpected destination state");
+      J out;
+      if (present) {
+        auto raw = bytes(dir / "out");
+        out = failure ? J(raw) : parse(raw);
+        check(out == (failure ? J("sentinel") : c["expected"]),
+              "unexpected destination contents " + c["name"].asString());
+      }
+      tested.append(object({{"case", c["name"]},
+                            {"destination_existed", existing},
+                            {"exit", p.status},
+                            {"destination_exists", present},
+                            {"output", out}}));
+    }
+  }
+  return tested;
 }
 
 void verify_scoped_json_records(const J &records, const J &writer) {

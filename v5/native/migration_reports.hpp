@@ -83,6 +83,9 @@ miner::J observe_json_file(const miner::Path &exe, const miner::Path &dir,
 miner::J emit_json_file_suite(const miner::Path &work, const miner::Path &catalog,
                                const std::string &name, const miner::J &spec,
                                const miner::J &chain, const miner::J &tests);
+void make_directory_case(const miner::Path &dir, const miner::J &fixture);
+miner::J observe_directory_cases(const miner::Path &exe, const miner::Path &work,
+                                 const miner::J &cases);
 miner::Path qualify_schedule(const miner::Path &package, const std::string &pin,
                               const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_nested_writer(const miner::Path &package, const std::string &pin,

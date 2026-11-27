@@ -1,32 +1,16 @@
 #include "bundle.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
-#include <sys/stat.h>
 
 namespace v5 {
 namespace {
 const std::string binding_id = "recursive_files";
 
-void make_case(const Path &dir, const J &fixture) {
-  fs::create_directories(dir);
-  for (const auto &p : fixture["dirs"])
-    fs::create_directories(dir / p.asString());
-  for (const auto &p : fixture["files"])
-    save(dir / p.asString(), "fixture");
-  for (const auto &p : fixture["hardlinks"].getMemberNames())
-    fs::create_hard_link(dir / fixture["hardlinks"][p].asString(), dir / p);
-  for (const auto &p : fixture["symlinks"].getMemberNames())
-    fs::create_symlink(fixture["symlinks"][p].asString(), dir / p);
-  for (const auto &p : fixture["fifos"])
-    check(::mkfifo((dir / p.asString()).c_str(), 0600) == 0,
-          "create fixture FIFO");
-}
-
 J direct_checks(const Path &exe, const Path &work, const J &cases) {
   J tested = array(), shallow;
   for (const auto &c : cases) {
     auto dir = work / c["name"].asString();
-    make_case(dir, c);
+    make_directory_case(dir, c);
     auto cmd = sandbox(exe, dir);
     append(cmd, {"recursive", "input"});
     const bool failure = c.isMember("error");
@@ -49,40 +33,6 @@ J direct_checks(const Path &exe, const Path &work, const J &cases) {
   check(!shallow.isNull(), "missing shallow control");
   return object(
       {{"cases", tested}, {"shallow_sibling_on_nested_tree", shallow}});
-}
-
-J ordinary_cases(const Path &exe, const Path &work, const J &cases) {
-  J tested = array();
-  for (const auto &c : cases) {
-    bool failure = c.isMember("error");
-    for (bool existing : {false, true}) {
-      auto dir =
-          work / (existing ? "existing" : "absent") / c["name"].asString();
-      make_case(dir, c);
-      if (existing)
-        save(dir / "out", "sentinel");
-      auto cmd = sandbox(exe, dir);
-      append(cmd, {"input", "out"});
-      auto p = execute(cmd, {.seconds = 8, .probe_limits = true});
-      check(p.status == (failure ? 1 : 0),
-            "unexpected ordinary exit " + c["name"].asString());
-      bool present = fs::exists(dir / "out");
-      check(present == (!failure || existing), "unexpected destination state");
-      J out;
-      if (present) {
-        auto raw = bytes(dir / "out");
-        out = failure ? J(raw) : parse(raw);
-        check(out == (failure ? J("sentinel") : c["expected"]),
-              "unexpected destination contents " + c["name"].asString());
-      }
-      tested.append(object({{"case", c["name"]},
-                            {"destination_existed", existing},
-                            {"exit", p.status},
-                            {"destination_exists", present},
-                            {"output", out}}));
-    }
-  }
-  return tested;
 }
 
 J trial(const Path &work, const Path &bundle, const J &binding,
@@ -128,7 +78,7 @@ J trial(const Path &work, const Path &bundle, const J &binding,
                           {"emission_sha256", digest(dir / "component.hpp")},
                           {"program_sha256", digest(exe)},
                           {"input_headers", tree_hashes(dir / "bricks")},
-                          {"cases", ordinary_cases(exe, dir, cases)}});
+                          {"cases", observe_directory_cases(exe, dir, cases)}});
   }
   auto shallow_spec = spec;
   shallow_spec["roles"][0]["requirement"]["outcome"] = "file_names";
@@ -151,7 +101,7 @@ J trial(const Path &work, const Path &bundle, const J &binding,
   result["remaining_shallow"] =
       object({{"steps", steps},
               {"program_sha256", digest(exe)},
-              {"cases", ordinary_cases(exe, sibling, array({probe}))}});
+              {"cases", observe_directory_cases(exe, sibling, array({probe}))}});
   return result;
 }
 } // namespace
