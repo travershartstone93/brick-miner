@@ -306,10 +306,11 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
-  if (action == "--prepare-qualified-batch") {
+  if (action == "--prepare-qualified-batch" || action == "--stage-qualified-batch") {
     check(argc == 9 && std::string_view(argv[6]) == "--source-registry",
-          "Expected --prepare-qualified-batch BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256");
-    const auto out = prepare_qualified_batch(fs::canonical(argv[3]), argv[4],
+          "Expected BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256");
+    const auto operation = action == "--prepare-qualified-batch" ? prepare_qualified_batch : stage_qualified_batch;
+    const auto out = operation(fs::canonical(argv[3]), argv[4],
         fs::canonical(argv[5]), argv[7], argv[8], argv[2]);
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
@@ -468,6 +469,7 @@ int main(int argc, char **argv) try {
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-qualified-archives PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
+      "--stage-qualified-batch BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--prepare-qualified-batch BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, --qualify-read-lines, "

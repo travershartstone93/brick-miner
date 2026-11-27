@@ -2258,3 +2258,28 @@ reg=$(sha256sum v5/sources.json | cut -d ' ' -f1)
 ~~~
 
 Clean repeats reproduced the combined receipt `582506666c3ee403f29d74ceb030a831be428c14d72744b92051b7a9d1a907ca` and batch receipt `6d0b8604cb4a58849f4be62c3d7fcd7df351275d21b5b31872162bde433499cd` byte for byte. The prior directory review also reproduced. A projected archive row, a changed source approval, and a repeated batch member were refused. Language, capability-gap and XML-domain checks passed. [Regression and refusal receipts](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-combined-binding-review-OHyepWcd)
+
+### H1b opt-in structured I/O and graph batch
+
+One inventory command stages the four prepared bindings. It carries the original detached archives forward, verifies the same source approval and direct-job fields, and checks the pinned source closure against the executable bundle. For `x02` and `x04` it verifies both the declared `providers/structure.hpp` and the emitter's `headers/structure.hpp`. For `schedule` it preserves the raw registration with omitted `args` and validates the empty callable parameter contract. The existing JSON and graph preconditions remain attached to the original contracts, including the complete acyclic graph scope for `schedule`. The `write_texts` writer and its per-record restrictions, named-set and nested-list aliases, and other companions retain their previous dispositions.
+
+~~~sh
+make .build/v5-inventory .build/v5-miner
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory --stage-qualified-batch structured-io-and-graph \
+  "$r/v5-queue-XX3VuH1F/stage/package" \
+  2d98998b2e43daa5bf3e7a34ded353d73b85f1f4426b17102a01d841740f5b88 \
+  "$r/v5-queue-XXH5XMi9/stage/package" \
+  --source-registry v5/sources.json "$(sha256sum v5/sources.json | cut -d ' ' -f1)"
+~~~
+
+Manifest `91639372081a6a180266b0b7ca20c0df6906a96b53676bf7776fa222ec1f7cfc` verified all 1,574 files. It adds `review_batches` to the existing opt-in records document. The field identifies the ordered batch selections in the pinned review registry. The four existing exact archive records, compatibility projections and executable bundle match their parent. The rebuilt exact SQLite, live Tantivy and fresh Soufflé views agree on eight bindings. Of 105 active ledger entries, 27 are represented, 50 remain detached and 28 are pending. The staged union contains 30 row bindings, 27 distinct row capabilities and one separately counted class. Four retained qualifications entered this stage, with zero new acquisitions and zero activations. [Manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXRgVqOQ/stage/package/manifest.json) · [Combined review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXRgVqOQ/qualified-review.json)
+
+An archived ordinary replay rebuilt all four programs. Their emitter and binary hashes matched and all 110 file checks reproduced their original verdicts. Removing each raw row blocked complete delivery for that goal and preserved all 107 sibling rows. Removing `reverse_groups` left the previously observed partial flat reversal. Four rehashed controls refused an unregistered batch, altered job fixture, swapped contract digest and changed effective header. Reapplying the same batch to the successor refused already-projected members. The language, capability-gap, XML-domain and native harness checks passed. [Ordinary replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-structured-candidate-B80Ld4i1/ordinary/receipt.json) · [Refusal and regression evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-structured-candidate-B80Ld4i1)
+
+The 26.5-second first build and 13.7-second clean repeat have identical canonical files outside the opt-in Tantivy directory. The Tantivy segment content agrees after normalizing segment IDs, and review receipts agree after removing the generation digest. The shared stage path required no new provider code or per-binding fixture authoring. One replay driver reused all four original suites. The timings cover stage execution. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXtCgWcc/stage/package/manifest.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-structured-candidate-B80Ld4i1/evidence.sha256)
+
+Interrupting the process group during private Tantivy indexing left the incomplete package under `.package`. The final package path stayed absent and the parent digest matched the input pin. A fresh 19.6-second retry from that parent sealed `0318c9b2a6ce29a336ac49b7653977523e3c3fb34d3956c2ee084df7181d4479`, with matching canonical files and normalized review results. Recovery for this stage is a fresh rebuild. [Interruption and retry pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-structured-candidate-B80Ld4i1/recovery-evidence.sha256)
+
+The next batch preflight covers the four retained XPath readers, `xml_names`, `xml_text`, `xml_paths` and `xml_attributes`. Their direct jobs and current-parent evidence are already recorded. The current exact admission checks require an empty parameter contract and one ordinary result record. The XPath rows instead take a typed `xpath` parameter and pin multiple ordinary trials, including invalid parameter controls. The next implementation increment must validate that shared shape, preserve the NUL-free node-set scope and retain the per-reader element scope. The existing restricted XML escaping contract remains separate.

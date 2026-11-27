@@ -417,24 +417,6 @@ struct ReviewedInput {
   J binding;
 };
 
-J reviewed_import_members(const J &batches, const std::string &selection) {
-  std::vector<J> levels;
-  std::set<std::string> visited;
-  for (auto name = selection; !name.empty();) {
-    check(visited.insert(name).second, "Cyclic reviewed import batch: " + name);
-    const auto &entry = batches[name];
-    const auto rules = entry.isArray() ? entry : entry["members"];
-    check(rules.isArray() && !rules.empty(), "Unknown or empty reviewed import batch: " + name);
-    levels.push_back(rules);
-    name = entry.isObject() ? entry["extends"].asString() : "";
-  }
-  auto members = array();
-  for (auto level = levels.rbegin(); level != levels.rend(); ++level)
-    for (const auto &member : *level)
-      members.append(member);
-  return members;
-}
-
 ReviewedInput reviewed_input(const J &member, const J &registrations, const J &active,
                              const Path &registry, const std::string &registry_pin, bool batch) {
   const auto target = member["binding_id"].asString();
@@ -664,13 +646,14 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
     const auto original = project_file(runs, scope["manifest"].asString()).parent_path();
     const auto destination = package / retained_import_path(binding);
     fs::copy(original, destination, fs::copy_options::recursive);
-    const auto entry = qualified_archive_entry(package, binding, regular_pin);
+    const auto entry = qualified_binding_entry(package, binding, regular_pin);
     check(entry["manifest_sha256"] == scope["manifest_sha256"] &&
               entry["binding"]["contract_sha256"] == scope["contract_sha256"],
           "Archive stage differs from reviewed active evidence: " + name);
     records.append(entry);
   }
-  const auto projections = build_qualified_projections(package, work, records);
+  const auto projections = build_qualified_projections(package, work,
+      object({{"schema", qualified_binding_interface()["version"]}, {"records", records}}));
   auto manifest = parent_manifest;
   manifest["interfaces"]["qualified_bindings"] = qualified_binding_interface();
   fs::remove(package / "manifest.json");
@@ -683,6 +666,57 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
                 {"package_sha256", candidate_pin}, {"compatibility_parent_sha256", pin},
                 {"regular_parent_sha256", regular_pin}, {"projections", projections},
                 {"records_sha256", digest(package / qualified_records)}, {"records", records},
+                {"production_activation", false}}));
+  run({"sync", "-f", package});
+  fs::rename(package, stage / "package");
+  return stage / "package/manifest.json";
+}
+
+Path stage_qualified_batch(const Path &parent, const std::string &pin,
+                           const Path &regular, const Path &registry,
+                           const std::string &registry_pin, const std::string &selection) {
+  const auto prepared = prepare_qualified_batch(parent, pin, regular, registry, registry_pin, selection);
+  const auto review = load(prepared);
+  const auto registry_bytes = bytes(registry);
+  check(sha(registry_bytes) == registry_pin, "Qualified view review registry changed");
+  const auto regular_pin = load(parent / retained_import_record)["parent_sha256"].asString();
+  auto document = load(parent / qualified_records);
+  if (!document.isMember("review_batches"))
+    document["review_batches"] = array();
+  document["review_batches"].append(selection);
+
+  const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";
+  fs::create_directory(stage);
+  fs::copy(parent, package, fs::copy_options::recursive);
+  fs::copy_file(package / qualified_prior_db, package / "contracts.sqlite", fs::copy_options::overwrite_existing);
+  const auto view = qualified_binding_interface();
+  for (const auto *field : {"lexical_pack", "facts", "rules"})
+    fs::remove_all(project_file(package, view[field].asString()));
+  save(package / qualified_registry, registry_bytes);
+  for (const auto &candidate : review["candidates"]) {
+    const auto &binding = candidate["binding"], &evidence = candidate["evidence"];
+    const auto original = project_file(runs, evidence["manifest"].asString()).parent_path();
+    const auto destination = package / retained_import_path(binding);
+    check(!fs::exists(destination), "Qualified binding evidence already exists");
+    fs::copy(original, destination, fs::copy_options::recursive);
+    const auto entry = qualified_binding_entry(package, binding, regular_pin);
+    check(entry["manifest_sha256"] == evidence["manifest_sha256"] &&
+              entry["binding"]["contract_sha256"] == evidence["contract_sha256"],
+          "Qualified stage differs from the reviewed candidate");
+    document["records"].append(entry);
+  }
+  build_qualified_projections(package, work, document);
+  auto manifest = load(parent / "manifest.json");
+  fs::remove(package / "manifest.json");
+  manifest["files"] = tree_hashes(package);
+  write(package / "manifest.json", manifest);
+  const auto candidate_pin = digest(package / "manifest.json");
+  const auto verified = review_staged_bindings(package, candidate_pin, registry, registry_pin, regular);
+  fs::copy_file(verified, work / "qualified-review.json");
+  write(work / "batch-stage.json",
+        object({{"schema", "unllm.qualified-batch-stage/1"}, {"selection", selection},
+                {"parent_sha256", pin}, {"package_sha256", candidate_pin},
+                {"prepare_sha256", digest(prepared)}, {"review_sha256", digest(verified)},
                 {"production_activation", false}}));
   run({"sync", "-f", package});
   fs::rename(package, stage / "package");

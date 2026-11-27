@@ -196,6 +196,9 @@ miner::Path stage_qualified_archives(const miner::Path &parent, const std::strin
 miner::Path prepare_qualified_batch(const miner::Path &package, const std::string &pin,
                                     const miner::Path &regular, const miner::Path &registry,
                                     const std::string &registry_pin, const std::string &selection);
+miner::Path stage_qualified_batch(const miner::Path &parent, const std::string &pin,
+                                  const miner::Path &regular, const miner::Path &registry,
+                                  const std::string &registry_pin, const std::string &selection);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,

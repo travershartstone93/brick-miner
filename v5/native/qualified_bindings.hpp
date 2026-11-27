@@ -10,8 +10,9 @@ inline constexpr auto qualified_parent = "evidence/qualified-bindings-parent-man
 inline constexpr auto qualified_prior_db = "evidence/qualified-bindings-compatibility.sqlite";
 
 J qualified_binding_interface();
-J qualified_archive_entry(const Path &package, const J &reviewed, const std::string &regular_pin);
-J build_qualified_projections(const Path &package, const Path &scratch, const J &records);
+J reviewed_import_members(const J &batches, const std::string &selection);
+J qualified_binding_entry(const Path &package, const J &reviewed, const std::string &regular_pin);
+J build_qualified_projections(const Path &package, const Path &scratch, const J &document);
 J review_qualified_projections(const Path &package, const Path &scratch);
 J verify_qualified_bindings(const Path &package, const J &manifest);
 } // namespace v5
