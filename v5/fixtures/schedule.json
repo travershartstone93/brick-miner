@@ -1,0 +1,17 @@
+{
+  "binding":{"component_id":"d82","binding_id":"schedule","from":"prerequisites","to":"layers"},
+  "cases":[
+    {"name":"upstream-ordering","input":"{\"z\":[],\"x\":[],\"a\":[\"x\",\"z\"]}","expected":[["x","z"],["a"]]},
+    {"name":"empty-graph","input":"{}","expected":[]},
+    {"name":"all-ready","input":"{\"z\":[],\"b\":[],\"a\":[],\"\":[]}","expected":[["","a","b","z"]]},
+    {"name":"diamond-and-disconnected","input":"{\"merge\":[\"right\",\"left\",\"right\"],\"left\":[\"root\"],\"right\":[\"root\"],\"root\":[],\"solo\":[],\"end\":[\"merge\",\"solo\"]}","expected":[["root","solo"],["left","right"],["merge"],["end"]]},
+    {"name":"next-wave-snapshot","input":"{\"a\":[\"z\"],\"b\":[\"a\"],\"q\":[\"z\"],\"z\":[]}","expected":[["z"],["a","q"],["b"]]},
+    {"name":"exact-string-keys","input":"{\"é\":[],\"e\\u0301\":[],\"a\\u0000b\":[\"é\",\"a\"],\"a\":[]}","expected":[["a","é","é"],["a\u0000b"]]},
+    {"name":"self-cycle","input":"{\"self\":[\"self\"]}","error":"invalid_argument","message":"Dependency cycle"},
+    {"name":"cycle-after-ready-work","input":"{\"start\":[],\"finish\":[\"start\"],\"a\":[\"b\"],\"b\":[\"a\"]}","error":"invalid_argument","message":"Dependency cycle"},
+    {"name":"unknown-prerequisite","input":"{\"installed\":[\"absent\"],\"known\":[]}","error":"invalid_argument","message":"Unknown prerequisite"},
+    {"name":"unknown-before-cycle","input":"{\"a\":[\"a\"],\"z\":[\"undeclared\"]}","error":"invalid_argument","message":"Unknown prerequisite"},
+    {"name":"no-unicode-normalization","input":"{\"é\":[],\"use\":[\"e\\u0301\"]}","error":"invalid_argument","message":"Unknown prerequisite"}
+  ],
+  "graph_io":{"name":"set-round-trip","input":"{\"b\":[\"a\",\"a\"],\"a\":[]}","expected":{"a":[],"b":["a"]}}
+}

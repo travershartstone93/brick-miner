@@ -1,0 +1,30 @@
+{
+  "description":"Partition a declared prerequisite graph into successive sorted waves of simultaneously ready nodes.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"A map from every declared node name to its set of prerequisite node names.",
+    "semantic_output":"Ordered waves of node names. Each wave contains all nodes ready when that wave starts.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","graph scheduling"],"application":["dependency planning","build ordering"],
+    "construction_role":["transform"],"abstraction":["prerequisite graph to ordered waves"],
+    "implementation_form":["retained C++ standard-library implementation"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library"],"resources":["Maintains prerequisite counts and a reverse edge index. Runtime and memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply all nodes and the prerequisite set for each. Successful scheduling requires a declared acyclic graph.","evidence":["source.json","original/headers/dependency_waves.hpp"]},
+    "postconditions":{"status":"observed","detail":"Each tested node appeared once, after all its prerequisites. Every wave contained all ready nodes at the start of the wave in ascending string order.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"Empty graphs returned zero waves. The tested missing prerequisites, self-cycles and multi-node cycles threw invalid_argument. Unknown references were rejected before cycle detection in the mixed probe.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The probes left the source graph unchanged. Failed JSON compositions preserved the destination state even when independent work was ready before detection.","evidence":["client.cpp","standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Distinct string spellings remained distinct. Duplicate dependencies in the JSON fixtures contributed one member through the prerequisite-set reader.","evidence":["spec.json","standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"observed","detail":"The independent readiness scan agreed on maximal ready groups and rejected the tested graphs with unresolved prerequisites.","evidence":["standalone.json"]},
+    "formal_predicates":{"status":"unknown","detail":"The fixture oracle provides bounded observations. A formal proof of the scheduling routine was outside this qualification.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"Single call with temporary graph-processing state.","evidence":["original/headers/dependency_waves.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the graph via a const reference and returns owned vectors of strings.","evidence":["client.cpp","original/headers/dependency_waves.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent invocation was untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned project client checks sorted ready waves and rejects an unknown prerequisite and a self-dependency.","evidence":["source.json","spec.json"]},
+    "specification_question":{"status":"declared","detail":"Does the task ask for complete waves over an acyclic graph, or for nodes reachable from a particular seed?","evidence":["saved-use.json","standalone.json"]}
+  }
+}

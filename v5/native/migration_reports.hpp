@@ -74,6 +74,13 @@ miner::Path seal_file_qualification(const miner::Path &work,
                                     Json::ArrayIndex selected,
                                     const miner::J &contract);
 miner::J file_qualification_tools();
+miner::J observe_json_file(const miner::Path &exe, const miner::Path &dir,
+                            const miner::J &test, bool ordinary, bool existing = false);
+miner::J emit_json_file_suite(const miner::Path &work, const miner::Path &catalog,
+                               const std::string &name, const miner::J &spec,
+                               const miner::J &chain, const miner::J &tests);
+miner::Path qualify_schedule(const miner::Path &package, const std::string &pin,
+                              const miner::Path &registry, const std::string &registry_pin);
 miner::J path_client_environment(const miner::Path &exe, miner::J tools);
 miner::Path qualify_parent_paths(const miner::Path &package,
                                const std::string &pin,

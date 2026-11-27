@@ -1499,6 +1499,24 @@
         "files":{"usr/include/archive.h":"7c1f9a5858cf11b4097e61489eb498ea955067287a9f754312c60cce3a3e54de","usr/include/archive_entry.h":"0f76dc1de6cd51be76c946c27ab5af0e9b29b3f0991d50a498cf17e0ee0c2ffc","usr/lib/libarchive.so.13.8.11":"f4483e37053d5322132793f5badde9a08c0877f72b1044a107efe39d3644db13","usr/share/licenses/libarchive/BSD-2-Clause.txt":"0f9c97a2f7a75d3303d6b3cbf61d782a5f242ca7f510deaf220b4ba3e89952eb","usr/share/licenses/libarchive/BSD-4-Clause-UC.txt":"e2d8e88f20fc73195792b45502399fa7c012a91bf07ec6c9ee015b5f78a8b709"}}
     },
     {
+      "id":"retained-dependency-waves","family":"retained project provider","upstream":"../unllm-upgrade",
+      "revision":"6ba6c9245392545fd6f685538ebece88e96ee28c","method":"reviewed-local-git-archive",
+      "archive":"/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-schedule-source-BfRfWqwv/dependency-waves.tar",
+      "sha256":"f42e0456cdb0a02ba33ee6f00c7f33d636968dbec6d2625234caf372f5f80e33",
+      "members":{"headers/dependency_waves.hpp":["experiments/boilerplate/component-trial/include/dependency_waves.hpp","7da96fda30bcd628ac1c55a11ab2d860a50554e76139aafc1199ec2459d954d4"]},
+      "symbols":["unllm::dependency_waves"],"families":["algorithms"],
+      "documentation":"experiments/boilerplate/component-trial/providers/contracts.json",
+      "documentation_sha256":"bd6df939424b8d141bd6bd556e902dba0dede6277799e6a38a8c9984e7c8f99d",
+      "examples":"experiments/boilerplate/component-trial/test-components.cpp",
+      "examples_sha256":"016e3bb6e040e1c2b504deac0df92d1ee7627cf5a42a3b05e6f5768c9801f794",
+      "tests":"v5/fixtures/schedule.json","dependencies":["C++17 standard library"],
+      "rights":{"scope":"Local H1b requalification of the existing d82 scheduler.",
+                "upstream_files":"Project MIT notice applies to the retained project files.",
+                "redistribute":"Local staged review with the archived MIT notice.",
+                "notice_sha256":"8c0715f164dad8db85ddd3d9fc0bc8c89af92bf59a9a8db1f97f7da34fe72c0e"},
+      "approval":"local-pilot","approval_reference":"Project-owned retained provider under the reviewed local archive and staging policy."
+    },
+    {
       "id":"retained-nested-lists","family":"retained project provider","upstream":"../unllm-upgrade",
       "revision":"a13caea53e2db128e4a2b62ffd1d38c3ae3a709a","method":"reviewed-local-git-archive",
       "archive":"/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-nested-lists-source-qyeom4Pv/structure.tar","sha256":"8198f16f2091f5d872f8a6271938f129ce9390da018b42a74c5386eb4e2ae2c5",
@@ -1529,6 +1547,17 @@
     }
   ],
   "jobs": [
+    {
+      "source":"retained-dependency-waves","route":"direct","target":"schedule",
+      "callable":"unllm::dependency_waves","tests":"v5/fixtures/schedule.json","stream":"foundational",
+      "priority":{"path":"v5-active-binding-review-XXY9qLrq/report.json",
+                  "sha256":"76bc968997f6fdf20e259d927d56cdc0048325ddf845300dfed52b6f742764ab"},
+      "replay":{"path":"v5-reachability-replay-XXxyKVfL/report.json",
+                "sha256":"45a5750d826899e2edaf056637d096418cde2ff389d8d9690aebd0800a511064",
+                "input_root":"v5-reachability-replay-XXxyKVfL/json-schedule"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H085/run/calls/interpret/response.json",
+                              "sha256":"72ae55e1eabec775b5b4d9dea5d7e1562628ca47db966ce13a1dc897cb138305"}
+    },
     {
       "source":"retained-text-measures","route":"direct","target":"read_lines",
       "callable":"bricks::lines","tests":"v5/fixtures/read-lines.json","stream":"foundational",
@@ -3391,6 +3420,11 @@
         "binding_id": "read_lines",
         "manifest": "v5-read-lines-XXGYMeD0/stage/manifest.json",
         "sha256": "9f96dcae0c9b6e6744ed9b3c4c7944858b3585652b5c10bad3411f7157e064e6"
+      },
+      {
+        "binding_id": "schedule",
+        "manifest": "v5-schedule-XXn87VHp/stage/manifest.json",
+        "sha256": "9a22b29f56b8f5126cd87cdbd3643046977868b4dc41111ef85d06f32e13f05e"
       }
     ]
   },

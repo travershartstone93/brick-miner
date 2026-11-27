@@ -121,56 +121,9 @@ J expected_collection(const J &test, bool sets) {
   return expected;
 }
 
-J observe(const Path &exe, const Path &dir, const J &test, bool ordinary,
-          bool existing = false) {
-  fs::create_directories(dir);
-  if (test.isMember("input"))
-    save(dir / "in", test["input"].asString());
-  if (existing)
-    save(dir / "out", "sentinel");
-  auto tree = tree_hashes(dir);
-  auto argv = sandbox(exe, dir);
-  argv.push_back("in");
-  if (ordinary)
-    argv.push_back("out");
-  const auto result = execute(argv, {.seconds = 8, .probe_limits = true});
-  const auto name = test["name"].asString();
-  const auto failed = test.isMember("error");
-  check(result.status == (failed ? 1 : 0), "Unexpected reader exit for " + name);
-  J value, failure;
-  if (!failed) {
-    const auto raw = ordinary ? bytes(dir / "out") : result.out;
-    value = parse(raw);
-    check(value == test["expected"], "Decoded groups or order changed: " + name);
-    if (ordinary)
-      tree["out"] = sha(raw);
-  } else if (!ordinary) {
-    failure = parse(result.out);
-    check(failure["type"] == test["error"] &&
-              (!test.isMember("message") || failure["message"] == test["message"]),
-          "Wrong reader exception for " + name);
-  }
-  check(tree_hashes(dir) == tree, "Unexpected file effect: " + name);
-  return object({{"case", name}, {"input_sha256", tree["in"]},
-                 {"exit", result.status}, {"value", value},
-                 {"direct_exception", failure},
-                 {"destination_before", ordinary ? J(existing ? "existing" : "absent") : J()},
-                 {"destination_after_sha256", tree["out"]}});
-}
-
 J emitted_suite(const Path &work, const Path &catalog, const std::string &name,
                 const std::string &operation, const J &chain, const J &tests) {
-  const auto dir = work / name, exe = work / ".test-programs" / name;
-  const auto provider = complete_file_plan(catalog, dir, goal(operation), chain);
-  build_emission(provider, dir, exe, "g++-15");
-  auto cases = array();
-  for (const auto &test : tests)
-    for (const bool existing : {false, true})
-      cases.append(observe(exe, dir / test["name"].asString() /
-                                  (existing ? "existing" : "absent"),
-                           test, true, existing));
-  return object({{"chain", chain}, {"program_sha256", digest(exe)},
-                 {"emission_sha256", digest(dir / "component.hpp")}, {"cases", cases}});
+  return emit_json_file_suite(work, catalog, name, goal(operation), chain, tests);
 }
 
 J ordinary(const Path &work, const Path &base, const Path &bundle, const J &binding,
@@ -354,9 +307,9 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
       check(expected_collection(test, id == "named_sets") == test["expected"],
             "Independent JSON parser differs from frozen expected collections");
     const auto name = test["name"].asString();
-    auto observation = observe(exe, work / "direct" / name, test, false);
+    auto observation = observe_json_file(exe, work / "direct" / name, test, false);
     if (named)
-      check(observation == observe(exe, work / "direct-repeat" / name, test, false),
+      check(observation == observe_json_file(exe, work / "direct-repeat" / name, test, false),
             "Inconsistent object reader observation for " + name);
     direct.append(observation);
   }
