@@ -503,6 +503,73 @@ J ranked_parent_binding(const J &raw, const Path &bundle, const J &ranked) {
   return expected;
 }
 
+void check_zip_name_scope(const Path &stage, const J &files, const J &contract,
+                          const J &source, const J &rows) {
+  for (const auto *file : {"archive-spelling.json", "spelling-observations.json"})
+    check(files.isMember(file), "missing sealed ZIP pathname evidence: " + std::string(file));
+  const auto job = retained_binding_job(v5_root() / "sources.json", "archive_files_zip");
+  check(job["tests_sha256"].isString() &&
+            files["archive-spelling.json"] == job["tests_sha256"],
+        "ZIP pathname evidence uses a different spelling fixture");
+  const auto approved = sources()["retained-zip-member-names"];
+  const auto env = load(stage / "environment.json");
+  check(approved["approval"] == "local-pilot" &&
+            contract["source"]["id"] == approved["id"] &&
+            contract["source"]["revision"] == approved["revision"] &&
+            contract["source"]["archive_sha256"] == approved["sha256"] &&
+            contract["source"]["source_registry_sha256"] == files["sources.json"] &&
+            env["libarchive_version"] == "3.8.11\n" &&
+            env["linked_libarchive_sha256"] ==
+                approved["runtime"]["files"]["usr/lib/libarchive.so.13.8.11"],
+        "ZIP pathname evidence differs from the approved source or runtime");
+  const auto fixture = load(stage / "archive-spelling.json");
+  const auto observations = load(stage / "spelling-observations.json");
+  const auto direct = load(stage / "standalone.json")["cases"];
+  const auto ordinary = load(stage / "integration.json");
+  const auto &integrated = ordinary["staged"]["cases"];
+  const auto &claim = contract["claims"]["refinements"];
+  check(contract["interface"]["semantic_output"] == fixture["semantic_output"] &&
+            claim["status"] == "observed" && claim["detail"] == fixture["refinements"] &&
+            std::count(claim["evidence"].begin(), claim["evidence"].end(),
+                       J("spelling-observations.json")) == 1,
+        "ZIP contract differs from the observed pathname scope");
+
+  const auto &tar = source["tar_sibling"];
+  auto alias = source["zip_binding"];
+  alias["id"] = "archive_files";
+  alias["from"] = "in:application/x-tar";
+  check(alias == tar && std::count(rows.begin(), rows.end(), tar) == 1 &&
+            ordinary["chain"] == array({"archive_files_zip", "write_texts"}) &&
+            ordinary["baseline"] == ordinary["staged"] &&
+            ordinary["removed"]["partial"].empty() &&
+            ordinary["removed"]["gaps"]["r"].asString().find("archive_files") != std::string::npos &&
+            ordinary["tar_sibling"]["chain"] == array({"archive_files", "write_texts"}) &&
+            ordinary["tar_sibling"]["observed"]["exit"] == 0,
+        "ZIP and TAR qualification or exact-removal evidence differs");
+  for (const auto &item : fixture["cases"]) {
+    const auto name = item["name"].asString();
+    const auto &observed = observations[name];
+    check(observed["input_sha256"] == item["input_sha256"] &&
+              observed["local_name_hex"] == item["stored_name_hex"] &&
+              observed["central_name_hex"] == item["stored_name_hex"] &&
+              observed["unzip_listing"] == join(strings(item["members"]), "\n") + "\n" &&
+              observed["bsdtar_listing"] == join(strings(item["expected"]), "\n") + "\n",
+          "ZIP pathname evidence differs from the pinned witness: " + name);
+    const auto matches = [&](const J &trial, const J &destination) {
+      return trial["case"] == name && trial["input_sha256"] == item["input_sha256"] &&
+             trial["exit"] == 0 && trial["names"] == item["expected"] &&
+             trial["destination_before"] == destination;
+    };
+    check(std::count_if(direct.begin(), direct.end(),
+                        [&](const J &trial) { return matches(trial, J()); }) == 1 &&
+              std::count_if(integrated.begin(), integrated.end(),
+                            [&](const J &trial) { return matches(trial, "absent"); }) == 1 &&
+              std::count_if(integrated.begin(), integrated.end(),
+                            [&](const J &trial) { return matches(trial, "existing"); }) == 1,
+          "ZIP pathname witness lacks passing executions: " + name);
+  }
+}
+
 J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
                       const J &ranked) {
   const auto &files = manifest["files"];
@@ -512,8 +579,11 @@ J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
   check_test_receipt(stage, files);
   const auto payload = load(stage / "payload.json");
   const auto contract = load(stage / "contract.json");
-  const auto raw = load(stage / "source.json")["binding"];
-  auto expected = ranked_parent_binding(raw, package / "bundle", ranked);
+  const auto source = load(stage / "source.json");
+  const bool zip = ranked["binding_id"] == "archive_files_zip";
+  const auto &raw = source[zip ? "zip_binding" : "binding"];
+  const auto bundle = package / "bundle";
+  auto expected = ranked_parent_binding(raw, bundle, ranked);
   const auto &key = expected["key"];
   expected["contract_sha256"] = files["contract.json"];
   expected["qualification"] = "ordinary-emission-tested";
@@ -535,6 +605,9 @@ J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
             contract["qualification"]["level"] == expected["qualification"],
         "detached qualification does not describe the exact ranked binding");
   verify_binding_records(stage, bindings);
+  if (zip)
+    check_zip_name_scope(stage, files, contract, source,
+                         load(bundle / "providers/contracts.json")["providers"]);
   return expected;
 }
 
@@ -829,6 +902,18 @@ J select_ranked_scope(const Path &package, const std::string &parent,
 }
 
 namespace {
+J rank_job_usage(const J &job) {
+  check(job.isObject() && job["coverage_audit"].isString() &&
+            (!job.isMember("previous_scopes") || job["previous_scopes"].isArray()),
+        "Expected a registered ranked binding");
+  return rank_supplied_usage(
+      project_file(runs, job["coverage_audit"].asString()),
+      job["coverage_sha256"].asString(),
+      project_file(runs, job["migration_snapshot"].asString() + "/ledger.sqlite")
+          .parent_path(),
+      job["ledger_sha256"].asString());
+}
+
 Path qualify_rows(const Path &package, const std::string &pin,
                   const Path &registry, const std::string &registry_pin,
                   const RowScope &scope, const Path &destination = {}) {
@@ -843,13 +928,7 @@ Path qualify_rows(const Path &package, const std::string &pin,
             job["stream"] == "foundational" &&
             job["tests"].asString() == "v5/fixtures/" + scope.fixture + ".json",
         "unapproved retained relational job");
-  auto priority = rank_supplied_usage(
-      project_file(runs, job["coverage_audit"].asString()),
-      job["coverage_sha256"].asString(),
-      project_file(runs,
-                   job["migration_snapshot"].asString() + "/ledger.sqlite")
-          .parent_path(),
-      job["ledger_sha256"].asString());
+  auto priority = rank_job_usage(job);
   auto work = destination;
   if (work.empty()) {
     work = fresh_run("v5-" + scope.fixture);
@@ -967,6 +1046,31 @@ Path qualify_rows(const Path &package, const std::string &pin,
                            "unllm.scoped-row-evidence/1");
 }
 } // namespace
+
+J review_ranked_stages(const Path &package, const std::string &pin,
+                       const std::string &target, const Strings &manifests) {
+  check(!manifests.empty() && manifests.size() % 2 == 0,
+        "Expected detached manifest and digest pairs");
+  verify(package, pin);
+  auto job = retained_binding_job(v5_root() / "sources.json", target);
+  const auto priority = rank_job_usage(job);
+  check(select_ranked_scope(package, pin, priority, job)["selected"]["binding_id"] == target,
+        "Registered job is not the next ranked binding");
+  for (size_t i = 0; i < manifests.size(); i += 2) {
+    const auto path = fs::canonical(manifests[i]);
+    check_corpus(path);
+    check(path.filename() == "manifest.json", "Expected a detached stage manifest");
+    const auto raw = bytes(path);
+    check(sha(raw) == manifests[i + 1], "Detached stage manifest digest mismatch");
+    job["previous_scopes"].append(
+        object({{"manifest", fs::relative(path, runs).generic_string()},
+                {"sha256", manifests[i + 1]}, {"schema", parse(raw)["schema"]}}));
+  }
+  auto review = select_ranked_scope(package, pin, priority, job);
+  review["catalog_sha256"] = pin;
+  review["priority_sha256"] = sha(dump(priority));
+  return review;
+}
 
 Path qualify_filter_records(const Path &package, const std::string &pin,
                             const Path &registry,

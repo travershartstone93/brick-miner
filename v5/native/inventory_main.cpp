@@ -296,6 +296,13 @@ J count_by(Database &db, const std::string &sql) {
 }
 } // namespace
 int main(int argc, char **argv) try {
+  if (argc >= 2 && std::string_view(argv[1]) == "--review-ranked-stages") {
+    check(argc >= 7 && argc % 2 == 1,
+          "Expected --review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...]");
+    std::cout << dump(review_ranked_stages(fs::canonical(argv[3]), argv[4], argv[2],
+                                           Strings(argv + 5, argv + argc)));
+    return 0;
+  }
   if (argc == 6 && std::string(argv[1]) == "--rank-supplied") {
     auto report = rank_supplied_usage(argv[2], argv[3], argv[4], argv[5]);
     auto out = fresh_run("v5-supplied-priority") / "priority.json";
@@ -386,7 +393,8 @@ int main(int argc, char **argv) try {
       argc == 3 || (argc == 6 && std::string(argv[3]) == "--frozen"),
       "usage: v5-inventory STAGED_PACKAGE EXPECTED_MANIFEST_SHA256 [--frozen "
       "SNAPSHOT LEDGER_SHA256], --replay-usage SNAPSHOT LEDGER_SHA256, "
-      "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256 or "
+      "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
+      "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, "
       "--qualify-recursive-files "
       "--qualify-parent-paths, --qualify-archive-names, --qualify-zip-records, "

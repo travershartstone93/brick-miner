@@ -96,6 +96,9 @@ miner::J rank_supplied_usage(const miner::Path &audit, const std::string &audit_
                             const miner::Path &snapshot, const std::string &ledger_pin);
 miner::J select_ranked_scope(const miner::Path &package, const std::string &pin,
                             const miner::J &priority, const miner::J &job);
+miner::J review_ranked_stages(const miner::Path &package, const std::string &pin,
+                             const std::string &target,
+                             const miner::Strings &manifests);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,
