@@ -349,4 +349,13 @@ Path qualify_xml_names(const Path &package, const std::string &pin,
        "Detached local evidence on pugixml 1.16 for selected element and attribute names, "
        "including empty names for tested unnamed nodes. Ordinary XPath scope is NUL-free."});
 }
+
+Path qualify_xml_paths(const Path &package, const std::string &pin,
+                        const Path &registry, const std::string &registry_pin) {
+  return qualify_xml_reader(package, pin, registry, registry_pin,
+      {"xml_paths", "x07", "xml-paths", "", "", "", "", "",
+       {{"xml_names", "x05", "attribute_names_sibling"}, {"xml_text", "x06", "text_sibling"}}, 0,
+       "Detached local evidence on pugixml 1.16 for absolute element paths in document order. "
+       "Ordinary XPath scope is NUL-free and selects elements. Direct probes record other node types."});
+}
 } // namespace v5

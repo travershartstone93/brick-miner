@@ -99,6 +99,8 @@ miner::Path qualify_xml_text(const miner::Path &package, const std::string &pin,
                               const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_xml_names(const miner::Path &package, const std::string &pin,
                                const miner::Path &registry, const std::string &registry_pin);
+miner::Path qualify_xml_paths(const miner::Path &package, const std::string &pin,
+                               const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_text_column(const miner::Path &package, const std::string &pin,
                                  const miner::Path &registry,
                                  const std::string &registry_pin);

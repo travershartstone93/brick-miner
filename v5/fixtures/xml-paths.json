@@ -1,0 +1,26 @@
+{
+  "binding":{"component_id":"x07","binding_id":"xml_paths","from":"in:application/xml","to":"strings"},
+  "cases":[
+    {"name":"archived-example","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["/root/a","/root/a"]},
+    {"name":"reversed-union-document-order","xpath":"/root/b | /root/a","input":"<root><a/><b/><a/></root>","expected":["/root/a","/root/b","/root/a"]},
+    {"name":"same-names-in-two-branches","xpath":"/root/right/item | /root/left/item","input":"<root><left><item/><item/></left><right><item/></right></root>","expected":["/root/left/item","/root/left/item","/root/right/item"]},
+    {"name":"qualified-ancestor-and-leaf","xpath":"//*[local-name()='leaf']","input":"<root xmlns:p=\"urn:v5\"><p:branch><p:leaf/></p:branch><leaf/></root>","expected":["/root/p:branch/p:leaf","/root/leaf"],"direct_only":true},
+    {"name":"attribute-only-refused","xpath":"/root/a/@x","input":"<root><a x=\"1\"/></root>","error":"invalid_argument","message":"Expected nodes"},
+    {"name":"attribute-mixed-with-element-refused","xpath":"/root/a | /root/a/@x","input":"<root><a x=\"1\"/></root>","error":"invalid_argument","message":"Expected nodes"},
+    {"name":"unnamed-text-and-cdata-paths","xpath":"/root/text()","input":"<root>first<a/><![CDATA[last]]></root>","expected":["/root/","/root/"],"direct_only":true},
+    {"name":"no-match","xpath":"/root/absent","input":"<root><a/></root>","expected":[]},
+    {"name":"selector-byte-after-nul","xpath":"/root/a\u0000[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["/root/a","/root/a"],"direct_only":true},
+    {"name":"missing-xml","xpath":"/root/a","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"unclosed-element","xpath":"/root/a","input":"<root><a>malformed</root>","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"empty-xml","xpath":"/root/a","input":"","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"malformed-xpath","xpath":"/root/a[","input":"<root><a/></root>","error":"xpath_exception"},
+    {"name":"scalar-xpath","xpath":"count(/root/a)","input":"<root><a/></root>","error":"xpath_exception","direct_only":true}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-xpath","parameters":{}},
+    {"name":"numeric-xpath","parameters":{"xpath":42}},
+    {"name":"wrong-field","parameters":{"selector":"/root/a"}}
+  ],
+  "text_sibling":{"name":"same-selection-element-text","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["first","next"]},
+  "attribute_names_sibling":{"name":"names-still-accept-attributes","xpath":"/root/a/@x","input":"<root><a x=\"1\"/></root>","expected":["x"]}
+}

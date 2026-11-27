@@ -1,0 +1,34 @@
+{
+  "description":"Read XML and return absolute paths for XPath-selected element nodes in document order.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"An XML file path and a text XPath expression selecting element nodes for ordinary path output.",
+    "semantic_output":"An ordered sequence of absolute slash-delimited element paths, including repeated paths.",
+    "parameters":{"xpath":"text"}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","XPath selection"],
+    "application":["XML inspection","structured document reporting"],
+    "construction_role":["file reader","node-path projection"],
+    "abstraction":["XML and XPath to ordered absolute paths"],
+    "implementation_form":["retained C++ using pugixml"],
+    "platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned pugixml runtime","Qt6Core headers for the shared unit"],
+    "resources":["Loads the complete document and sorts the selected node set. Resource scaling remains unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable document and a node-set XPath selecting elements for the ordinary scope. The XPath strings in that scope contain no NUL bytes.","evidence":["source.json","original/providers/structure.hpp"]},
+    "postconditions":{"status":"observed","detail":"Selected element paths included each ancestor name, started with a slash, and followed document order. Same-named siblings produced equal paths without positional qualifiers.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The direct cases preserved lexical namespace prefixes, returned a trailing slash for selected text and CDATA under the tested root, and stopped evaluating a selector at an embedded NUL.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"The direct reader preserved the input file tree. Missing, empty and malformed XML, invalid or scalar XPath, and selected attributes caused errors. The emitted programs preserved both destination states on their tested read failures.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"A selector with no matches yielded an empty sequence. The tested repeated paths remained repeated.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General guarantees outside the tested selectors and XML documents remain unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"Pinned fixtures establish bounded executable evidence.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"A call loads one XML document locally and retains no reader object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the file path and selector while returning an owned string vector.","evidence":["original/providers/structure.hpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads with external file changes remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The archived declaration and element-selection example identify the retained absolute path projection.","evidence":["source.json","spec.json"]},
+    "specification_question":{"status":"declared","detail":"Should the report list the absolute paths of the XPath-selected elements in document order?","evidence":["spec.json","integration.json"]}
+  }
+}
