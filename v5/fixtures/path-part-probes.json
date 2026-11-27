@@ -1,0 +1,12 @@
+{
+  "schema":"unllm.path-part-probes/1",
+  "cases":[
+    {"name":"archived-example","records":["dir/../log/a.tar.gz","f","dir/b.log"],
+      "extensions":[".gz","",".log"],"filename_stems":["a.tar","f","b"]},
+    {"name":"dot-and-empty-boundaries","records":["",".","..","/","dir/","dir/.hidden","dir/file.","dir/a..b"],
+      "extensions":["","","","","","",".",".b"],"filename_stems":["",".","..","","",".hidden","file","a."]},
+    {"name":"case-spelling-and-repetition","records":["猫/.env.local","d/a.TXT","d/a.txt","d/a.TXT","d/ with space .zip","d/file\\name.log"],
+      "extensions":[".local",".TXT",".txt",".TXT",".zip",".log"],"filename_stems":[".env","a","a","a"," with space ","file\\name"]},
+    {"name":"empty-sequence","records":[],"extensions":[],"filename_stems":[]}
+  ]
+}

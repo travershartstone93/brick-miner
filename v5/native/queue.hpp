@@ -9,10 +9,13 @@ struct Job {
 };
 std::vector<Job> pilot_jobs(const J &registry);
 J environment_pins();
+J plan_backfill(const J &registry, const Path &package, const std::string &pin);
+std::vector<Job> backfill_jobs(const J &batch);
+void qualify_batch_member(const J &batch, const std::string &name, const Path &out);
 J worker_step(const std::string &name, const Path &work, const Path &out);
 Result launch(const Job &job, const Path &work, const Path &out,
               const J &limits);
-void initialize_queue(const Path &work);
+void initialize_queue(const Path &work, const J &batch = J{});
 void check_queue_space(const Path &work, const J &limits);
 J queue_status(const Path &work);
 void advance(const Path &work, unsigned max_steps);

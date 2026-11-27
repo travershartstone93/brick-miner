@@ -196,6 +196,13 @@ J registry_config() {
           "invalid queue limit " + std::string(k));
   return r;
 }
+
+J queue_pins(const J &batch) {
+  auto pins = environment_pins();
+  if (!batch.isNull())
+    pins["batch_sha256"] = sha(dump(batch));
+  return pins;
+}
 } // namespace
 void check_queue_space(const Path &work, const J &limits) {
   check_corpus(work);
@@ -210,15 +217,19 @@ void check_queue_space(const Path &work, const J &limits) {
   check(used < budget && fs::space(work).available >= reserve + budget - used,
         "insufficient corpus capacity or run disk budget");
 }
-void initialize_queue(const Path &work) {
+void initialize_queue(const Path &work, const J &batch) {
   check_corpus(work);
   auto registry = registry_config();
-  auto jobs = pilot_jobs(registry);
-  auto pins = environment_pins();
+  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
+  auto pins = queue_pins(batch);
   auto identity = sha(dump(pins));
   auto limits = registry["queue_policy"]["limits"];
   check_queue_space(work, limits);
   fs::create_directory(work / "attempts");
+  if (!batch.isNull()) {
+    write(work / "batch.json", batch);
+    sync_path(work / "batch.json");
+  }
   {
     Database db(work / ".initializing.sqlite");
     db.script(schema);
@@ -230,7 +241,8 @@ void initialize_queue(const Path &work) {
              {"cancelled", "0"}})
       db.insert("INSERT INTO config VALUES(?,?)", {key, value});
     for (const auto &s : registry["sources"]) {
-      auto ok = s["approval"] == "local-pilot" && s.isMember("jobs");
+      auto ok = s["approval"] == "local-pilot" &&
+                (s.isMember("jobs") || (!batch.isNull() && s["id"] == batch["profile"]["source"]));
       db.insert(
           "INSERT INTO source VALUES(?,?,?)",
           {s["id"].asString(), ok ? "approved" : "pending approval",
@@ -263,12 +275,13 @@ void advance(const Path &work, unsigned max_steps) {
   check(setting(db, "schema") == "unllm.acquisition-ledger/1",
         "unknown ledger schema");
   check(setting(db, "cancelled") == "0", "queue cancelled");
-  auto pins = environment_pins();
+  const auto batch = fs::exists(work / "batch.json") ? load(work / "batch.json") : J{};
+  auto pins = queue_pins(batch);
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
   auto registry = registry_config(),
        limits = registry["queue_policy"]["limits"];
-  auto jobs = pilot_jobs(registry);
+  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
   recover(db, work, limits["max_attempts"].asUInt());
   for (unsigned i = 0; i < max_steps; ++i) {
     check(setting(db, "cancelled") == "0", "queue cancelled at checkpoint");
@@ -314,6 +327,10 @@ void advance(const Path &work, unsigned max_steps) {
       if (p.status == 0 && selected->name == "stage")
         check(sha(dump(environment_pins())) == setting(db, "config_hash"),
               "qualification inputs changed before staged publication");
+      if (p.status == 0 && !batch.isNull())
+        check(load(work / "batch.json") == batch &&
+                  sha(dump(queue_pins(batch))) == setting(db, "config_hash"),
+              "batch inputs changed before checkpoint publication");
     } catch (const std::exception &error) {
       failed(db, row, "failed", "worker setup or publication check",
              error.what());
@@ -363,6 +380,8 @@ J queue_status(const Path &work) {
                         {"sources", object()},
                         {"jobs", array()},
                         {"stream_service", object()}});
+  if (fs::exists(work / "batch.json"))
+    status["batch"] = load(work / "batch.json")["inventory"];
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -372,13 +391,16 @@ J queue_status(const Path &work) {
   for (const auto &r :
        db.query("SELECT name,id,source,stream,state,attempts,receipt FROM job "
                 "ORDER BY rowid")) {
-    status["jobs"].append(object({{"name", r[0]},
+    auto job = object({{"name", r[0]},
                                   {"id", r[1]},
                                   {"source", r[2]},
                                   {"stream", r[3]},
                                   {"state", r[4]},
                                   {"attempts", std::stoi(r[5])},
-                                  {"receipt_sha256", r[6]}}));
+                                  {"receipt_sha256", r[6]}});
+    if (r[0].starts_with("qualify-") && r[4] == "done")
+      job["qualification"] = load(work / r[0] / "result.json");
+    status["jobs"].append(job);
     if (r[0] == "stage" && r[4] == "done")
       status["manifest_sha256"] =
           load(work / "stage/checkpoint.json")["manifest_sha256"];

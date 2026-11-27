@@ -210,7 +210,27 @@ J environment_pins() {
 }
 J worker_step(const std::string &name, const Path &work, const Path &out) {
   const auto start = std::chrono::steady_clock::now();
-  if (name == "inventory")
+  if (name.starts_with("qualify-")) {
+    const auto batch = load(work / "batch.json");
+    check(batch["candidates"].isMember(name), "Unscheduled batch worker");
+    try {
+      qualify_batch_member(batch, name, out);
+    } catch (const std::exception &e) {
+      // The queue can commit diagnostic evidence and try the next binding.
+      // A failure after sealing must be recovered as a worker failure.
+      check(!fs::exists(out / "stage"), e.what());
+      auto result = object({{"binding", batch["candidates"][name]["record"]["key"]},
+                            {"origin", "retained"}, {"disposition", "pending"},
+                            {"control", batch["candidates"][name]["control"]},
+                            {"reason", std::string(e.what()).substr(0, 8192)}});
+      const auto scratch = out / ".test-programs";
+      if (fs::is_directory(scratch)) {
+        result["program_sha256"] = tree_hashes(scratch);
+        fs::remove_all(scratch);
+      }
+      write(out / "result.json", result);
+    }
+  } else if (name == "inventory")
     inventory(out);
   else if (name == "extract-xxhash")
     extract_xxhash(out);
@@ -348,9 +368,15 @@ Result launch(const Job &job, const Path &work, const Path &out,
     append(cmd, {"--ro-bind", tantivy_reference() / name,
                  Path("/opt/brick-reference") / name});
   // Only dependencies committed by the parent enter the worker namespace.
-  for (const auto &stage : pilot_jobs(load(v5_root() / "sources.json")))
-    if (stage.name != job.name && fs::exists(work / stage.name))
-      ro(work / stage.name);
+  if (job.name.starts_with("qualify-")) {
+    const auto batch = load(work / "batch.json");
+    ro(work / "batch.json");
+    ro(batch["parent"].asString());
+  } else {
+    for (const auto &stage : pilot_jobs(load(v5_root() / "sources.json")))
+      if (stage.name != job.name && fs::exists(work / stage.name))
+        ro(work / stage.name);
+  }
   append(cmd, {"--ro-bind", fs::canonical("/proc/self/exe"),
                "/opt/brick-worker", "--bind", out, out, "--chdir", out,
                "/opt/brick-worker", "--worker", job.name, work, out});

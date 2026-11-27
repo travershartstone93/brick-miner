@@ -1619,6 +1619,21 @@
       "approval":"local-pilot","approval_reference":"Existing project-owned provider and MIT license at the pinned revision. No external acquisition."
     }
   ],
+  "qualification_batches": {
+    "path-parts": {
+      "source": "retained-recursive-files",
+      "member": "headers/path_ops.hpp",
+      "probe_schema": "unllm.path-part-probes/1",
+      "probes": "fixtures/path-part-probes.json",
+      "client": "fixtures/path-part-client.cpp",
+      "rules": ["filename_stems", "extensions"],
+      "control": {"binding": "extensions", "rule": "filename_stems"},
+      "reconciliation": {
+        "path": "v5-active-binding-review-XXh9aJg9/report.json",
+        "sha256": "2bc0510cb1078c1a4dbec3a5308e1f459fbc0dcce46f9290817b47cf29b7325f"
+      }
+    }
+  },
   "jobs": [
     {
       "source": "retained-nested-lists",
