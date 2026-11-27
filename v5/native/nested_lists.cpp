@@ -307,9 +307,10 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
       check(expected_collection(test, id == "named_sets") == test["expected"],
             "Independent JSON parser differs from frozen expected collections");
     const auto name = test["name"].asString();
-    auto observation = observe_json_file(exe, work / "direct" / name, test, false);
+    auto observation = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
     if (named)
-      check(observation == observe_json_file(exe, work / "direct-repeat" / name, test, false),
+      check(observation == observe_json_file(exe, work / "direct-repeat" / name, test,
+                                             JsonFileProbe::direct_reader),
             "Inconsistent object reader observation for " + name);
     direct.append(observation);
   }

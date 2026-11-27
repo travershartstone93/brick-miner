@@ -1,0 +1,31 @@
+{
+  "description":"Write an ordered collection of ordered string groups as one nested JSON array.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"An ordered collection of string groups and a destination path.",
+    "semantic_output":"A JSON file containing the groups as arrays of text.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","nested JSON writers"],"application":["dependency waves","grouped reports"],
+    "construction_role":["file writer"],"abstraction":["ordered groups to nested JSON"],
+    "implementation_form":["retained C++ over Qt QSaveFile"],"platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned Qt6Core","pugixml headers for the shared source unit"],
+    "resources":["Builds the JSON document in memory before committing it. Memory and time scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a collection of string groups and a writable destination directory. The lossless text round-trip claim covers valid UTF-8.","evidence":["source.json","original/providers/structure.hpp"]},
+    "postconditions":{"status":"observed","detail":"The tested successful writes decoded to the expected nested structure in an independent JSON parser. Group and member order, duplicates and empty groups were preserved.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The direct invalid-byte fixture replaced the two malformed UTF-8 bytes with U+FFFD on the pinned Qt runtime. The tested valid text kept NUL, combining characters and escaped controls.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"Successful writes created or replaced the destination. Missing-parent, directory and file-size-limit faults left the verified file tree unchanged. The size-limit probes exercised absent and existing output files.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"A successful call left its input collection unchanged. An empty outer collection became a JSON array with zero groups.","evidence":["client.cpp","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No general proof of JSON round-trip equivalence, crash durability or resource bounds was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The independent parser and destination-state probes establish bounded observations.","evidence":[]},
+    "state_protocol":{"status":"declared","detail":"Construct the document, open QSaveFile, write the compact JSON and commit. The caller retains no writer object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the layers and path for one call. The resulting file is owned by the caller's filesystem context.","evidence":["client.cpp","original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent writers and concurrent filesystem changes remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The upstream registration routes layers to write_nested_lists. The qualified scheduler uses the same sink for its JSON dependency-wave route.","evidence":["source.json","integration.json","saved-use.json"]},
+    "specification_question":{"status":"declared","detail":"Should the destination preserve separate ordered groups as nested JSON arrays?","evidence":["spec.json","integration.json"]}
+  }
+}

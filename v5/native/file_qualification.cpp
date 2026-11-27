@@ -61,40 +61,52 @@ J complete_file_plan(const Path &bundle, const Path &out, const J &spec,
   return p;
 }
 J observe_json_file(const Path &exe, const Path &dir, const J &test,
-                    bool ordinary, bool existing) {
+                    JsonFileProbe probe, bool existing) {
+  const bool writes = probe != JsonFileProbe::direct_reader;
+  const auto fault = test["fault"].asString();
+  const std::string target = fault == "missing-parent" ? "missing/out" : "out";
   fs::create_directories(dir);
   if (test.isMember("input"))
     save(dir / "in", test["input"].asString());
-  if (existing)
-    save(dir / "out", "sentinel");
+  if (fault == "directory")
+    save(dir / "out/member", "untouched");
+  else if (existing)
+    save(dir / target, "sentinel");
   auto tree = tree_hashes(dir);
   auto argv = sandbox(exe, dir);
+  if (fault == "limit-8")
+    argv.insert(argv.end() - 1, {"/usr/bin/env", "--ignore-signal=XFSZ",
+                                "/usr/bin/prlimit", "--fsize=8:8", "--"});
   argv.push_back("in");
-  if (ordinary)
-    argv.push_back("out");
+  if (writes)
+    argv.push_back(target);
   const auto result = execute(argv, {.seconds = 8, .probe_limits = true});
   const auto name = test["name"].asString();
   const auto failed = test.isMember("error");
   check(result.status == (failed ? 1 : 0), "Unexpected JSON probe exit for " + name);
   J value, failure;
   if (!failed) {
-    const auto raw = ordinary ? bytes(dir / "out") : result.out;
+    const auto raw = writes ? bytes(dir / target) : result.out;
     value = parse(raw);
     check(value == test["expected"], "JSON probe value changed: " + name);
-    if (ordinary)
-      tree["out"] = sha(raw);
-  } else if (!ordinary) {
+    if (writes)
+      tree[target] = sha(raw);
+  } else if (probe != JsonFileProbe::emitted) {
     failure = parse(result.out);
     check(failure["type"] == test["error"] &&
               (!test.isMember("message") || failure["message"] == test["message"]),
           "Wrong JSON probe exception for " + name);
   }
   check(tree_hashes(dir) == tree, "Unexpected file effect: " + name);
+  check((fault != "missing-parent" || !fs::exists(dir / "missing")) &&
+            (fault != "directory" || fs::is_directory(dir / target)),
+        "Unexpected destination directory effect: " + name);
+  const auto before = fault == "directory" ? "directory" : existing ? "existing" : "absent";
   return object({{"case", name}, {"input_sha256", tree["in"]},
                  {"exit", result.status}, {"value", value},
                  {"direct_exception", failure},
-                 {"destination_before", ordinary ? J(existing ? "existing" : "absent") : J()},
-                 {"destination_after_sha256", tree["out"]}});
+                 {"destination_before", writes ? J(before) : J()},
+                 {"destination_after_sha256", tree[target]}});
 }
 
 J emit_json_file_suite(const Path &work, const Path &catalog, const std::string &name,
@@ -105,9 +117,10 @@ J emit_json_file_suite(const Path &work, const Path &catalog, const std::string 
   auto cases = array();
   for (const auto &test : tests)
     for (const bool existing : {false, true})
-      cases.append(observe_json_file(exe, dir / test["name"].asString() /
-                                           (existing ? "existing" : "absent"),
-                                    test, true, existing));
+      if (!existing || test.get("both_destinations", true).asBool())
+        cases.append(observe_json_file(exe, dir / test["name"].asString() /
+                                             (existing ? "existing" : "absent"),
+                                      test, JsonFileProbe::emitted, existing));
   return object({{"chain", chain}, {"program_sha256", digest(exe)},
                  {"emission_sha256", digest(dir / "component.hpp")}, {"cases", cases}});
 }

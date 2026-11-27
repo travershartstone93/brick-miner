@@ -90,8 +90,8 @@ J direct_schedule(const Path &stage, const Path &work, const Path &exe, const J 
         ? object({{"expected", test["expected"]}}) : failure(test["message"].asString());
     check(ready_wave_reference(graph) == expected,
           "Independent readiness scan disagrees with " + name);
-    const auto first = observe_json_file(exe, work / "direct" / name, test, false);
-    check(first == observe_json_file(exe, work / "direct-repeat" / name, test, false),
+    const auto first = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
+    check(first == observe_json_file(exe, work / "direct-repeat" / name, test, JsonFileProbe::direct_reader),
           "Schedule did not reproduce " + name);
     direct.append(first);
   }

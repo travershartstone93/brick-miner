@@ -1,0 +1,21 @@
+{
+  "binding":{"component_id":"j85","binding_id":"write_nested_lists","from":"layers","to":"out:application/json"},
+  "cases":[
+    {"name":"archived-round-trip","input":"[[\"four\", \"\\u00c5\", \"four\"], [], [\"one\"]]","expected":[["four","Å","four"],[],["one"]]},
+    {"name":"empty-outer","input":"[]","expected":[]},
+    {"name":"empty-groups","input":"[[],[],[\"\"],[]]","expected":[[],[],[""],[]]},
+    {"name":"duplicates-and-order","input":"[[\"z\",\"a\",\"z\"],[\"a\",\"\"],[\"z\",\"a\",\"z\"]]","expected":[["z","a","z"],["a",""],["z","a","z"]]},
+    {"name":"utf8-nul-and-escapes","input":"[[\"🚀\",\"é\",\"é\",\"a\\u0000b\",\"line\\nnext\",\" \\t \",\"quote\\\"slash\\\\\"],[]]","expected":[["🚀","é","é","a\u0000b","line\nnext"," \t ","quote\"slash\\"],[]]},
+    {"name":"invalid-utf8-replacement","input":"{\"bytes\":[[\"80\",\"ff\",\"610062\"]]}","expected":[["�","�","a\u0000b"]],"direct_only":true},
+    {"name":"missing-destination-parent","input":"[[\"text\"]]","fault":"missing-parent","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"directory-destination","input":"[[\"text\"]]","fault":"directory","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"file-size-limit","input":"[[\"the complete JSON exceeds eight bytes\"]]","fault":"limit-8","error":"runtime_error","message":"JSON write failed"}
+  ],
+  "schedule":[
+    {"name":"two-ready-waves","input":"{\"fetch\":[],\"setup\":[],\"install\":[\"fetch\",\"setup\",\"fetch\"]}","expected":[["fetch","setup"],["install"]]},
+    {"name":"empty-graph","input":"{}","expected":[]},
+    {"name":"schedule-destination-limit","input":"{\"long-prerequisite-node\":[],\"final-output-node\":[\"long-prerequisite-node\"]}","fault":"limit-8","error":"runtime_error","message":"JSON write failed"},
+    {"name":"cycle-before-write","input":"{\"a\":[\"b\"],\"b\":[\"a\"],\"ready\":[]}","error":"invalid_argument","message":"Dependency cycle"}
+  ],
+  "sibling":{"name":"named-list-sibling","input":"{\"z\":[\"z\",\"z\"],\"a\":[]}","expected":{"z":["z","z"],"a":[]}}
+}

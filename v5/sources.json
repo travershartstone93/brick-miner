@@ -1621,6 +1621,19 @@
   ],
   "jobs": [
     {
+      "source":"retained-nested-lists","route":"direct","target":"write_nested_lists",
+      "callable":"bricks::save_groups","tests":"v5/fixtures/write-nested-lists.json","stream":"foundational",
+      "approval_reference":"Local H1b requalification of the j85 layers-to-JSON writer from the approved retained structure archive.",
+      "priority":{"path":"v5-active-binding-review-XXAkNpye/report.json",
+                  "sha256":"2e6caa77cd8a09e03b054f6e2a6ddc02bf7c6212e51ac2e62d522a59809b27be"},
+      "registration":{"path":"experiments/boilerplate/component-trial/expanded/register.cpp",
+                      "sha256":"ef1d021fbe6b81b11d5179c18bec19295b01f5ee6157df1a6368bb951b841c02"},
+      "scheduler":{"manifest":"v5-schedule-XXn87VHp/stage/manifest.json",
+                   "sha256":"9a22b29f56b8f5126cd87cdbd3643046977868b4dc41111ef85d06f32e13f05e"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H085/run/calls/interpret/response.json",
+                              "sha256":"72ae55e1eabec775b5b4d9dea5d7e1562628ca47db966ce13a1dc897cb138305"}
+    },
+    {
       "source": "retained-text-column",
       "route": "direct",
       "target": "text_column",
@@ -3521,6 +3534,11 @@
         "binding_id": "text_column",
         "manifest": "v5-text-column-XXAGgXXp/stage/manifest.json",
         "sha256": "d47cc2bb50439805fdc18df46426587080ca2065dd90edad5f4908a97add5123"
+      },
+      {
+        "binding_id": "write_nested_lists",
+        "manifest": "v5-write-nested-lists-XXy1MTYl/stage/manifest.json",
+        "sha256": "ea444d243ad716761a96e2d01a337dd2e685dd3123fac5d350acd3ac02699972"
       }
     ]
   },
