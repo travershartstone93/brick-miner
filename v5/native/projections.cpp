@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "migration_reports.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <regex>
@@ -226,6 +227,76 @@ Lifecycle lifecycle(const Path &package, const J &c, const J &binding) {
   }
   return result;
 }
+const std::map<std::string, std::string> fact_queries{
+    {"Provider",
+     "SELECT capability,provider,level FROM provider ORDER BY 1,2"},
+    {"Port", "SELECT provider,input,output FROM port ORDER BY 1"},
+    {"LifecycleStep",
+     "SELECT * FROM lifecycle ORDER BY provider,trace,step"},
+    {"ComponentInput",
+     "SELECT * FROM component_input ORDER BY provider,event"},
+    {"SemanticPort",
+     "SELECT "
+     "provider,binding,direction,COALESCE(role,'__absent'),role_status,"
+     "COALESCE(unit,'__absent'),unit_status,COALESCE(cardinality,'__"
+     "absent'),cardinality_status FROM semantic_port ORDER BY "
+     "provider,binding,direction"},
+    {"ClassBinding", "SELECT provider,type,header,level FROM "
+                     "class_binding ORDER BY provider"},
+    {"ClassMethod",
+     "SELECT * FROM class_method ORDER BY provider,operation"},
+    {"ClassValue",
+     "SELECT * FROM class_value_type ORDER BY provider,name"},
+    {"Property",
+     "SELECT provider,name,status FROM property ORDER BY 1,2"}};
+
+std::string fact_bytes(Database &db, const std::string &query) {
+  std::string rows;
+  for (const auto &row : db.query(query))
+    rows += join(row, "\t") + "\n";
+  return rows;
+}
+
+J logical_projection(Database &db, const Path &deduced) {
+  J logical = object();
+  for (const auto &[name, sql] : std::map<std::string, std::string>{
+           {"TestedTransform",
+            "SELECT DISTINCT capability,input,output FROM provider JOIN port "
+            "USING(provider) WHERE level='ordinary-emission-tested'"},
+           {"MeasuredOutput",
+            "SELECT s.provider,binding,role,unit,cardinality FROM "
+            "semantic_port s JOIN provider p USING(provider) WHERE "
+            "direction='output' AND level='ordinary-emission-tested' AND "
+            "role_status='observed' AND unit_status='observed' AND "
+            "cardinality_status='observed'"},
+           {"Observed",
+            "SELECT DISTINCT capability,name FROM provider JOIN property "
+            "USING(provider) WHERE status='observed'"},
+           {"TestedMethod",
+            "SELECT provider,operation,name FROM class_binding JOIN "
+            "class_method USING(provider) JOIN class_value_type "
+            "USING(provider) WHERE level='ordinary-header-tested'"},
+           {"ObservedEvent",
+            "SELECT DISTINCT capability,event,response FROM provider JOIN "
+            "lifecycle USING(provider) JOIN property USING(provider) WHERE "
+            "name='state_protocol' AND status='observed' AND EXISTS(SELECT 1 "
+            "FROM component_input i WHERE i.provider=provider.provider AND "
+            "i.event=lifecycle.event)"}}) {
+    std::istringstream input(bytes(deduced / (name + ".csv")));
+    Strings derived, expected;
+    std::string line;
+    while (std::getline(input, line))
+      derived.push_back(line);
+    for (const auto &row : db.query(sql))
+      expected.push_back(join(row, "\t"));
+    std::sort(derived.begin(), derived.end());
+    std::sort(expected.begin(), expected.end());
+    check(derived == expected, "Soufflé and SQLite disagree on " + name);
+    logical[name] = string_array(expected);
+  }
+  return logical;
+}
+
 void project(const Path &package, const Path &scratch, const J &contracts,
              const J &bindings, const J &classes, const J &ports) {
   Database db(package / "contracts.sqlite");
@@ -339,72 +410,12 @@ void project(const Path &package, const Path &scratch, const J &contracts,
   db.script("COMMIT");
   search.script("COMMIT");
   auto facts = package / "facts", deduced = package / "deduced";
-  for (const auto &[name, query] : std::map<std::string, std::string>{
-           {"Provider",
-            "SELECT capability,provider,level FROM provider ORDER BY 1,2"},
-           {"Port", "SELECT provider,input,output FROM port ORDER BY 1"},
-           {"LifecycleStep",
-            "SELECT * FROM lifecycle ORDER BY provider,trace,step"},
-           {"ComponentInput",
-            "SELECT * FROM component_input ORDER BY provider,event"},
-           {"SemanticPort",
-            "SELECT "
-            "provider,binding,direction,COALESCE(role,'__absent'),role_status,"
-            "COALESCE(unit,'__absent'),unit_status,COALESCE(cardinality,'__"
-            "absent'),cardinality_status FROM semantic_port ORDER BY "
-            "provider,binding,direction"},
-           {"ClassBinding", "SELECT provider,type,header,level FROM "
-                            "class_binding ORDER BY provider"},
-           {"ClassMethod",
-            "SELECT * FROM class_method ORDER BY provider,operation"},
-           {"ClassValue",
-            "SELECT * FROM class_value_type ORDER BY provider,name"},
-           {"Property",
-            "SELECT provider,name,status FROM property ORDER BY 1,2"}}) {
-    std::string rows;
-    for (const auto &row : db.query(query))
-      rows += join(row, "\t") + "\n";
-    save(facts / (name + ".facts"), rows);
-  }
+  for (const auto &[name, query] : fact_queries)
+    save(facts / (name + ".facts"), fact_bytes(db, query));
   fs::create_directories(deduced);
   run({main_repo / ".deps/bin/souffle", "-F", facts, "-D", deduced,
        package / "facts.dl"});
-  J logical = object();
-  for (const auto &[name, sql] : std::map<std::string, std::string>{
-           {"TestedTransform",
-            "SELECT DISTINCT capability,input,output FROM provider JOIN port "
-            "USING(provider) WHERE level='ordinary-emission-tested'"},
-           {"MeasuredOutput",
-            "SELECT s.provider,binding,role,unit,cardinality FROM "
-            "semantic_port s JOIN provider p USING(provider) WHERE "
-            "direction='output' AND level='ordinary-emission-tested' AND "
-            "role_status='observed' AND unit_status='observed' AND "
-            "cardinality_status='observed'"},
-           {"Observed",
-            "SELECT DISTINCT capability,name FROM provider JOIN property "
-            "USING(provider) WHERE status='observed'"},
-           {"TestedMethod",
-            "SELECT provider,operation,name FROM class_binding JOIN "
-            "class_method USING(provider) JOIN class_value_type "
-            "USING(provider) WHERE level='ordinary-header-tested'"},
-           {"ObservedEvent",
-            "SELECT DISTINCT capability,event,response FROM provider JOIN "
-            "lifecycle USING(provider) JOIN property USING(provider) WHERE "
-            "name='state_protocol' AND status='observed' AND EXISTS(SELECT 1 "
-            "FROM component_input i WHERE i.provider=provider.provider AND "
-            "i.event=lifecycle.event)"}}) {
-    std::istringstream input(bytes(deduced / (name + ".csv")));
-    Strings derived, expected;
-    std::string line;
-    while (std::getline(input, line))
-      derived.push_back(line);
-    for (const auto &row : db.query(sql))
-      expected.push_back(join(row, "\t"));
-    std::sort(derived.begin(), derived.end());
-    std::sort(expected.begin(), expected.end());
-    check(derived == expected, "Soufflé and SQLite disagree on " + name);
-    logical[name] = string_array(expected);
-  }
+  const auto logical = logical_projection(db, deduced);
   auto rust = tantivy_reference(),
        reader = probe_program(scratch / "tantivy-query");
   run({"env", "-u", "HOME", rust / "unllm_index", pack, "--threads", "1",
@@ -776,5 +787,120 @@ J verify(const Path &package, const std::string &expected) {
     verify_semantic_index(db, ports);
   }
   return ids;
+}
+
+J review_projected_contracts(const Path &package, const Path &work) {
+  const auto pack = package / "packs/brickcontracts";
+  const auto index = pack / "tantivy", shard = pack / "shard-000.sqlite";
+  const auto rules = package / "facts.dl", facts = package / "facts";
+  const auto cross = load(package / "cross-check.json");
+  Database db(package / "contracts.sqlite", true), search(shard, true);
+  for (const auto &[name, query] : fact_queries)
+    check(bytes(facts / (name + ".facts")) == fact_bytes(db, query),
+          "Soufflé input differs from SQLite: " + name);
+  const auto deduced = work / "deduced";
+  const auto souffle = main_repo / ".deps/bin/souffle";
+  fs::create_directory(deduced);
+  run({souffle, "-F", facts, "-D", deduced, rules});
+  const auto logical = logical_projection(db, deduced);
+  check(logical == cross["logical"] &&
+            logical == logical_projection(db, package / "deduced"),
+        "Stored logic results differ from the fresh Soufflé run");
+
+  const auto library = tantivy_reference() / "libunllm_search.a";
+  const auto library_pin = digest(library);
+  check(library_pin == cross["query_library"].asString(),
+        "Tantivy reader library differs from stage");
+  const auto reader = work / "tantivy-query";
+  const auto reader_source = v5_root() / "fixtures/tantivy-query.cpp";
+  run({"c++", "-std=c++17", reader_source, library, "-ldl", "-lpthread", "-lm", "-o", reader});
+  const auto reader_pin = digest(reader);
+  const auto rows = load(package / "contracts.json");
+  const auto classes = load(package / "class-contracts.json");
+  const auto bindings = load(package / "bundle/providers/contracts.json")["providers"];
+  const auto count = rows.size() + classes.size();
+  const auto docs = search.query("SELECT doc_id,title,url,author,license FROM docs ORDER BY doc_id");
+  const auto passages = search.query(
+      "SELECT pid,doc_id,role,section,ord,text FROM passages ORDER BY pid");
+  Json::UInt64 indexed = 0;
+  const auto meta = load(index / "meta.json");
+  for (const auto &segment : meta["segments"]) {
+    const auto maximum = segment["max_doc"].asUInt64();
+    const auto deleted = segment["deletes"].get("num_deleted_docs", 0).asUInt64();
+    check(deleted <= maximum, "Invalid Tantivy segment document count");
+    indexed += maximum - deleted;
+  }
+  check(docs.size() == count && passages.size() == count && indexed == count,
+        "Lexical index does not cover the exact contract count");
+
+  auto entries = array();
+  const auto add_entry = [&](const J &contract, bool klass) {
+    const auto document = entries.size();
+    const auto pid = std::to_string(document + 1);
+    const auto provider = contract["provider_id"].asString();
+    const auto capability = contract.get("capability_id", provider).asString();
+    const auto level = contract["qualification"]["level"].asString();
+    const auto hash = sha(dump(contract));
+    const auto &iface = contract["interface"];
+    const auto description = contract["description"].asString();
+    check(level == (klass ? "ordinary-header-tested" : "ordinary-emission-tested") &&
+              !contract["fingerprint"]["observations_sha256"].asString().empty() &&
+              !contract["fingerprint"]["suite_sha256"].asString().empty() &&
+              !contract["property_signature"].empty(),
+          "Missing staged qualification or property assessment: " + provider);
+    Rows properties;
+    for (const auto &name : contract["claims"].getMemberNames())
+      properties.push_back({name, contract["claims"][name]["status"].asString(),
+                             contract["claims"][name]["detail"].asString()});
+    check(db.query("SELECT name,status,detail FROM property WHERE provider=? ORDER BY name",
+                   {provider}) == properties,
+          "Structured properties differ from contract: " + provider);
+    check(docs[document] == Strings{pid, capability, contract["source"]["id"].asString(),
+                                    "brick-miner", contract["facets"]["license"][0].asString()},
+          "Lexical document differs from contract: " + provider);
+    const auto &passage = passages[document];
+    check(Strings(passage.begin(), passage.begin() + 5) ==
+              Strings{pid, pid, "contract", "behavior", "0"} &&
+              passage[5].starts_with(join({description, iface["semantic_input"].asString(),
+                                            iface["semantic_output"].asString()}, " ")) &&
+              run({reader, index, capability, pid}) == pid + "\n",
+          "Lexical passage is not retrievable for contract: " + provider);
+    auto entry = object({{"provider_id", provider}, {"capability_id", capability},
+                         {"contract_sha256", hash}, {"qualification", contract["qualification"]},
+                         {"fingerprint", contract["fingerprint"]}, {"lexical_pid", document + 1},
+                         {"kind", klass ? "library-class" : "row"}});
+    if (klass) {
+      entry["class"] = object({{"type", iface["type"]}, {"header", iface["header"]}});
+    } else {
+      const auto input = iface["structural_input"].asString(),
+                 output = iface["structural_output"].asString();
+      const auto raw = select_binding(bindings, capability, provider, input, output);
+      check(db.query("SELECT capability,contract_hash,family,level FROM provider WHERE provider=?",
+                     {provider}) == Rows{{capability, hash, contract["primary_family"].asString(), level}} &&
+                db.query("SELECT input,output,semantic_input,semantic_output FROM port WHERE provider=?",
+                         {provider}) == Rows{{input, output, iface["semantic_input"].asString(),
+                                               iface["semantic_output"].asString()}},
+            "Structured binding differs from contract: " + provider);
+      auto binding = file_binding_identity(raw, package / "bundle");
+      binding.removeMember("contract_sha256");
+      binding.removeMember("qualification");
+      entry["binding"] = binding;
+    }
+    entries.append(entry);
+  };
+  for (const auto &contract : rows)
+    add_entry(contract, false);
+  for (const auto &contract : classes)
+    add_entry(contract, true);
+
+  fs::remove(reader);
+  return object({{"entries", entries}, {"souffle_relations", logical},
+                 {"pins", object({{"lexical_shard_sha256", digest(shard)},
+                                   {"tantivy_meta_sha256", digest(index / "meta.json")},
+                                   {"tantivy_reader_sha256", reader_pin},
+                                   {"tantivy_library_sha256", library_pin},
+                                   {"contracts_sqlite_sha256", digest(package / "contracts.sqlite")},
+                                   {"souffle_sha256", digest(souffle)},
+                                   {"rule_sha256", digest(rules)}})}});
 }
 } // namespace v5

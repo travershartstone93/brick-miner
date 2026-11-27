@@ -181,6 +181,9 @@ miner::Path qualify_object_keys(const miner::Path &package, const std::string &p
 miner::J reconcile_active_bindings(const miner::Path &package, const std::string &pin,
                                   const miner::Path &registry,
                                   const std::string &registry_pin);
+miner::Path review_staged_bindings(const miner::Path &package, const std::string &pin,
+                                   const miner::Path &registry,
+                                   const std::string &registry_pin);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,

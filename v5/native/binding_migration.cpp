@@ -259,4 +259,77 @@ J reconcile_active_bindings(const Path &package, const std::string &pin,
                            "regular stage and explicitly reviewed detached evidence. Evidence is "
                            "limited to its recorded scope and parent. No activation."}});
 }
+
+Path review_staged_bindings(const Path &package, const std::string &pin,
+                            const Path &registry, const std::string &registry_pin) {
+  verify(package, pin);
+  const auto work = fresh_run("v5-staged-binding-preflight");
+  auto projections = review_projected_contracts(package, work);
+  const auto active = reconcile_active_bindings(package, pin, registry, registry_pin);
+
+  std::map<std::string, Json::ArrayIndex> positions;
+  auto &entries = projections["entries"];
+  for (Json::ArrayIndex i = 0; i < entries.size(); ++i) {
+    auto &entry = entries[i];
+    if (entry["kind"] == "library-class") {
+      entry["scope"] = "regular-stage-class";
+      continue;
+    }
+    entry["scope"] = "regular-stage-only";
+    check(positions.emplace(entry["binding"]["logical_id"].asString(), i).second,
+          "Duplicate staged binding identity");
+  }
+
+  auto dispositions = array();
+  auto counts = object({{"regular-stage-active", 0}, {"detached-evidence-only", 0},
+                        {"earlier-parent-evidence", 0}, {"pending-qualification", 0}});
+  for (const auto &row : active["active_bindings"]) {
+    const auto &binding = row["binding"];
+    const auto found = positions.find(binding["logical_id"].asString());
+    const auto &status = row["disposition"];
+    auto item = object({{"binding", binding}, {"ledger_revision", row["ledger_revision"]},
+                        {"source_disposition", status}, {"evidence", row["evidence"]}});
+    std::string verdict, reason;
+    if (status == "isolated-stage") {
+      check(found != positions.end(), "Qualified active binding is absent from candidate projections");
+      auto &entry = entries[found->second];
+      check(entry["binding"] == binding &&
+                entry["contract_sha256"] == row["evidence"]["contract_sha256"],
+            "Candidate projection points to a different binding revision or contract");
+      verdict = "regular-stage-active";
+      entry["scope"] = verdict;
+    } else {
+      check(found == positions.end(), "Excluded active binding appears in staged candidate projections");
+      if (status == current_scope) {
+        verdict = "detached-evidence-only";
+        reason = "Reviewed evidence exists as a detached overlay outside this package's synchronized views.";
+      } else if (status == earlier_scope) {
+        verdict = "earlier-parent-evidence";
+        reason = "Reviewed detached evidence is pinned to an earlier package.";
+      } else {
+        check(status == missing_scope, "Unknown active review disposition");
+        verdict = "pending-qualification";
+        reason = row["ledger_reason"].asString();
+      }
+    }
+    item["verdict"] = verdict;
+    if (!reason.empty())
+      item["exclusion_reason"] = reason;
+    counts[verdict] = counts[verdict].asUInt() + 1;
+    dispositions.append(item);
+  }
+
+  const auto fields = object({{"schema", "unllm.h1b-staged-review/1"},
+                              {"package_sha256", pin}, {"active_manifest_sha256", base_hash},
+                              {"registry_sha256", registry_pin},
+                              {"reconciliation_sha256", sha(dump(active))},
+                              {"active_counts", counts}, {"active_dispositions", dispositions},
+                              {"projections", projections}, {"activation_performed", false},
+                              {"scope", "Exact regular package and reconciled active row bindings. "
+                                        "Review preflight with detached evidence excluded."}});
+  write(work / ".receipt.json", fields);
+  const auto out = work / "receipt.json";
+  fs::rename(work / ".receipt.json", out);
+  return out;
+}
 } // namespace v5

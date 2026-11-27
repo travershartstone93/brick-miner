@@ -67,4 +67,5 @@ void integrate(const Path &extract, const Path &dest);
 void assemble(const Path &work, const Path &dest);
 void validate(const J &c, const J &schema);
 J verify(const Path &package, const std::string &hash);
+J review_projected_contracts(const Path &package, const Path &work);
 } // namespace v5
