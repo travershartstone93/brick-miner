@@ -9,7 +9,8 @@ struct Job {
 };
 std::vector<Job> pilot_jobs(const J &registry);
 J environment_pins();
-J plan_backfill(const J &registry, const Path &package, const std::string &pin);
+J plan_backfill(const J &registry, const Path &package, const std::string &pin,
+                const std::string &profile_id);
 std::vector<Job> backfill_jobs(const J &batch);
 void qualify_batch_member(const J &batch, const std::string &name, const Path &out);
 J worker_step(const std::string &name, const Path &work, const Path &out);

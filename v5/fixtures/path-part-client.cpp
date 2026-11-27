@@ -4,7 +4,8 @@
 #include <type_traits>
 
 using Records = std::vector<std::string>;
-static_assert(std::is_same_v<decltype(&BRICK_CALL), Records (*)(const Records &)>);
+static_assert(std::is_same_v<decltype(&BRICK_CALL), Records (*)(const Records &)> ||
+              std::is_same_v<decltype(&BRICK_CALL), Records (*)(Records)>);
 
 int main() {
   Json::Value cases;

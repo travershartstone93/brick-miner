@@ -220,7 +220,7 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
       // A failure after sealing must be recovered as a worker failure.
       check(!fs::exists(out / "stage"), e.what());
       auto result = object({{"binding", batch["candidates"][name]["record"]["key"]},
-                            {"origin", "retained"}, {"disposition", "pending"},
+                            {"origin", batch["candidates"][name]["origin"]}, {"disposition", "pending"},
                             {"control", batch["candidates"][name]["control"]},
                             {"reason", std::string(e.what()).substr(0, 8192)}});
       const auto scratch = out / ".test-programs";

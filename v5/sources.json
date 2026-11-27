@@ -1632,6 +1632,39 @@
         "path": "v5-active-binding-review-XXh9aJg9/report.json",
         "sha256": "2bc0510cb1078c1a4dbec3a5308e1f459fbc0dcce46f9290817b47cf29b7325f"
       }
+    },
+    "acquired-byte-sequences": {
+      "origin": "acquired",
+      "source": "gcc-libstdcxx",
+      "probe_schema": "unllm.byte-sequence-probes/1",
+      "probes": "fixtures/byte-sequence-probes.json",
+      "client": "fixtures/path-part-client.cpp",
+      "rules": ["reverse_record_bytes"],
+      "control": {"binding": "reverse_record_bytes", "rule": "unchanged_records"},
+      "acquired_rules": {
+        "reverse_record_bytes": {
+          "phase": "extract-api",
+          "symbol": "std::reverse",
+          "notices": ["COPYING.RUNTIME", "COPYING3", "stl_algo.txt"],
+          "primary_family": "algorithms",
+          "semantic_input": "Ordered sequence of byte strings.",
+          "facets": {
+            "technical_hierarchy": ["algorithms", "sequence transform"],
+            "application": ["record utilities"],
+            "abstraction": ["record collection"],
+            "implementation_form": ["invocation adapter"],
+            "dependencies": ["gcc15", "gcc15-libs"]
+          },
+          "claims": {
+            "preconditions": {"status": "declared", "detail": "A sequence of byte strings. Ordinary fixtures cover ASCII records without line separators whose reversals can be represented by the JSON writer.", "evidence": ["spec.json", "source.json"]},
+            "refinements": {"status": "observed", "detail": "Fixtures covered repeated and empty records, embedded NUL and changes in byte order. Output validity for arbitrary UTF-8 input is unknown.", "evidence": ["spec.json", "standalone.json"]},
+            "effects": {"status": "declared", "detail": "The callable transforms its value parameter. File effects belong to the surrounding reader and writer.", "evidence": ["source.json"]},
+            "ownership": {"status": "declared", "detail": "The callable takes and returns an owned sequence by value.", "evidence": ["client.cpp", "source.json"]},
+            "upstream_usage": {"status": "declared", "detail": "The acquired adapter invokes the approved public std::reverse interface on each record.", "evidence": ["source.json"]},
+            "specification_question": {"status": "declared", "detail": "Should the program reverse the bytes inside each record?", "evidence": ["spec.json"]}
+          }
+        }
+      }
     }
   },
   "jobs": [

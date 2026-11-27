@@ -468,6 +468,7 @@ void assemble(const Path &work, const Path &dest) {
                 {"activation", "pending main-project review"},
                 {"checkpoints", checkpoints},
                 {"human_time", "not measured for this replay"}}));
+  fs::copy_file(work / "extract-api/api.json", e / "api.json");
   for (auto [stage, f] : std::vector<std::pair<std::string, std::string>>{
            {"inventory", "inputs.json"},
            {"extract", "extraction.json"},

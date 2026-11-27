@@ -1,0 +1,16 @@
+{
+  "schema": "unllm.byte-sequence-probes/1",
+  "cases": [
+    {"name": "distinct-and-repeated-records", "records": ["abc", "09", "abc", "rotor"],
+      "reverse_record_bytes": ["cba", "90", "cba", "rotor"],
+      "unchanged_records": ["abc", "09", "abc", "rotor"]},
+    {"name": "empty-and-single-byte-records", "records": ["", "z", "", " x", "y "],
+      "reverse_record_bytes": ["", "z", "", "x ", " y"],
+      "unchanged_records": ["", "z", "", " x", "y "]},
+    {"name": "control-and-escaped-bytes", "records": ["a\u0000b", "x\ty", "q\\\""],
+      "reverse_record_bytes": ["b\u0000a", "y\tx", "\"\\q"],
+      "unchanged_records": ["a\u0000b", "x\ty", "q\\\""]},
+    {"name": "empty-sequence", "records": [],
+      "reverse_record_bytes": [], "unchanged_records": []}
+  ]
+}

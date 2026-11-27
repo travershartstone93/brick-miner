@@ -189,16 +189,18 @@ void extract(const Path &dest, const std::string &route) {
         raw = bytes(f);
     check(raw.find("reverse(_BidirectionalIterator __first") != raw.npos,
           "missing public reverse API");
-    save(dest / (api + ".hpp"),
-         replace(bytes(v5_root() / "fixtures/reverse.hpp.in"), "@symbol@",
-                 symbol));
+    const auto header = dest / (api + ".hpp");
+    save(header, replace(bytes(v5_root() / "fixtures/reverse.hpp.in"),
+                         "@symbol@", symbol));
     save(notices / "stl_algo.txt", raw.substr(0, raw.find("#ifndef")));
     fs::copy_file("/usr/share/licenses/gcc/RUNTIME.LIBRARY.EXCEPTION",
                   notices / "COPYING.RUNTIME");
     fs::copy_file("/usr/share/licenses/spdx/GPL-3.0-or-later.txt",
                   notices / "COPYING3");
     write(dest / "api.json",
-          object({{"symbol", symbol},
+          object({{"schema", "unllm.api-extraction/1"},
+                  {"source", gcc["id"]}, {"symbol", symbol},
+                  {"implementation_sha256", digest(header)},
                   {"template_sha256",
                    digest(v5_root() / "fixtures/reverse.hpp.in")}}));
     return;

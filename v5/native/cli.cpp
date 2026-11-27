@@ -6,7 +6,7 @@ using namespace v5;
 int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
-    std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--steps N] | resume DIR [--steps N] | status "
+    std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
   }
@@ -34,6 +34,12 @@ int main(int argc, char **argv) try {
   }
   check(cmd == "pilot" || cmd == "backfill" || cmd == "resume", "unknown command " + cmd);
   int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : 3;
+  std::string profile = "path-parts";
+  if (cmd == "backfill" && argc >= offset + 2 &&
+      std::string(argv[offset]) == "--profile") {
+    profile = argv[offset + 1];
+    offset += 2;
+  }
   check(argc == offset || argc == offset + 2, "invalid pilot options");
   unsigned steps = std::numeric_limits<unsigned>::max();
   if (argc > offset) {
@@ -51,7 +57,8 @@ int main(int argc, char **argv) try {
     std::cout << work.string() << std::endl;
     initialize_queue(work);
   } else if (cmd == "backfill") {
-    const auto batch = plan_backfill(load(v5_root() / "sources.json"), fs::canonical(argv[2]), argv[3]);
+    const auto batch = plan_backfill(load(v5_root() / "sources.json"),
+                                     fs::canonical(argv[2]), argv[3], profile);
     work = fresh_run("v5-backfill");
     std::cout << work.string() << std::endl;
     initialize_queue(work, batch);
