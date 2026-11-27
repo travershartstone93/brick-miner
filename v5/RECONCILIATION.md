@@ -2180,3 +2180,30 @@ reg=$(sha256sum v5/sources.json | cut -d ' ' -f1)
 The sealed manifest is `616209773211a95028ce6344e287efff1174704bc45a53826e43ab4d8afe9e88`. Its 1,390 pins verified. The live Tantivy, SQLite and Soufflé checks agreed on 22 rows and one class. Nineteen active rows are represented, 58 remain detached, and 28 remain pending. Native contract lookup returned exactly the four readers for the directory input. The earlier contracts, port rows and raw executable bundle matched the path batch. The 13.7-second first build and 9.6-second clean repeat matched every file outside the Tantivy index and all observed projection results. The previous path batch reproduced its frozen preflight, and language, capability-gap and XML-domain checks passed. Four retained qualifications entered the isolated stage. Distinct acquisitions and activations were zero. [Preflight](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXCZZULP/review.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXlgRK1M/stage/package/manifest.json)
 
 The next archive listing audit needs to account for TAR and ZIP rows that share a component and effect. The structured projection currently uses the component as its provider key. Compare the exact MIME bindings and their observed format handling before proposing a synchronized representation.
+
+### H1b archive listing identity audit
+
+The miner reverified four current-parent detached bindings. `x41` supplies all-member listings and `x42` supplies regular-file listings. Each has distinct TAR and ZIP logical IDs, raw binding digests, contract hashes and input ports. The four bindings represent two capabilities. All detached archives carry the same approved local source record, project notice and libarchive notices. The installed libarchive 3.8.11 library, headers and notices matched the recorded hashes, as did the cached package and signature bytes. The regular parent and cumulative directory stage both lack the archive source entry. [Audit receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD/audit.json) · [Verified bindings](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD/verified-bindings.json)
+
+The existing exact-binding trial reproduced receipt SHA-256 `5eb20f0a7e70bbb13dbd023d3e13db2248790d0498ee79350d7f513c4fb810dd` in a private filesystem overlay. SQLite and Soufflé resolved the same four effect and port pairs, and Tantivy preserved their individual identities. Each exact removal left the other three available. All three views rejected a swapped sibling contract digest. The component-only join produced four false routes. In disposable copies of the current stage's SQLite projection, adding either component's second MIME row failed the unique constraint in both `provider` and `port`. [Reproduced exact trial](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD/exact/receipt.json) · [Regular projection failures](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD/regular-collisions.json)
+
+The MIME in the binding key identifies the construction port. The ZIP-labelled bindings also enumerated a valid TAR through libarchive's content detection. The stored `a\b` and `a/b` ZIP spellings both produced `a/b` on the tested runtime. The staged scope describes libarchive-reported names and supplies no MIME-validation or raw-filename preservation guarantee. [Format and spelling evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD/format-observations.json)
+
+The agreed direction for the first opt-in successor is an additive `interfaces.qualified_bindings` view for these four rows. It preserves the component-keyed compatibility projection and the executable bundle. The manifest interface identifies the following version and files. [Existing exact-binding proof and commands](../../unllm-upgrade/docs/V5_HARNESS_INVENTORY.md#t8-archive-binding-identity-across-catalog-views)
+
+~~~json
+{
+  "version": "unllm.qualified-row-bindings/1",
+  "records": "qualified-bindings.json",
+  "review_registry": "evidence/qualified-bindings-registry.json",
+  "database": "contracts.sqlite",
+  "table": "binding",
+  "lexical_pack": "packs/qualified-bindings",
+  "facts": "binding-facts",
+  "rules": "binding-rules.dl"
+}
+~~~
+
+`qualified-bindings.json` uses the same schema ID with a `records` array. Each entry contains the existing exact binding `binding` record and package-relative `contract`, `source_registry` and `manifest` paths, plus `manifest_sha256`. The three files live under `evidence/retained-bindings/<logical_id>/`, with the original detached contract and registry bytes. The binding's `contract_sha256` hashes that original contract file. Contract evidence references are relative to its containing directory. The original registry pin must match the contract source field. The frozen review registry supplies the matching approved source entry missing from the regular parent. The complete original manifest and its file pins remain the evidence boundary.
+
+SQLite reuses the tested `binding` table shape with `logical_id` as primary key. The key and raw row use SHA-256 of sorted compact UTF-8 JSON without a final newline. Tantivy uses the tested document target `unllm:binding:<logical_id>/<binding_sha256>/<contract_sha256>/<effect>`. Soufflé reuses the logical-ID join over `Binding`, `Ports`, `Qualification` and `NamedEffect`. A consumer must join effect, input and output to the exact raw row, logical identity and contract hash before admission. Property checks read the canonical contract's `claims` and their pinned evidence. An unmatched opt-in lookup returns no candidate. Compatibility lookup has a separate entry point. The archive rows await admission through this new view. [Audit artifacts](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-archive-import-audit-H3IxhheD)
