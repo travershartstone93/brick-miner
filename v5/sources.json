@@ -1625,7 +1625,18 @@
       {"binding_id": "object_keys"},
       {"binding_id": "schedule"},
       {"binding_id": "reverse_groups"}
-    ]
+    ],
+    "xml-xpath-readers": {
+      "evidence_profile": "xml-xpath/1",
+      "runtime_job": "xml_attributes",
+      "writer_scope_job": "xml_paths",
+      "members": [
+        {"binding_id": "xml_names", "result_scope": "node_set"},
+        {"binding_id": "xml_text", "result_scope": "node_set"},
+        {"binding_id": "xml_paths", "result_scope": "element_nodes"},
+        {"binding_id": "xml_attributes", "result_scope": "node_set"}
+      ]
+    }
   },
   "reviewed_import_batches": {
     "trim-and-path-parts": [

@@ -470,12 +470,38 @@ Path prepare_qualified_batch(const Path &package, const std::string &pin,
   const auto registry_bytes = bytes(registry);
   check(sha(registry_bytes) == registry_pin, "Qualified batch review registry changed");
   const auto registrations = parse(registry_bytes);
-  const auto members = reviewed_import_members(registrations["qualified_review_batches"], selection);
+  const auto &batches = registrations["qualified_review_batches"];
+  const auto members = reviewed_import_members(batches, selection);
+  const auto &selection_record = batches[selection];
+  const auto profile = selection_record.isObject() ? selection_record["evidence_profile"] : J{};
+  check(profile.isNull() || profile == "xml-xpath/1", "Unknown qualified batch evidence profile");
+  const bool xpath = profile == "xml-xpath/1";
   const auto review = review_staged_bindings(package, pin, registry, registry_pin, regular);
   const auto ledger = load(review);
   check(ledger.isMember("qualified_projections"), "Qualified batch requires a reconciled opt-in stage");
   const auto schema = load(package / "contract.schema.json");
-  const auto raw_rows = load(package / "bundle/providers/contracts.json")["providers"];
+  const auto bundle = package / "bundle";
+  const auto definitions = load(bundle / "providers/contracts.json");
+  const auto &raw_rows = definitions["providers"];
+  const auto parameters = xpath ? object({{"xpath", "text"}}) : object();
+  const auto work = fresh_run("v5-qualified-batch-review"), out = work / "receipt.json";
+  J runtime, writer;
+  std::string runtime_info_pin;
+  if (xpath) {
+    const auto runtime_job = retained_binding_job(registry, selection_record["runtime_job"].asString(), registry_pin);
+    const auto writer_job = retained_binding_job(registry, selection_record["writer_scope_job"].asString(), registry_pin);
+    runtime = runtime_job["runtime"];
+    check(runtime_job["route"] == "direct" && writer_job["route"] == "direct" &&
+              runtime.isObject() && writer_job["writer"].isObject(),
+          "XPath review requires an approved runtime and companion writer scope");
+    const auto info = verified_runtime_package(work, runtime);
+    check(info.find("\npkgver = " + runtime["pkgver"].asString() + "\n") != std::string::npos &&
+              info.find("\nlicense = " + runtime["license"].asString() + "\n") != std::string::npos,
+          "XPath review runtime metadata differs from the signed package");
+    runtime_info_pin = sha(info);
+    const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
+    writer = review_scoped_json_writer(regular, regular_pin, writer_job["writer"]);
+  }
   auto candidates = array();
   std::set<std::string> selected;
   for (const auto &member : members) {
@@ -497,21 +523,36 @@ Path prepare_qualified_batch(const Path &package, const std::string &pin,
           "Qualified batch source approval differs from its evidence: " + name);
     check(std::count(raw_rows.begin(), raw_rows.end(), raw) == 1 &&
               raw["effect"].isString() && raw["effect"] == contract["capability_id"] &&
-              (raw["args"].isNull() || raw["args"] == array()) && !raw.isMember("when") &&
-              iface["parameters"] == object() && iface["structural_input"] == key["from"] &&
+              !raw.isMember("when") && iface["parameters"] == parameters && iface["structural_input"] == key["from"] &&
               iface["structural_output"] == key["to"] && iface["callable"] == input.binding["call"] &&
               contract["provider_id"] == key["component_id"] &&
               source["implementation_sha256"] == input.binding["header_sha256"],
-          "Qualified batch member differs from the approved parameter-free binding: " + name);
-    const auto integration = load(input.archive / "integration.json");
-    const auto &ordinary = integration["staged"];
-    const auto &chain = ordinary["chain"];
-    check(chain.isArray() && std::count(chain.begin(), chain.end(), J(name)) == 1 &&
-              ordinary["cases"].isArray() && !ordinary["cases"].empty() &&
-              !ordinary["program_sha256"].asString().empty(),
-          "Qualified batch lacks a pinned ordinary replay: " + name);
+          "Qualified batch member differs from the approved exact binding: " + name);
+    auto candidate = object({{"binding", input.binding}, {"evidence", input.evidence},
+        {"source_registry_sha256", source_pin}, {"preconditions", contract["claims"]["preconditions"]}});
+    J ordinary;
+    if (xpath) {
+      check(member.size() == 2 && member.isMember("result_scope") &&
+                raw["args"] == array({"xpath"}) && definitions["outcomes"][name]["parameters"] == parameters &&
+                key["from"] == "in:application/xml" && key["to"] == "strings" &&
+                contract["claims"]["preconditions"]["status"] == "declared" &&
+                source["header"] == "providers/structure.hpp",
+            "XPath selector differs from its declared ABI and input scope: " + name);
+      ordinary = review_xpath_matrix(bundle, input.archive, work / name, input.binding, raw, member,
+                                     approval, runtime, runtime_info_pin, writer);
+      candidate["selector_abi"] = object({{"raw_args", raw["args"]}, {"parameters", iface["parameters"]}});
+    } else {
+      check(raw["args"].isNull() || raw["args"] == array(), "Qualified batch requires empty raw arguments: " + name);
+      const auto staged = load(input.archive / "integration.json")["staged"];
+      check(staged["chain"].isArray() && std::count(staged["chain"].begin(), staged["chain"].end(), J(name)) == 1 &&
+                staged["cases"].isArray() && !staged["cases"].empty() &&
+                !staged["program_sha256"].asString().empty(),
+            "Qualified batch lacks a pinned ordinary replay: " + name);
+      ordinary = object({{"chain", staged["chain"]}, {"program_sha256", staged["program_sha256"]},
+                         {"case_count", staged["cases"].size()}});
+    }
     auto companions = array();
-    for (const auto &step : chain) {
+    for (const auto &step : ordinary["chain"]) {
       if (step == key["binding_id"])
         continue;
       const auto &dispositions = ledger["active_dispositions"];
@@ -522,17 +563,24 @@ Path prepare_qualified_batch(const Path &package, const std::string &pin,
       companions.append(object({{"binding", (*match)["binding"]["key"]}, {"verdict", (*match)["verdict"]},
                                 {"evidence", (*match)["evidence"]}}));
     }
-    candidates.append(object({{"binding", input.binding}, {"evidence", input.evidence},
-        {"source_registry_sha256", source_pin}, {"preconditions", contract["claims"]["preconditions"]},
-        {"ordinary", object({{"chain", chain}, {"program_sha256", ordinary["program_sha256"]},
-                             {"case_count", ordinary["cases"].size()}, {"companions", companions}})}}));
+    ordinary["companions"] = companions;
+    candidate["ordinary"] = ordinary;
+    candidates.append(candidate);
   }
-  const auto work = fresh_run("v5-qualified-batch-review"), out = work / "receipt.json";
-  write(work / ".receipt.json", object({{"schema", "unllm.qualified-batch-review/1"},
+  auto receipt = object({{"schema", "unllm.qualified-batch-review/1"},
       {"selection", selection}, {"package_sha256", pin}, {"registry_sha256", registry_pin},
       {"combined_review_sha256", digest(review)}, {"candidates", candidates},
       {"scope", "Verified detached evidence ready for exact-binding staging review. "
-                "Companion bindings carry their existing dispositions."}, {"activation_performed", false}}));
+                "Companion bindings carry their existing dispositions."}, {"activation_performed", false}});
+  if (xpath) {
+    receipt["evidence_profile"] = profile;
+    receipt["admission"] = "review-only";
+    receipt["runtime_sha256"] = runtime["sha256"];
+    receipt["writer_scope"] = writer;
+    receipt["scope"] = "Review-only evidence. Selector admission requires a consumer gate. "
+                       "Runtime refusals and successful boundary observations do not discharge input obligations.";
+  }
+  write(work / ".receipt.json", receipt);
   fs::rename(work / ".receipt.json", out);
   return out;
 }
@@ -675,10 +723,14 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
 Path stage_qualified_batch(const Path &parent, const std::string &pin,
                            const Path &regular, const Path &registry,
                            const std::string &registry_pin, const std::string &selection) {
-  const auto prepared = prepare_qualified_batch(parent, pin, regular, registry, registry_pin, selection);
-  const auto review = load(prepared);
   const auto registry_bytes = bytes(registry);
   check(sha(registry_bytes) == registry_pin, "Qualified view review registry changed");
+  const auto registrations = parse(registry_bytes);
+  const auto &selection_record = registrations["qualified_review_batches"][selection];
+  check(!selection_record.isObject() || !selection_record.isMember("evidence_profile"),
+        "Qualified batch evidence profile requires separate selector admission review");
+  const auto prepared = prepare_qualified_batch(parent, pin, regular, registry, registry_pin, selection);
+  const auto review = load(prepared);
   const auto regular_pin = load(parent / retained_import_record)["parent_sha256"].asString();
   auto document = load(parent / qualified_records);
   if (!document.isMember("review_batches"))

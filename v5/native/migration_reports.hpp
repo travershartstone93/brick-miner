@@ -196,6 +196,11 @@ miner::Path stage_qualified_archives(const miner::Path &parent, const std::strin
 miner::Path prepare_qualified_batch(const miner::Path &package, const std::string &pin,
                                     const miner::Path &regular, const miner::Path &registry,
                                     const std::string &registry_pin, const std::string &selection);
+miner::J review_xpath_matrix(const miner::Path &bundle, const miner::Path &archive,
+                              const miner::Path &work, const miner::J &binding,
+                              const miner::J &raw, const miner::J &member, const miner::J &approval,
+                              const miner::J &runtime, const std::string &runtime_info_pin,
+                              const miner::J &writer);
 miner::Path stage_qualified_batch(const miner::Path &parent, const std::string &pin,
                                   const miner::Path &regular, const miner::Path &registry,
                                   const std::string &registry_pin, const std::string &selection);

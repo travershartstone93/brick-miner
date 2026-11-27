@@ -2283,3 +2283,31 @@ The 26.5-second first build and 13.7-second clean repeat have identical canonica
 Interrupting the process group during private Tantivy indexing left the incomplete package under `.package`. The final package path stayed absent and the parent digest matched the input pin. A fresh 19.6-second retry from that parent sealed `0318c9b2a6ce29a336ac49b7653977523e3c3fb34d3956c2ee084df7181d4479`, with matching canonical files and normalized review results. Recovery for this stage is a fresh rebuild. [Interruption and retry pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-structured-candidate-B80Ld4i1/recovery-evidence.sha256)
 
 The next batch preflight covers the four retained XPath readers, `xml_names`, `xml_text`, `xml_paths` and `xml_attributes`. Their direct jobs and current-parent evidence are already recorded. The current exact admission checks require an empty parameter contract and one ordinary result record. The XPath rows instead take a typed `xpath` parameter and pin multiple ordinary trials, including invalid parameter controls. The next implementation increment must validate that shared shape, preserve the NUL-free node-set scope and retain the per-reader element scope. The existing restricted XML escaping contract remains separate.
+
+### H1b retained XPath selector matrix preflight
+
+The registry's `xml-xpath-readers` batch uses one `xml-xpath/1` review profile for all four readers. It joins raw ordered arguments `["xpath"]` to the legacy planner and canonical contract parameter `xpath:text`, verifies both source and compiled headers, and reuses the signed pugixml runtime and dependency notice pins. It reruns the original standalone client and ordinary emitter against the archived fixture matrix. The scoped writer is reviewed once for the batch, then checked against each successful emitted value. The writer's detached disposition remains in the receipt.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory --prepare-qualified-batch xml-xpath-readers \
+  "$r/v5-queue-XXRgVqOQ/stage/package" \
+  91639372081a6a180266b0b7ca20c0df6906a96b53676bf7776fa222ec1f7cfc \
+  "$r/v5-queue-XXH5XMi9/stage/package" \
+  --source-registry v5/sources.json "$(sha256sum v5/sources.json | cut -d ' ' -f1)"
+~~~
+
+The batch receipt carries `evidence_profile` and sets `admission` to `review-only`. Each candidate carries `selector_abi`, the original precondition claim, and an ordinary replay summary with distinct `declared_scope` and `observed_scope_controls`. The declared success scope assumes a readable, parseable document and NUL-free node-set XPath. The `xml_paths` contract limits successful paths to element selections. Direct probes return the same result as the prefix before an embedded NUL. Scalar XPath is refused. The path reader refuses selected attributes and produces paths for tested text and CDATA nodes outside its element scope. Those outcomes document runtime behavior and leave the selector admission obligations open. The existing exact stage rejects this review-only profile at entry.
+
+| Binding | Ordinary selector trials | Ordinary file checks | Expected runtime refusals |
+| --- | ---: | ---: | ---: |
+| `xml_names` | 7 | 20 | 8 |
+| `xml_text` | 6 | 22 | 8 |
+| `xml_paths` | 7 | 20 | 12 |
+| `xml_attributes` | 6 | 20 | 8 |
+
+All 82 ordinary checks reproduced their archived binary hashes and verdicts. The batch passed 26 exact-removal controls, 12 malformed-parameter refusals, and 54 standalone cases in two processes per case. Four extra direct executions matched the archived embedded-NUL result to the selector prefix. The 134.5-second first run and 120.4-second repeat produced byte-identical receipts and all eight detailed replay files. The shared profile adds four registry entries and reuses the archived clients and fixtures. It adds zero qualified bindings to the stage and zero newly acquired capabilities. [Review receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-batch-review-XXVaCDYf/receipt.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-batch-review-XXXtiAAz/receipt.json)
+
+Rehashed controls refused a widened `xml_paths` result scope and a changed signed runtime pin. Publishing the review-only batch was refused. The existing structured batch's preparation replay matched its frozen receipt. Language, capability-gap, XML-domain and native harness regressions passed. The active catalog retained its original digest. Next, define an isolated selector-admission check against the independent consumer cases. Query text can establish the NUL condition and query return category. The element-result obligation also depends on the parsed document and needs evidence tied to the input used for delivery. [Control and receipt pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-xpath-preflight-RaIAT7wP/evidence.sha256)

@@ -3,6 +3,7 @@
 #include "pilot.hpp"
 #include <QByteArray>
 #include <algorithm>
+#include <set>
 #include <sstream>
 
 namespace v5 {
@@ -50,8 +51,8 @@ J direct_xml(const Path &work, const Path &stage, const Path &exe, const J &case
 }
 
 J ordinary_xml(const Path &work, const Path &bundle, const J &binding, const J &fixture,
-                const XmlReader &reader) {
-  const auto &operation = reader.operation;
+                const std::vector<XmlSibling> &siblings, const J &sealed = {}) {
+  const auto operation = binding["id"].asString();
   std::map<std::string, J> groups;
   for (const auto &test : fixture["cases"])
     if (!test.get("direct_only", false).asBool())
@@ -60,12 +61,16 @@ J ordinary_xml(const Path &work, const Path &bundle, const J &binding, const J &
   write_tree(cut, remove_binding(read_tree(bundle), binding));
   auto trials = array(), invalid_parameters = array();
   const auto chain = array({operation, "write_texts"});
-  const auto base = verified_base();
+  const auto base = sealed.isNull() ? verified_base() : Path{};
   unsigned index = 0;
   for (const auto &[xpath, tests] : groups) {
     const auto spec = goal(operation, object({{"xpath", xpath}}));
+    const auto &prior = sealed["trials"][index];
     const auto suffix = std::to_string(index++);
-    const auto baseline = emit_json_file_suite(work, base, "baseline-" + suffix, spec, chain, tests);
+    const auto baseline = sealed.isNull()
+        ? emit_json_file_suite(work, base, "baseline-" + suffix, spec, chain, tests)
+        : prior["baseline"];
+    check(sealed.isNull() || prior["xpath"] == xpath, "Archived XPath replay selector differs");
     const auto staged = emit_json_file_suite(work, bundle, "staged-" + suffix, spec, chain, tests);
     check(baseline == staged, "Retained XML reader changed between catalog arms");
     const auto removed = plan(cut, spec, work / ("removed-" + suffix));
@@ -86,7 +91,7 @@ J ordinary_xml(const Path &work, const Path &bundle, const J &binding, const J &
   const auto rows = load(cut / "providers/contracts.json")["providers"];
   auto receipt = object({{"trials", trials}, {"invalid_parameters", invalid_parameters},
                           {"removed_bundle_sha256", digest(cut / "SHA256SUMS")}});
-  for (const auto &control : reader.siblings) {
+  for (const auto &control : siblings) {
     const auto sibling = select_binding(rows, control.operation, control.component,
                                         "in:application/xml", "strings");
     check(sibling["header"] == binding["header"] && sibling["id"] == control.operation &&
@@ -304,7 +309,7 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
       if (test["exit"] == 0)
         verify_scoped_json_records(test["value"], context["writer"]);
   write(stage / "standalone.json", direct);
-  const auto integration = ordinary_xml(work, bundle, binding, fixture, reader);
+  const auto integration = ordinary_xml(work, bundle, binding, fixture, reader.siblings);
   if (saved) {
     write(stage / "saved-use.json", saved_xml_use(work, bundle, job, fixture, reader));
   } else {
@@ -322,6 +327,133 @@ Path qualify_xml_reader(const Path &package, const std::string &pin,
   return seal_file_qualification(work, package, pin, array({record}), 0, contract);
 }
 } // namespace
+
+J review_xpath_matrix(const Path &bundle, const Path &archive, const Path &work,
+                     const J &binding, const J &raw, const J &member, const J &approval,
+                     const J &runtime, const std::string &runtime_info_pin, const J &writer) {
+  const auto name = raw["id"].asString();
+  const auto proof = load(archive / "source.json");
+  const auto closure = proof["unchanged_members"];
+  check(closure == approval["members"] &&
+            proof["revision"] == approval["revision"] && proof["archive_sha256"] == approval["sha256"],
+        "XPath source closure differs from approval: " + name);
+  for (const auto &file : closure.getMemberNames()) {
+    const auto pin = closure[file][1].asString();
+    check(digest(project_file(archive, "original/" + file)) == pin &&
+              digest(project_file(bundle, file)) == pin,
+          "XPath source member differs from the archived implementation: " + file);
+  }
+  const auto compiled = project_file(bundle, "headers/" + raw["header"].asString());
+  check(digest(compiled) == binding["header_sha256"].asString(), "XPath compiled header differs: " + name);
+  for (const auto &notice : approval["dependency_notices"])
+    check(digest(project_file(archive, "notices/" + notice["path"].asString())) == notice["sha256"].asString(),
+          "XPath dependency notice differs: " + name);
+  check(digest(archive / "notices/project-LICENSE") == approval["rights"]["notice_sha256"].asString() &&
+            proof.get("runtime", proof["job"]["runtime"]) == runtime &&
+            digest(archive / "runtime/pugixml.PKGINFO") == runtime_info_pin,
+        "XPath source notice or signed runtime differs: " + name);
+
+  const auto fixture = load(archive / "spec.json");
+  const auto integration = load(archive / "integration.json");
+  const auto tested = load(archive / "tested-programs.json");
+  const auto &trials = integration["trials"], &probes = fixture["cases"];
+  const auto result_scope = member["result_scope"];
+  check(fixture["binding"] == binding["key"] && probes.isArray() && !probes.empty() &&
+            trials.isArray() && !trials.empty() && tested["verdict"] == "passed" &&
+            (result_scope == "node_set" || result_scope == "element_nodes"),
+        "Invalid XPath review fixture or result scope: " + name);
+  const auto &invalid = fixture["invalid_parameters"];
+  check(invalid.isArray() && invalid.size() == 3 &&
+            integration["invalid_parameters"].size() == invalid.size(),
+        "XPath review needs three parameter refusal controls: " + name);
+
+  const auto direct_reference = load(archive / "standalone.json");
+  const auto &direct_cases = direct_reference["cases"];
+  const auto find_case = [&](const std::string &label) {
+    const auto found = std::find_if(direct_cases.begin(), direct_cases.end(),
+                                   [&](const J &item) { return item["case"] == label; });
+    return found == direct_cases.end() ? J{} : *found;
+  };
+  const auto nul = std::find_if(probes.begin(), probes.end(), [](const J &probe) {
+    return probe["xpath"].asString().find('\0') != std::string::npos;
+  });
+  check(nul != probes.end() && (*nul)["direct_only"] == true, "Missing direct NUL boundary case: " + name);
+  const auto nul_result = find_case((*nul)["name"].asString());
+  const auto scalar = find_case("scalar-xpath");
+  const auto text = find_case("unnamed-text-and-cdata-paths");
+  const auto attribute = find_case("attribute-only-refused");
+  const auto mixed = find_case("attribute-mixed-with-element-refused");
+  check(nul_result["exit"] == 0 && scalar["exit"] == 1 &&
+            scalar["direct_exception"]["type"] == "xpath_exception",
+        "XPath direct scope controls differ: " + name);
+  const bool paths = !text.isNull() && text["exit"] == 0 &&
+                     attribute["exit"] == 1 && mixed["exit"] == 1;
+  check((result_scope == "element_nodes") == paths, "XPath element selection evidence differs: " + name);
+
+  std::set<std::string> selectors;
+  for (const auto &probe : probes) {
+    check(probe["xpath"].isString(), "Archived XPath probe lacks a text selector: " + name);
+    if (probe.get("direct_only", false).asBool())
+      continue;
+    const auto selector = probe["xpath"].asString();
+    check(selector.find('\0') == std::string::npos, "Embedded NUL in ordinary XPath trial: " + name);
+    selectors.insert(selector);
+  }
+  check(selectors.size() == trials.size(), "Incomplete XPath matrix: " + name);
+  std::size_t index = 0;
+  for (const auto &selector : selectors) {
+    const auto &trial = trials[static_cast<Json::ArrayIndex>(index)];
+    const auto &program = trial["staged"]["program_sha256"];
+    const auto suffix = std::to_string(index++);
+    check(trial["xpath"] == selector && trial["baseline"] == trial["staged"] &&
+              program.isString() && program == tested["programs_sha256"]["staged-" + suffix] &&
+              program == tested["programs_sha256"]["baseline-" + suffix],
+          "XPath trial does not match its pinned ordinary programs: " + name);
+  }
+
+  fs::create_directories(work / ".test-programs");
+  const auto executable = work / ".test-programs/direct";
+  const auto direct = direct_xml(work, archive, executable, probes);
+  check(direct == direct_reference && digest(executable) == tested["programs_sha256"]["direct"].asString(),
+        "Standalone XPath replay differs from the sealed archive: " + name);
+  const auto full_selector = (*nul)["xpath"].asString();
+  const auto prefix = full_selector.substr(0, full_selector.find('\0'));
+  const auto prefix_result = observe_json_file(executable, work / "direct-nul-prefix", *nul,
+      JsonFileProbe::direct_reader, false, dump(J(prefix)));
+  check(prefix_result == nul_result, "XPath NUL probe did not reproduce its prefix result: " + name);
+  const auto environment = runtime_environment(executable, approval, runtime, file_qualification_tools());
+  const auto observed = ordinary_xml(work, bundle, raw, fixture, {}, integration);
+  for (const auto *field : {"trials", "invalid_parameters", "removed_bundle_sha256"})
+    check(observed[field] == integration[field], "XPath replay differs in " + std::string(field) + ": " + name);
+  unsigned passed = 0, refused = 0;
+  for (const auto &trial : observed["trials"]) {
+    for (const auto &result : trial["staged"]["cases"]) {
+      if (result["exit"] == 0) {
+        verify_scoped_json_records(result["value"], writer);
+        ++passed;
+      } else {
+        ++refused;
+      }
+    }
+  }
+  const auto direct_receipt = work / "replayed-standalone.json";
+  const auto ordinary_receipt = work / "replayed-ordinary.json";
+  write(direct_receipt, direct);
+  write(ordinary_receipt, observed);
+  fs::remove_all(work / ".test-programs");
+  fs::remove_all(work / "control-bundle");
+  return object({{"chain", array({name, "write_texts"})}, {"trial_count", trials.size()},
+                 {"case_count", passed + refused}, {"runtime_refusal_count", refused},
+                 {"exact_removal_count", trials.size()}, {"malformed_parameter_count", invalid.size()},
+                 {"standalone_case_count", probes.size()}, {"standalone_processes_per_case", 2},
+                 {"standalone_sha256", digest(direct_receipt)}, {"replay_sha256", digest(ordinary_receipt)},
+                 {"pugixml_sha256", environment["pugixml_sha256"]},
+                 {"declared_scope", object({{"xpath_contains_no_nul", true},
+                     {"xpath_result", result_scope}, {"xml_document", "readable_and_parseable"}})},
+                 {"observed_scope_controls", object({{"embedded_nul", nul_result}, {"nul_prefix_matches", true},
+                     {"scalar_result", scalar},
+                     {"non_element_path_result", text}, {"attribute_only", attribute}, {"mixed_attribute", mixed}})}});
+}
 
 Path qualify_xml_attributes(const Path &package, const std::string &pin,
                              const Path &registry, const std::string &registry_pin) {
