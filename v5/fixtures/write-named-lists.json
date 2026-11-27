@@ -1,0 +1,15 @@
+{
+  "binding":{"component_id":"j85","binding_id":"write_named_lists","from":"named_lists","to":"out:application/json"},
+  "cases":[
+    {"name":"archived-round-trip","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","x","z"],"empty":[]}},
+    {"name":"empty-object","input":"{}","expected":{}},
+    {"name":"duplicate-order-and-empty-vectors","input":"{\"z\":[\"z\",\"a\",\"z\",\"\"],\"a\":[],\"b\":[\"z\",\"a\",\"z\",\"\"]}","expected":{"z":["z","a","z",""],"a":[],"b":["z","a","z",""]}},
+    {"name":"unicode-nul-and-escapes","input":"{\"a\\u0000b\":[\"\\u0000\",\"🚀\",\"line\\nnext\",\"quote\\\"slash\\\\\"],\"e\\u0301\":[\"decomposed\"],\"\\u00e9\":[\"composed\"],\"\":[\"\"]}","expected":{"a\u0000b":["\u0000","🚀","line\nnext","quote\"slash\\"],"é":["decomposed"],"é":["composed"],"":[""]}},
+    {"name":"invalid-utf8-key-collision","input":"[{\"80\":[\"6669727374\"],\"ff\":[\"6c617374\",\"80\",\"610062\"]}]","expected":{"�":["last","�","a\u0000b"]},"direct_only":true},
+    {"name":"missing-destination-parent","input":"{\"key\":[\"text\"]}","fault":"missing-parent","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"directory-destination","input":"{\"key\":[\"text\"]}","fault":"directory","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"file-size-limit","input":"{\"key\":[\"the complete JSON exceeds eight bytes\"]}","fault":"limit-8","error":"runtime_error","message":"JSON write failed"}
+  ],
+  "named_sets_control":{"name":"same-input-as-named-sets","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","z"],"empty":[]}},
+  "nested_lists_control":{"name":"anonymous-lists","input":"[[\"z\",\"z\"],[],[\"a\"]]","expected":[["z","z"],[],["a"]]}
+}

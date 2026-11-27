@@ -7,7 +7,8 @@
 
 namespace v5 {
 namespace {
-const std::string writer_id = "write_nested_lists";
+const std::string nested_writer_id = "write_nested_lists";
+const std::string named_writer_id = "write_named_lists";
 
 J pinned(const Path &path, const J &pin) {
   const auto raw = bytes(path);
@@ -48,6 +49,31 @@ J precedence(const Path &package, const std::string &pin, const J &job, const J 
   return object({{"scope", scope}, {"binding", receipt}});
 }
 
+J named_precedence(const Path &package, const std::string &pin, const J &job, J record) {
+  const auto &ref = job["priority"];
+  const auto prior = pinned(project_file(runs, ref["path"].asString()), ref["sha256"]);
+  const auto &rows = prior["active_bindings"];
+  record.removeMember("contract_sha256");
+  record.removeMember("qualification");
+  const auto matches = std::count_if(rows.begin(), rows.end(), [&](const J &row) {
+    return row["binding"] == record && row["ledger_revision"] == ref["ledger_revision"] &&
+           row["disposition"] == "pending-qualification" &&
+           row["saved_interpretation_requests"].empty() && row["supplied_requests"].empty();
+  });
+  check(prior["catalog_sha256"] == pin && prior["needs_evidence_with_saved_interpretation_use"].empty() &&
+            matches == 1, "Named-list writer differs from the selected pending binding");
+  const auto bundle = package / "bundle";
+  const auto definitions = load(bundle / "providers/contracts.json");
+  const auto reader = select_binding(definitions["providers"], "named_lists", "x01",
+                                     "in:application/json", "named_lists");
+  const auto identity = file_binding_identity(reader, bundle);
+  auto key = identity["key"];
+  key["binding_sha256"] = identity["binding_sha256"];
+  key["header_sha256"] = identity["header_sha256"];
+  const auto &scope = job["reader"];
+  return object({{"scope", scope}, {"binding", review_binding_stage(package, pin, scope, key)}});
+}
+
 J direct_writer(const Path &work, const Path &stage, const Path &exe, const J &cases) {
   Strings cmd{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", stage / "original/providers",
               stage / "client.cpp", "-o", exe};
@@ -56,7 +82,7 @@ J direct_writer(const Path &work, const Path &stage, const Path &exe, const J &c
   auto results = array();
   for (const auto &test : cases) {
     if (test.isMember("expected") && !test.get("direct_only", false).asBool())
-      check(parse(test["input"].asString()) == test["expected"], "Frozen nested JSON oracle differs");
+      check(parse(test["input"].asString()) == test["expected"], "Frozen JSON writer oracle differs");
     for (bool existing : {false, true}) {
       if (existing && !test.get("both_destinations", true).asBool())
         continue;
@@ -66,7 +92,7 @@ J direct_writer(const Path &work, const Path &stage, const Path &exe, const J &c
                                           JsonFileProbe::direct_writer, existing);
       check(first == observe_json_file(exe, work / "direct-repeat" / name / suffix, test,
                                        JsonFileProbe::direct_writer, existing),
-            "Nested writer did not reproduce " + name);
+            "JSON writer did not reproduce " + name);
       results.append(first);
     }
   }
@@ -86,18 +112,23 @@ J sink_removed(const Path &cut, const Path &out, const J &spec, const J &writer,
             plan_after["clarifications"].empty() && provider["status"] == "partial" &&
             provider["uncovered"].empty() && retained == remaining && gaps.size() == 1 &&
             gaps[0u]["from"] == writer["from"] && gaps[0u]["to"] == writer["to"],
-        "Nested writer removal did not isolate the sink");
+        "Exact writer removal did not isolate the sink");
   return object({{"steps", provider["plan"]["steps"]}, {"typed_gaps", gaps}});
 }
 
-J ordinary_writer(const Path &work, const Path &bundle, const J &writer, const J &fixture) {
-  auto list_cases = array();
-  for (const auto &test : fixture["cases"])
+J ordinary_cases(const J &cases) {
+  auto result = array();
+  for (const auto &test : cases)
     if (!test.get("direct_only", false).asBool())
-      list_cases.append(test);
+      result.append(test);
+  return result;
+}
+
+J ordinary_nested_writer(const Path &work, const Path &bundle, const J &writer, const J &fixture) {
+  const auto list_cases = ordinary_cases(fixture["cases"]);
   const auto read = goal("nested_lists"), schedule = goal("parallel_layers");
-  const auto lists = array({"nested_lists", writer_id});
-  const auto waves = array({"read_named_sets", "schedule", writer_id});
+  const auto lists = array({"nested_lists", nested_writer_id});
+  const auto waves = array({"read_named_sets", "schedule", nested_writer_id});
   const auto base = verified_base();
   const auto baseline_lists = emit_json_file_suite(work, base, "baseline-lists", read, lists, list_cases);
   const auto staged_lists = emit_json_file_suite(work, bundle, "staged-lists", read, lists, list_cases);
@@ -128,6 +159,28 @@ J ordinary_writer(const Path &work, const Path &bundle, const J &writer, const J
                  {"remaining_named_writer", named}});
 }
 
+J ordinary_named_writer(const Path &work, const Path &bundle, const J &writer, const J &fixture) {
+  const auto tests = ordinary_cases(fixture["cases"]);
+  const auto spec = goal("named_lists");
+  const auto chain = array({"named_lists", named_writer_id});
+  const auto baseline = emit_json_file_suite(work, verified_base(), "baseline", spec, chain, tests);
+  const auto staged = emit_json_file_suite(work, bundle, "staged", spec, chain, tests);
+  check(baseline == staged, "Named-list writer differs between active and staged programs");
+  const auto cut = work / "control-bundle";
+  write_tree(cut, remove_binding(read_tree(bundle), writer));
+  const auto removed = sink_removed(cut, work / "removed", spec, writer, array({"named_lists"}));
+  const auto &sibling = fixture["named_sets_control"];
+  check(sibling["input"] == tests[0u]["input"] && sibling["expected"] != tests[0u]["expected"],
+        "Named-set control must distinguish the same duplicate-bearing input");
+  const auto sets = emit_json_file_suite(work, cut, "remaining-named-sets", goal("named_sets"),
+      array({"named_sets", "write_named_sets"}), array({sibling}));
+  const auto nested = emit_json_file_suite(work, cut, "remaining-nested-lists", goal("nested_lists"),
+      array({"nested_lists", nested_writer_id}), array({fixture["nested_lists_control"]}));
+  return object({{"baseline", baseline}, {"staged", staged}, {"removed", removed},
+                 {"removed_bundle_sha256", digest(cut / "SHA256SUMS")},
+                 {"remaining_named_sets", sets}, {"remaining_nested_lists", nested}});
+}
+
 J saved_h085(const Path &work, const Path &bundle, const J &job) {
   const auto scope = job["scheduler"];
   const auto manifest = project_file(runs, scope["manifest"].asString());
@@ -139,7 +192,7 @@ J saved_h085(const Path &work, const Path &bundle, const J &job) {
   check(prior["request"] == "H085" && prior["saved_interpretation"] == ref &&
             archived["input_type"] == "text/tab-separated-values" &&
             archived["roles"].size() == 1 && archived["roles"][0u]["output_type"] == "application/json" &&
-            prior["steps"][2u]["provider"] == writer_id,
+            prior["steps"][2u]["provider"] == nested_writer_id,
         "H085 saved route differs from the pinned schedule receipt");
   const auto fresh = plan(bundle, spec_for("text/tab-separated-values", "application/json", requirement),
                           work / "saved-h085");
@@ -172,74 +225,96 @@ J writer_environment(const Path &stage, const Path &exe, J tools, const J &src) 
         "Changed nested writer runtime or compiler inputs");
   return env;
 }
-} // namespace
-
-Path qualify_nested_writer(const Path &package, const std::string &pin, const Path &registry,
-                           const std::string &registry_pin) {
+Path qualify_structure_writer(const Path &package, const std::string &pin, const Path &registry,
+                              const std::string &registry_pin, bool named) {
   verify(package, pin);
+  const auto &writer_id = named ? named_writer_id : nested_writer_id;
+  const std::string stem = named ? "write-named-lists" : "write-nested-lists";
   const auto src = sources()["retained-nested-lists"];
   const auto job = retained_binding_job(registry, writer_id, registry_pin);
   check(src["approval"] == "local-pilot" && src["method"] == "reviewed-local-git-archive" &&
             digest(src["archive"].asString()) == src["sha256"].asString() &&
             job == retained_binding_job(v5_root() / "sources.json", writer_id) &&
             job["source"] == src["id"] && job["route"] == "direct" &&
-            job["stream"] == "foundational" && job["tests"] == "v5/fixtures/write-nested-lists.json" &&
+            job["stream"] == "foundational" && job["tests"] == "v5/fixtures/" + stem + ".json" &&
             !job["approval_reference"].asString().empty(),
-        "Unapproved or changed nested-list writer job");
+        "Unapproved or changed structured JSON writer job");
   const auto bundle = package / "bundle";
   const auto writer = object({{"id", writer_id}, {"brick", "j85"}, {"header", "structure.hpp"},
-                              {"call", "bricks::save_groups"}, {"args", array()},
-                              {"from", "layers"}, {"to", "out:application/json"}});
+                              {"call", named ? "bricks::save_named" : "bricks::save_groups"},
+                              {"args", array()}, {"from", named ? "named_lists" : "layers"},
+                              {"to", "out:application/json"}});
   const auto rows = load(bundle / "providers/contracts.json")["providers"];
   check(job["callable"] == writer["call"] && std::count(rows.begin(), rows.end(), writer) == 1,
-        "Wrong parameter-free layers writer registration");
+        "Wrong parameter-free structured writer registration");
   const auto record = file_binding_identity(writer, bundle);
-  const auto scheduler = precedence(package, pin, job, record);
-  const auto work = fresh_run("v5-write-nested-lists"), stage = work / ".stage";
+  const auto previous = named ? named_precedence(package, pin, job, record)
+                              : precedence(package, pin, job, record);
+  const auto work = fresh_run("v5-" + stem), stage = work / ".stage";
   fs::create_directory(work / ".test-programs");
   auto source = retained_source(stage, src["id"].asString(), "project-LICENSE");
   save_file_registry(stage, src, registry, registry_pin);
   for (const auto &file : source["unchanged_members"].getMemberNames())
     check(digest(bundle / file) == source["unchanged_members"][file][1u].asString(),
-          "Nested writer source closure differs from its archive");
+          "Structured writer source closure differs from its archive");
   const auto ref = job["registration"];
   const auto registration = run({"git", "-C", main_repo, "show",
                                   src["revision"].asString() + ":" + ref["path"].asString()});
   check(sha(registration) == ref["sha256"].asString() &&
             registration.find("adapter(base, \"write_\" + base,") != std::string::npos &&
-            registration.find("port == \"layers\" ? \"bricks::save_groups\"") != std::string::npos,
-        "Archived layers writer registration changed");
+            registration.find("port == \"layers\" ? \"bricks::save_groups\"") != std::string::npos &&
+            (!named || registration.find(": \"bricks::save_named\"") != std::string::npos),
+        "Archived structured writer registration changed");
   for (const auto &[from, to] : std::map<std::string, std::string>{
-           {"write-nested-lists.json", "spec.json"}, {"write-nested-lists-client.cpp", "client.cpp"},
-           {"write-nested-lists-annotation.json", "annotation.json"}})
+           {stem + ".json", "spec.json"}, {stem + "-client.cpp", "client.cpp"},
+           {stem + "-annotation.json", "annotation.json"}}) {
     fs::copy_file(v5_root() / "fixtures" / from, stage / to);
+    if (named)
+      check(digest(stage / to) == job["fixture_files"][to].asString(),
+            "Changed named writer fixture: " + from);
+  }
   const auto spec = load(stage / "spec.json");
   const auto raw_examples = archive_member(src, src["examples"].asString());
   check(sha(raw_examples) == src["examples_sha256"].asString() && spec["binding"] == record["key"],
-        "Nested writer examples or exact fixture binding changed");
+        "Structured writer examples or exact fixture binding changed");
   const auto gallery = parse(raw_examples);
-  const auto &example = gallery["cases"]["nested_lists"];
+  const auto &example = gallery["cases"][named ? "named_lists" : "nested_lists"];
   const auto &witness = spec["cases"][0u];
   const auto input = QByteArray::fromStdString(witness["input"].asString());
   check(example["expected"] == witness["expected"] &&
             gallery["files_hex"][example["source"].asString()] == input.toHex().toStdString(),
-        "Nested writer upstream round trip differs from the pinned example");
+        "Structured writer upstream round trip differs from the pinned example");
   source["binding"] = writer;
   source["job"] = job;
-  source["scheduler"] = scheduler;
+  source[named ? "reader" : "scheduler"] = previous;
   source["archived_round_trip"] = example;
   write(stage / "source.json", source);
   const auto tools = file_qualification_tools();
   const auto exe = work / ".test-programs/direct";
   write(stage / "standalone.json", direct_writer(work, stage, exe, spec["cases"]));
-  write(stage / "integration.json", ordinary_writer(work, bundle, writer, spec));
-  write(stage / "saved-use.json", saved_h085(work, bundle, job));
+  write(stage / "integration.json", named ? ordinary_named_writer(work, bundle, writer, spec)
+                                          : ordinary_nested_writer(work, bundle, writer, spec));
+  if (!named)
+    write(stage / "saved-use.json", saved_h085(work, bundle, job));
   write(stage / "environment.json", writer_environment(stage, exe, tools, src));
   auto contract = file_contract(stage, package, record, src, stage / "sources.json");
   contract["qualification"]["scope"] =
-      "Detached local evidence for nested JSON text on pinned Qt6Core and Linux/ext4. "
-      "Byte replacement and destination faults cover the recorded cases.";
+      named ? "Detached local evidence for named string lists on pinned Qt6Core and Linux/ext4. "
+              "Preservation covers tested valid UTF-8 keys and values and ordered arrays."
+            : "Detached local evidence for nested JSON text on pinned Qt6Core and Linux/ext4. "
+              "Byte replacement and destination faults cover the recorded cases.";
   validate(contract, load(package / "contract.schema.json"));
   return seal_file_qualification(work, package, pin, array({record}), 0, contract);
+}
+} // namespace
+
+Path qualify_nested_writer(const Path &package, const std::string &pin, const Path &registry,
+                           const std::string &registry_pin) {
+  return qualify_structure_writer(package, pin, registry, registry_pin, false);
+}
+
+Path qualify_named_writer(const Path &package, const std::string &pin, const Path &registry,
+                          const std::string &registry_pin) {
+  return qualify_structure_writer(package, pin, registry, registry_pin, true);
 }
 } // namespace v5

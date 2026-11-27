@@ -86,6 +86,8 @@ miner::Path qualify_schedule(const miner::Path &package, const std::string &pin,
 miner::Path qualify_nested_writer(const miner::Path &package, const std::string &pin,
                                    const miner::Path &registry,
                                    const std::string &registry_pin);
+miner::Path qualify_named_writer(const miner::Path &package, const std::string &pin,
+                                  const miner::Path &registry, const std::string &registry_pin);
 miner::Path qualify_xml_attributes(const miner::Path &package, const std::string &pin,
                                     const miner::Path &registry,
                                     const std::string &registry_pin);
