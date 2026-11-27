@@ -33,6 +33,8 @@ Path project_file(const Path &base, const std::string &name);
 struct Result {
   int status;
   std::string out, err;
+  bool timed_out = false;
+  bool output_exhausted = false;
 };
 struct RunOptions {
   Path cwd;
@@ -41,6 +43,8 @@ struct RunOptions {
   bool probe_limits = false;
   std::map<std::string, std::string> environment;
   Path output, errors;
+  int wall_ms = 0;
+  std::size_t max_output_bytes = 0;
 };
 Result execute(const Strings &args, const RunOptions &options = {});
 std::string run(const Strings &args, const RunOptions &options = {});

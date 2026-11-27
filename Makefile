@@ -173,6 +173,16 @@ check-language: $(BUILD_DIR)/language-check
 	"$<" .
 check: check-language check-project
 
+$(BUILD_DIR)/v5-harness: v5/native/test_harness.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/language-check
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
+$(BUILD_DIR)/v5-harness-check: tests/v5/harness.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/v5-harness
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
+.PHONY: check-v5-harness
+check-v5-harness: $(BUILD_DIR)/v5-harness-check
+	"$<" "$(BUILD_DIR)/v5-harness" v5/test-registry.json
+
 $(BUILD_DIR)/v5-recovery: tests/v5/recovery.cpp $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS)))
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $^ $(HOST_LIBS) -lsqlite3 -o "$@"
 

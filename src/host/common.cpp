@@ -1,8 +1,10 @@
 #include "common.hpp"
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStringList>
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <sys/resource.h>
@@ -137,6 +139,8 @@ Path project_file(const Path &base, const std::string &name) {
 }
 Result execute(const Strings &args, const RunOptions &options) {
   check(!args.empty(), "missing command");
+  check(!options.max_output_bytes || (options.output.empty() && options.errors.empty()),
+        "bounded capture cannot use redirected output");
   QProcess proc;
   proc.setProgram(QString::fromStdString(args.front()));
   QStringList argv;
@@ -164,22 +168,56 @@ Result execute(const Strings &args, const RunOptions &options) {
           _exit(125);
       }
     });
+
+  Result captured{-1, {}, {}};
+  const auto collect = [&](const QByteArray &chunk, std::string &dest) {
+    const auto left = options.max_output_bytes - captured.out.size() - captured.err.size();
+    const auto count = static_cast<std::size_t>(chunk.size());
+    dest.append(chunk.constData(), std::min(count, left));
+    if (count > left) {
+      captured.output_exhausted = true;
+      proc.kill();
+    }
+  };
+  if (options.max_output_bytes) {
+    QObject::connect(&proc, &QProcess::readyReadStandardOutput, &proc, [&] {
+      collect(proc.readAllStandardOutput(), captured.out);
+    });
+    QObject::connect(&proc, &QProcess::readyReadStandardError, &proc, [&] {
+      collect(proc.readAllStandardError(), captured.err);
+    });
+  }
+  const QDeadlineTimer deadline(options.wall_ms, Qt::PreciseTimer);
   proc.start();
-  check(proc.waitForStarted(),
-        args[0] + ": " + proc.errorString().toStdString());
+  const auto remaining = [&] { return static_cast<int>(deadline.remainingTime()); };
+  if (!proc.waitForStarted(options.wall_ms ? remaining() : 30000)) {
+    check(options.wall_ms && proc.error() == QProcess::Timedout,
+          args[0] + ": " + proc.errorString().toStdString());
+    proc.kill();
+    proc.waitForFinished();
+    captured.timed_out = true;
+    return captured;
+  }
   if (!options.input.empty())
     proc.write(options.input.data(), qint64(options.input.size()));
   proc.closeWriteChannel();
-  bool finished = proc.waitForFinished(options.seconds * 1000);
+  const bool finished = proc.waitForFinished(options.wall_ms ? remaining()
+                                                            : options.seconds * 1000);
   if (!finished) {
     proc.kill();
     proc.waitForFinished();
   }
-  return {finished && proc.exitStatus() == QProcess::NormalExit
-              ? proc.exitCode()
-              : -1,
-          proc.readAllStandardOutput().toStdString(),
-          proc.readAllStandardError().toStdString()};
+  captured.timed_out = !finished;
+  if (finished && proc.exitStatus() == QProcess::NormalExit)
+    captured.status = proc.exitCode();
+  if (options.max_output_bytes) {
+    collect(proc.readAllStandardOutput(), captured.out);
+    collect(proc.readAllStandardError(), captured.err);
+  } else {
+    captured.out = proc.readAllStandardOutput().toStdString();
+    captured.err = proc.readAllStandardError().toStdString();
+  }
+  return captured;
 }
 std::string run(const Strings &args, const RunOptions &options) {
   auto result = execute(args, options);
