@@ -134,10 +134,8 @@ J source_match(const J &registry, const J &source, const std::string &member,
     result["archive_example"] = gallery_example(material.gallery, raw, types);
   return result;
 }
-J pending_source_report(const Path &package, const std::string &pin, const Path &regular,
-                        const Path &inventory, const std::string &inventory_pin,
-                        const Path &registry, const std::string &registry_pin) {
-  const auto input = verified_active_cohort(package, pin, regular, inventory, inventory_pin, registry, registry_pin);
+J source_discovery(const Path &package, const std::string &pin, const J &cohort,
+                   const std::string &inventory_pin, const Path &registry, const std::string &registry_pin) {
   const auto source_bytes = bytes(registry);
   check(sha(source_bytes) == registry_pin, "Pending source registry changed");
   const auto registrations = parse(source_bytes);
@@ -154,14 +152,18 @@ J pending_source_report(const Path &package, const std::string &pin, const Path 
       {"archived_parameter_free_value_examples", 0},
       {"callable_listed", 0}, {"direct_job", 0}, {"exact_reusable_profile", 0}});
   std::map<std::string, SourceMaterial> cache;
-  for (const auto &pending : input["cohort"]["remaining"]) {
+  for (const auto &pending : cohort["remaining"]) {
     if (pending["verdict"] != "pending-qualification")
       continue;
     const auto &binding = pending["binding"];
     const auto &row = raw.at(binding["binding_sha256"].asString());
     const auto name = row["header"].asString();
-    check(digest(binding_header(bundle, name)) == binding["header_sha256"].asString(),
-          "Pending header bytes changed after cohort verification");
+    auto identity = file_binding_identity(row, bundle);
+    identity.removeMember("contract_sha256");
+    identity.removeMember("qualification");
+    check(identity == binding && pending["ledger_revision"] ==
+              sha(dump(array({"binding", sha(dump(row)), identity["header_sha256"]}))),
+          "Pending binding or ledger revision differs from the catalog");
     auto matches = array();
     std::set<std::string> found;
     for (const auto &source : registrations["sources"]) {
@@ -210,10 +212,19 @@ J pending_source_report(const Path &package, const std::string &pin, const Path 
         {"execution_performed", false}}));
   }
   return object({{"schema", "unllm.h1b-source-discovery/1"}, {"package_sha256", pin},
-      {"inventory_sha256", inventory_pin}, {"registry_sha256", registry_pin}, {"review_sha256", input["review_sha256"]},
+      {"inventory_sha256", inventory_pin}, {"registry_sha256", registry_pin},
       {"local_archive_count", Json::UInt64(cache.size())}, {"counts", counts}, {"results", rows},
       {"scope", "Exact retained project source discovery. Archived gallery cases are upstream examples."},
       {"stage_performed", false}});
+}
+
+J pending_source_report(const Path &package, const std::string &pin, const Path &regular,
+                        const Path &inventory, const std::string &inventory_pin,
+                        const Path &registry, const std::string &registry_pin) {
+  const auto input = verified_active_cohort(package, pin, regular, inventory, inventory_pin, registry, registry_pin);
+  auto report = source_discovery(package, pin, input["cohort"], inventory_pin, registry, registry_pin);
+  report["review_sha256"] = input["review_sha256"];
+  return report;
 }
 } // namespace
 
@@ -271,7 +282,7 @@ J archive_material(const Path &stage, const J &source) {
   return material;
 }
 
-J git_material(const Path &stage, const J &binding, const Strings &lead) {
+J git_material(const J &binding, const Strings &lead, const auto &retain) {
   const auto &repository = lead[1], &revision = lead[2], &file = lead[3], &pin = lead[4];
   const Path member(file);
   check(repository == "." || repository == "../unllm-upgrade", "Git lead repository is outside the reviewed workspaces");
@@ -287,10 +298,10 @@ J git_material(const Path &stage, const J &binding, const Strings &lead) {
         "Git lead revision must identify a commit");
   const auto file_bytes = run({"git", "-C", repo, "show", revision + ":" + file}, offline);
   auto record = object({{"kind", "git_header_lead"}, {"repository", repository}, {"revision", revision},
-      {"member", file}, {"header", put_material(stage, file_bytes, pin)}, {"scope_status", "review-required"}});
+      {"member", file}, {"header", retain(file_bytes, pin)}, {"scope_status", "review-required"}});
   const auto license = execute({"git", "-C", repo, "show", revision + ":LICENSE"}, offline);
   if (license.status == 0)
-    record["repository_root_license"] = put_material(stage, license.out, sha(license.out));
+    record["repository_root_license"] = retain(license.out, sha(license.out));
   record["license_applicability"] = "pending";
   return record;
 }
@@ -361,7 +372,9 @@ Path prepare_pending_source_review(const Path &package, const std::string &pin, 
       ++archived;
     } else if (const auto found = leads.find(id); found != leads.end()) {
       review["source_status"] = "git-header-lead";
-      review["git_source"] = git_material(stage, binding, found->second);
+      review["git_source"] = git_material(binding, found->second, [&](const auto &contents, const auto &hash) {
+        return put_material(stage, contents, hash);
+      });
       review["outstanding_requirements"] = array({"reviewed_source_closure", "exact_callable_approval",
               "approved_qualification_route", "independent_qualification_evidence"});
       leads.erase(found);
@@ -392,5 +405,125 @@ Path prepare_pending_source_review(const Path &package, const std::string &pin, 
   run({"sync", "-f", stage});
   fs::rename(stage, work / "review");
   return work / "review/manifest.json";
+}
+
+J pending_file_value_admission(const Path &package, const std::string &pin,
+    const Path &regular, const Path &inventory, const std::string &inventory_pin,
+    const Path &registry, const std::string &registry_pin, const Path &review, const J &manifest,
+    const std::string &git_leads_pin) {
+  check(manifest["admission"] == "review-only" && manifest["catalog_sha256"] == pin &&
+            manifest["registry_sha256"] == registry_pin && manifest["inventory_sha256"] == inventory_pin &&
+            manifest["execution_performed"] == false && manifest["catalog_stage_performed"] == false &&
+            manifest["independent_qualifications"] == 0,
+        "Pending review is outside its pinned review-only scope");
+  const auto &files = manifest["files"];
+  auto actual = tree_hashes(review);
+  actual.removeMember("manifest.json");
+  const auto git_bytes = bytes(project_file(review, "git-leads.tsv"));
+  check(sha(git_bytes) == git_leads_pin, "Pending review Git leads differ from the external pin");
+  auto git_leads = read_git_leads(git_bytes);
+  check(files == actual && manifest["discovery_sha256"] == files["discovery.json"] &&
+            manifest["git_leads_sha256"] == git_leads_pin,
+        "Pending review file inventory or discovery pin differs");
+  verify(package, pin);
+  const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
+  verify(regular, regular_pin);
+  const auto cohort_bytes = bytes(inventory);
+  check(sha(cohort_bytes) == inventory_pin, "Frozen active cohort pin differs");
+  const auto cohort = parse(cohort_bytes);
+  check(cohort["schema"] == "unllm.h1b-active-cohort/1" && cohort["catalog_sha256"] == pin &&
+            cohort["registry_sha256"] == registry_pin,
+        "Frozen active cohort differs from the catalog or review registry");
+  const auto discovery = source_discovery(package, pin, cohort, inventory_pin, registry, registry_pin);
+  auto sealed_discovery = load(review / "discovery.json");
+  // Preserve the earlier full-projection preflight as lineage. Recheck its
+  // source evidence here without building live-query helpers or candidates.
+  sealed_discovery.removeMember("review_sha256");
+  check(dump(sealed_discovery) == dump(discovery), "Pending review discovery differs from the pinned active cohort");
+  const auto registrations = load(registry);
+  const auto archives = load(project_file(review, manifest["archive_sources"].asString()));
+  const auto &index = manifest["bindings"], &rows = discovery["results"];
+  check(index.isArray() && index.size() == rows.size() && index.size() == manifest["counts"]["bindings"].asUInt(),
+        "Pending review does not cover the entire discovered cohort");
+
+  const auto material = [&](const J &ref, const J &pin) {
+    const auto relative = "material/" + pin.asString();
+    check(pin.isString() && ref["sha256"] == pin && ref["path"] == relative && files[relative] == pin &&
+              ref["bytes"].asUInt64() == fs::file_size(project_file(review, relative)),
+          "Review material differs from pinned source or fixture bytes");
+  };
+  auto results = array();
+  for (Json::ArrayIndex i = 0; i < rows.size(); ++i) {
+    const auto &summary = index[i], &audited = rows[i], &binding = audited["binding"];
+    const auto &id = binding["key"]["binding_id"], &logical = binding["logical_id"];
+    const auto relative = "bindings/" + logical.asString() + ".json";
+    check(summary["binding_id"] == id && summary["logical_id"] == logical &&
+              summary["review"] == relative && summary["review_sha256"] == files[relative],
+          "Pending review index differs from the discovered binding");
+    const auto entry = load(project_file(review, relative));
+    const auto &raw = entry["raw_binding"], &options = entry["archive_sources"];
+    check(entry["schema"] == "unllm.h1b-pending-binding-review/1" && entry["admission"] == "review-only" &&
+              entry["execution_performed"] == false && entry["independent_qualification"] == "pending" &&
+              entry["binding"] == binding && binding["binding_sha256"] == compact_hash(raw) &&
+              entry["ledger_revision"] == audited["ledger_revision"] && options.isArray() &&
+              options.size() == audited["local_sources"].size() && entry["source_status"] == summary["source_status"],
+          "Pending review record differs from its exact binding or scope");
+    auto fixtures = array();
+    bool has_direct_values = false;
+    for (Json::ArrayIndex j = 0; j < options.size(); ++j) {
+      const auto &option = options[j], &match = audited["local_sources"][j];
+      for (const auto *field : {"source", "member", "exact_declaration", "related_declarations", "related_profiles",
+                               "callable_listed", "exact_direct_job_fixtures"})
+        check(option[field] == match[field], "Archive scope differs from discovery: " + std::string(field));
+      const auto &archive = archives[match["source"].asString()];
+      const auto source = approved_source_entry(registrations, match["source"]);
+      check(archive["source_record"] == source &&
+                option["header"] == archive["members"][match["member"].asString()],
+            "Archive material is outside the frozen source registry");
+      material(option["header"], binding["header_sha256"]);
+      material(archive["project_license"], source["rights"]["notice_sha256"]);
+      const auto &fixture = option["fixture"], &example = match["archive_example"];
+      auto expected = fixture;
+      expected.removeMember("origin");
+      expected.removeMember("bytes");
+      check(dump(expected) == dump(example), "Archived fixture differs from discovery");
+      if (fixture.isObject()) {
+        check(fixture["origin"] == "archived-upstream-example", "Fixture claims a different evidence origin");
+        material(archive["examples"], source["examples_sha256"]);
+        material(fixture["bytes"], example["input_sha256"]);
+        has_direct_values |= example["kind"] == "expected_value" && example["input_companion_required"] == false;
+        fixtures.append(object({{"source", match["source"]}, {"kind", example["kind"]},
+            {"input_sha256", example["input_sha256"]}, {"input_companion_required", example["input_companion_required"]}}));
+      }
+    }
+    const auto &lead = entry["git_source"];
+    const auto locator = git_leads.find(id.asString());
+    if (locator != git_leads.end()) {
+      const auto resolved = git_material(binding, locator->second, [&](const auto &contents, const auto &hash) {
+        check(sha(contents) == hash, "Git lead object differs from its pin");
+        auto ref = object({{"path", "material/" + hash}, {"sha256", hash}, {"bytes", Json::UInt64(contents.size())}});
+        material(ref, hash);
+        return ref;
+      });
+      check(options.empty() && entry["source_status"] == "git-header-lead" && dump(lead) == dump(resolved),
+            "Git lead metadata differs from the pinned Git object or notice");
+      git_leads.erase(locator);
+    } else {
+      check(lead.isNull() && entry["source_status"] == (options.empty() ? "source-material-missing" : "archived-source"),
+            "Pending source status differs from verified material");
+    }
+    check(summary["has_archived_fixture"] == !fixtures.empty(), "Review fixture index differs");
+    const auto route = file_value_reader_route(binding["key"], !raw["args"].empty() || raw.isMember("when"));
+    auto prerequisites = audited["outstanding_requirements"];
+    if (lead.isObject())
+      prerequisites[0u] = "reviewed_source_closure";
+    check(prerequisites == entry["outstanding_requirements"], "Pending scope requirements differ from discovery");
+    results.append(object({{"binding", binding}, {"ledger_revision", entry["ledger_revision"]},
+        {"source_status", entry["source_status"]}, {"archived_fixtures", fixtures}, {"route", route},
+        {"has_direct_value_fixture", has_direct_values}, {"execution_permitted", false},
+        {"disposition", "deferred_pending_qualification"}, {"outstanding_requirements", prerequisites}}));
+  }
+  check(git_leads.empty(), "Pinned Git lead does not refer to a pending binding");
+  return results;
 }
 } // namespace v5

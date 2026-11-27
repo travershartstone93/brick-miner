@@ -224,6 +224,18 @@ J reject_sibling(const Path &work, const Replay &wanted, const Replay &peer) {
 }
 } // namespace
 
+std::string file_value_reader_route(const J &ports, bool needs_parameters) {
+  if (!ports["from"].asString().starts_with("in:"))
+    return "requires_file_input_companion";
+  if (needs_parameters)
+    return "requires_parameter_or_guard_support";
+  if (ports["to"] == "strings")
+    return "string_sequence";
+  if (ports["to"] == "integers")
+    return "requires_integer_sequence_delivery";
+  return "outside_file_value_output_scope";
+}
+
 Path replay_file_values(const Path &package, const std::string &pin, const Path &regular) {
   verify(package, pin);
   const auto manifest = load(package / "manifest.json");
@@ -246,8 +258,7 @@ Path replay_file_values(const Path &package, const std::string &pin, const Path 
   for (const auto &entry : discovery["records"]) {
     const auto &binding = entry["binding"], &key = binding["key"];
     const auto &raw = raw_rows.at(binding["binding_sha256"].asString());
-    if (!key["from"].asString().starts_with("in:") || key["to"] != "strings" ||
-        !raw["args"].empty() || raw.isMember("when"))
+    if (file_value_reader_route(key, !raw["args"].empty() || raw.isMember("when")) != "string_sequence")
       continue;
     const auto directory = work / binding["logical_id"].asString();
     auto current = replay(package, directory, client, entry, raw, writer);

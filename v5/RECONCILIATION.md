@@ -2435,3 +2435,32 @@ r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
 The same entry point found all five qualifying bindings. It replayed `object_keys` and the four TAR and ZIP all-member and regular-file bindings, representing three existing capabilities. It passed 44 standalone cases in two fresh processes per case. All 31 successful values satisfied the writer scope. The 88 ordinary executions reproduced five archived emitter and executable hashes and all file verdicts across absent and existing destinations. Each exact removal blocked delivery and preserved all 107 sibling rows. Two same-port substitutions reached the direct value oracle and failed where the all-member result included entries the regular-file operation excludes. Wrong package pins and a compatibility-only package were refused. [Replay receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-replay-XXjnoPd5/receipt.json)
 
 This work adds one reusable direct client and one shared replay path. It reuses the original cases and archive generators without new per-binding code or fixture authoring. Human authoring time remains unmeasured. The first run took 73.9 seconds and the 43.1-second clean repeat produced the same receipt and fixture hashes. Language, capability-gap, XML-domain and native harness regressions passed. The tested scope is the exact staged view and the scoped string writer. New capability yield and catalog stages were zero. The next increment connects prepared source-review inputs to this qualification path with exact authorization checks before execution. The pending review includes five string-value leads and one integer-value lead. Integer delivery requires its own verified writer path, and the fresh H5b screening has zero ready candidates. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-replay-XXmcpwdq/receipt.json) · [Control and tool pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-verify-ggwVylhA/pins.sha256)
+
+### H1b file-value admission
+
+The intake command uses the same structural route check as the approved reader replay. For retained bindings it verifies both catalog packages, rederives source and fixture matches from the pinned active cohort, and binds Git locators and notices to the original independently pinned TSV. It preserves the full projection preflight as historical lineage. For fresh screening it verifies the admitted goal, its diagnostic and the screened inputs, derives the two structural edges from the typed task and checks both catalogs for duplicates. Review and discovery evidence grant zero candidate executions. [Fresh screening manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/v5-h1b-fresh-source-GZqAPbe2/manifest.json)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+f="$r/v5-h1b-full-inventory-baseline-JD2n3Ktj"
+sha256sum --quiet -c "$f/pins.sha256" || exit 1
+common=("$r/v5-queue-XXH5XMi9/stage/package" "$f/inventory.json"
+  4e8bfa2e8e8ea71bd999e7fb795360b1c42b3fa2bfa79ce2dfa0cbe7326ec4f0
+  --source-registry "$f/registry.json"
+  cba301c77a5a51e01b7ba30edcb4c48cc6d4fb16a223dd0fe80209d676bd2d48)
+.build/v5-inventory --review-file-value-admission "$r/v5-queue-XXRgVqOQ/stage/package" \
+  91639372081a6a180266b0b7ca20c0df6906a96b53676bf7776fa222ec1f7cfc "${common[@]}" \
+  "$r/v5-h1b-pending-review-XXtadMtz/review/manifest.json" \
+  bb959f7fb3ea6eb263df4400f99102abc95b32aa1ca407e792798828cff82ca1 \
+  --git-leads-sha256 fb9f644576e22d78c353559493c649cfc83ad2e5292fa8fc87c54b1199684e9c
+.build/v5-inventory --review-file-value-admission "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6 "${common[@]}" \
+  "$r/../v5-h1b-fresh-source-GZqAPbe2/manifest.json" \
+  647f98bb8b8ad63d6f64911a31623193815f68a4ddbb02222558dab9bcc8a754
+~~~
+
+The retained run automatically deferred all 28 bindings with explicit prerequisites. Nine have parameter-free file-to-strings signatures, five with direct archived value fixtures. Two have parameter-free integer-sequence signatures, one with a direct value fixture. Of the other 17, six need parameter or guard support, four need a file-input companion and seven have different output types. Four of the six parameterized bindings also have archived direct value fixtures. These fixture counts overlap the route counts. All 28 lack exact callable approval, an approved qualification route and independent evidence. The four Git-only leads also need source-closure review. The fresh run deferred its one json-c candidate and confirmed both missing structural edges for the admitted integer count goal. There were zero fresh per-binding edits, zero reader compilations or executions, zero staged bindings and zero distinct capability acquisitions. Both runs reused manually prepared inputs. Shared and historical authoring effort was unmeasured. [Retained receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-admission-XXjawCOz/receipt.json) · [Fresh receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-admission-XX3ivcUH/receipt.json)
+
+Each clean repeat reproduced its receipt byte for byte. Execution traces showed no compiler, index helper, planner, emitter or candidate process. Retained checks took 1.61 and 1.55 seconds, and fresh checks took 0.93 and 0.95 seconds under tracing. Seven negative controls refused forged callable scope, substituted Git provenance and notice, a repinned Git locator list, forged fresh readiness, unrelated gap edges and a stale digest. The old discovery receipt and five-reader qualification replay still matched byte for byte. Language, capability-gap, XML-domain and harness regressions passed. The next reusable increment is to verify how the signed-64-bit writer evidence can support file-value qualification using approved measured-output paths as controls. [Controls, timings and pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-admission-verify-2msi5fAe/pins.sha256)

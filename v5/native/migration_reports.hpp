@@ -88,8 +88,17 @@ miner::J emit_json_file_suite(const miner::Path &work, const miner::Path &catalo
 miner::J run_planned_json_file_suite(const miner::Path &directory, const miner::Path &executable,
                                      const miner::J &provider, const miner::J &chain, const miner::J &tests);
 miner::J archive_file_value_cases(const miner::Path &archive, const miner::Path &work);
+std::string file_value_reader_route(const miner::J &ports, bool needs_parameters);
 miner::Path replay_file_values(const miner::Path &package, const std::string &pin,
                               const miner::Path &regular);
+miner::J pending_file_value_admission(const miner::Path &package, const std::string &pin,
+    const miner::Path &regular, const miner::Path &inventory, const std::string &inventory_pin,
+    const miner::Path &registry, const std::string &registry_pin, const miner::Path &review,
+    const miner::J &manifest, const std::string &git_leads_pin);
+miner::Path review_file_value_admission(const miner::Path &package, const std::string &pin,
+    const miner::Path &regular, const miner::Path &inventory, const std::string &inventory_pin,
+    const miner::Path &registry, const std::string &registry_pin, const miner::Path &input,
+    const std::string &input_pin, const std::string &git_leads_pin);
 void make_directory_case(const miner::Path &dir, const miner::J &fixture);
 miner::J observe_directory_cases(const miner::Path &exe, const miner::Path &work,
                                  const miner::J &cases);
