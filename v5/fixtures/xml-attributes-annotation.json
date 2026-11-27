@@ -1,0 +1,31 @@
+{
+  "description":"List attribute names on XPath-selected XML elements in document and attribute source order.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"An XML file path and a NUL-free XPath expression selecting elements.",
+    "semantic_output":"An owned ordered sequence of attribute names, retaining repetitions across elements.",
+    "parameters":{"xpath":"text"}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","XML XPath readers"],"application":["XML inspection","attribute inventories"],
+    "construction_role":["file reader"],"abstraction":["XPath element selection to attribute-name sequence"],
+    "implementation_form":["retained C++ wrapper over pugixml"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","pinned pugixml 1.16","Qt6Core headers for the shared source unit"],
+    "resources":["Loads an XML document before evaluating the selector. Runtime and memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable XML document and a NUL-free XPath expression yielding a node set. Choose elements to enumerate their attributes.","evidence":["source.json","original/providers/structure.hpp"]},
+    "postconditions":{"status":"observed","detail":"The selected elements were visited in document order even when union operands were reversed, and each element's attributes followed source order. Lexical qualified names and repetitions were retained.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested attribute-only and text-node selections contributed no attribute names. Missing, empty and malformed XML were refused, and invalid or scalar XPath raised xpath_exception. Direct XPath processing stopped at the tested embedded NUL.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"The input bytes stayed unchanged. Tested failures in the ordinary chain left the output absent or preserved its sentinel.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"An empty selection returned an empty sequence. The repeated union operand did not duplicate its element. Attribute values were outside the output sequence.","evidence":["spec.json","standalone.json","saved-use.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"The tests establish bounded ordering observations. Resource bounds and broader portability remain unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"XPath behavior was checked with frozen public examples and the archived project example.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"A single synchronous call with a local XML document.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the path and XPath and returns owned strings.","evidence":["client.cpp","original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent file changes and reads were not tested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was not tested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned example lists x, y, x over two selected elements. Both H047 saved roles selected the same attribute-name reader.","evidence":["source.json","saved-use.json"]},
+    "specification_question":{"status":"declared","detail":"Do you need the attribute names on selected elements or the values of specific attributes?","evidence":["standalone.json","integration.json"]}
+  }
+}

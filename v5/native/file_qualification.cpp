@@ -61,7 +61,7 @@ J complete_file_plan(const Path &bundle, const Path &out, const J &spec,
   return p;
 }
 J observe_json_file(const Path &exe, const Path &dir, const J &test,
-                    JsonFileProbe probe, bool existing) {
+                    JsonFileProbe probe, bool existing, const std::string &input) {
   const bool writes = probe != JsonFileProbe::direct_reader;
   const auto fault = test["fault"].asString();
   const std::string target = fault == "missing-parent" ? "missing/out" : "out";
@@ -80,7 +80,7 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
   argv.push_back("in");
   if (writes)
     argv.push_back(target);
-  const auto result = execute(argv, {.seconds = 8, .probe_limits = true});
+  const auto result = execute(argv, {.input = input, .seconds = 8, .probe_limits = true});
   const auto name = test["name"].asString();
   const auto failed = test.isMember("error");
   check(result.status == (failed ? 1 : 0), "Unexpected JSON probe exit for " + name);

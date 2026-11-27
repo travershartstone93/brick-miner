@@ -1621,6 +1621,25 @@
   ],
   "jobs": [
     {
+      "source":"retained-nested-lists","route":"direct","target":"xml_attributes",
+      "callable":"bricks::xml_attributes","tests":"v5/fixtures/xml-attributes.json","stream":"foundational",
+      "approval_reference":"Local H1b requalification of exact x08 from the retained MIT structure archive and signed installed pugixml.",
+      "priority":{"path":"v5-active-binding-review-XXUnJYHY/report.json",
+                  "sha256":"5f0af5412642ad755e4ce1cd963bee2e5e06590a079561bccb17ca60df4cb577"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H047/run/calls/interpret/response.json",
+                              "sha256":"6e0c486ce74aba86844b5bd1b44b8118c09b141c0decc331cf83a2bf31a11852"},
+      "saved_emission":{"path":"english-audit-bcsgf8pi/replay-staged/H047/run/components/emission.json",
+                        "sha256":"d8e3cfe63cdaf15b2e286cba7d45f45d5bf80058763ea39d8abd3b1fb3231a5a"},
+      "runtime":{"archive":"/var/cache/pacman/pkg/pugixml-1.16-1.1-x86_64_v3.pkg.tar.zst",
+                 "sha256":"309219e60c293912f28a82fd22b87aa2a762462a49a2a5f505356051fb6546fa",
+                 "signature_sha256":"d91826fa8cb98e04aa52a4eb2e94d5f0c5f3015c814f2fa75c8c497c51099b5a",
+                 "signer":"882DCFE48E2051D48E2562ABF3B607488DB35A47","pkgver":"1.16-1.1","license":"MIT",
+                 "files":{"usr/include/pugixml.hpp":"0b7c94701df3d50981ffafe57f177c77b940e347c6e5d01073e4161f61299212",
+                          "usr/include/pugiconfig.hpp":"e6c51fbc9a765608bd214ea47d229d3bbd6b650036cdffc94b96b498c202495c",
+                          "usr/lib/libpugixml.so.1.16":"20ded0a98747866c0b02e9dad819f87556ab83e7042ef3af978b57b1202c7c8e",
+                          "usr/share/licenses/pugixml/LICENSE.md":"90974fbb120e966b452654eaae3ba6ee55f3647db3b28918a7649733ee99da97"}}
+    },
+    {
       "source":"retained-nested-lists","route":"direct","target":"write_nested_lists",
       "callable":"bricks::save_groups","tests":"v5/fixtures/write-nested-lists.json","stream":"foundational",
       "approval_reference":"Local H1b requalification of the j85 layers-to-JSON writer from the approved retained structure archive.",
@@ -3539,6 +3558,11 @@
         "binding_id": "write_nested_lists",
         "manifest": "v5-write-nested-lists-XXy1MTYl/stage/manifest.json",
         "sha256": "ea444d243ad716761a96e2d01a337dd2e685dd3123fac5d350acd3ac02699972"
+      },
+      {
+        "binding_id": "xml_attributes",
+        "manifest": "v5-xml-attributes-XXNtRQvL/stage/manifest.json",
+        "sha256": "57d6212dc1257bc88415cdc0e2f6c1b2fc63b5a84da1656b0f9084e56fe41279"
       }
     ]
   },

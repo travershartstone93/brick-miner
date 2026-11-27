@@ -1,0 +1,26 @@
+{
+  "binding":{"component_id":"x08","binding_id":"xml_attributes","from":"in:application/xml","to":"strings"},
+  "saved_xpath":"/feed/article",
+  "cases":[
+    {"name":"archived-example","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["x","y","x"]},
+    {"name":"saved-h047-attribute-names","xpath":"/feed/article","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":["state","section","z","a","state","section","state","section","a"]},
+    {"name":"reverse-union-document-order","xpath":"/feed/article[3] | /feed/article[1]","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":["state","section","z","a","state","section","a"]},
+    {"name":"qualified-attribute-names","xpath":"/root/a","input":"<root><a xmlns:n=\"urn:example\" n:key=\"one\" key=\"two\"/><a/></root>","expected":["xmlns:n","n:key","key"]},
+    {"name":"attribute-node-selection","xpath":"/feed/article/@state","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":[]},
+    {"name":"no-match","xpath":"/root/absent","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":[]},
+    {"name":"text-node-selection","xpath":"/feed/article/text()","input":"<feed><article state=\"live\">example</article></feed>","expected":[],"direct_only":true},
+    {"name":"union-deduplicates-element","xpath":"/feed/article[1] | /feed/article[1]","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":["state","section","z","a"],"direct_only":true},
+    {"name":"selector-byte-after-nul","xpath":"/feed/article\u0000[","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":["state","section","z","a","state","section","state","section","a"],"direct_only":true},
+    {"name":"missing-xml","xpath":"/root/a","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"unclosed-element","xpath":"/root/a","input":"<root><a x=\"1\"></root>","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"empty-xml","xpath":"/root/a","input":"","error":"invalid_argument","message":"Invalid XML"},
+    {"name":"malformed-xpath","xpath":"/root/a[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception"},
+    {"name":"scalar-xpath","xpath":"count(/root/a)","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception","direct_only":true}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-xpath","parameters":{}},
+    {"name":"numeric-xpath","parameters":{"xpath":42}},
+    {"name":"wrong-field","parameters":{"selector":"/root/a"}}
+  ],
+  "text_sibling":{"name":"state-values","xpath":"/feed/article/@state","input":"<feed><article state=\"draft\" section=\"Alpha\" z=\"1\" a=\"2\"/><article state=\"live\" section=\"Alpha\"/><article state=\"draft\" section=\"Cold\" a=\"3\"/><article/></feed>","expected":["draft","live","draft"]}
+}
