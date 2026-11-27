@@ -210,3 +210,10 @@ $(BUILD_DIR)/v5-xml-domain: tests/v5/xml-domain.cpp tests/v5/xml-restricted.hpp 
 .PHONY: check-v5-xml-domain
 check-v5-xml-domain: $(BUILD_DIR)/v5-xml-domain
 	"$(BUILD_DIR)/v5-xml-domain"
+
+$(BUILD_DIR)/v5-xpath-input: tests/v5/xpath-input.cpp tests/v5/xpath-input.hpp
+	mkdir -p "$(BUILD_DIR)"
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 $(HOST_FLAGS) $< -lQt6Core -lpugixml -o "$@"
+
+$(BUILD_DIR)/v5-xpath-admission: tests/v5/xpath-admission.cpp tests/v5/xpath-input.hpp $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS))) | $(BUILD_DIR)/v5-xpath-input
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lsqlite3 -o "$@"
