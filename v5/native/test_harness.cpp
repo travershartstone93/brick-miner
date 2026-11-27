@@ -42,15 +42,15 @@ std::string bounded_file(const Path &path, std::uintmax_t limit) {
   return content;
 }
 
-enum class ScanRoot { maintained, forbidden_cache, absent };
+enum class Runner { maintained, forbidden_cache, absent, cross_file };
 
-struct LanguageCase {
+struct TestCase {
   J spec;
-  ScanRoot root_kind;
+  Runner runner;
   int wall_ms, output_bytes;
 };
 
-LanguageCase language_case(const std::string &data, const std::string &test_id) {
+TestCase selected_test(const std::string &data, const std::string &test_id) {
   Json::CharReaderBuilder parser;
   Json::CharReaderBuilder::strictMode(&parser.settings_);
   std::istringstream stream(data);
@@ -77,11 +77,11 @@ LanguageCase language_case(const std::string &data, const std::string &test_id) 
       spec = test;
   }
   check(spec.isObject(), "Unknown selected test: " + test_id);
-  check(spec["owner"] == "brick-miner" && spec["runner"] == "miner.language" &&
+  check(spec["owner"] == "brick-miner" &&
             spec["environment"] == "miner_linux_corpus" &&
             (spec["suite"] == "development" || spec["suite"] == "negative_control") &&
             (!spec.isMember("availability") || spec["availability"] == "available"),
-        "Selected test is outside the supported miner language adapter");
+        "Selected test is outside the supported miner development scope");
   (void)positive(spec, "revision", 1000000);
   for (const auto *field : {"milestones", "obligations"}) {
     check(spec[field].isArray(), "Expected registry string array");
@@ -89,9 +89,7 @@ LanguageCase language_case(const std::string &data, const std::string &test_id) 
       check(value.isString() && !value.asString().empty(), "Invalid registry string array");
   }
   fields_only(spec["oracle"], {"id", "scope"});
-  check(spec["oracle"]["id"] == "miner.language.audit_policy" &&
-            spec["oracle"]["scope"] == "public_development",
-        "Unsupported miner language oracle");
+  check(spec["oracle"]["scope"] == "public_development", "Unsupported miner oracle scope");
   fields_only(spec["evidence"], {"baseline"});
   const auto &baseline = spec["evidence"]["baseline"];
   fields_only(baseline, {"path", "sha256"});
@@ -99,38 +97,41 @@ LanguageCase language_case(const std::string &data, const std::string &test_id) 
             pin(text_field(baseline, "sha256")),
         "Invalid baseline evidence reference");
   const auto &inputs = spec["inputs"];
-  ScanRoot kind;
-  if (inputs == object({{"root", "miner_worktree"}})) {
-    kind = ScanRoot::maintained;
+  Runner runner;
+  if (spec["runner"] == "miner.cross_file") {
+    check(spec["oracle"]["id"] == "miner.cross_file.fixture_observations",
+          "Unsupported cross-file oracle");
+    fields_only(inputs, {"fixture", "fixture_tree_sha256"});
+    check(inputs["fixture"] == "tests/project/fixture" &&
+              pin(text_field(inputs, "fixture_tree_sha256")),
+          "Invalid pinned cross-file fixture");
+    runner = Runner::cross_file;
   } else {
-    fields_only(inputs, {"root", "fixture"});
-    check(inputs["root"] == "fixture", "Unsupported language scan root");
-    const auto fixture = text_field(inputs, "fixture");
-    check(fixture == "empty_forbidden_cache_directory" || fixture == "absent_root",
-          "Unknown language fixture");
-    kind = fixture == "absent_root" ? ScanRoot::absent : ScanRoot::forbidden_cache;
+    check(spec["runner"] == "miner.language", "Unsupported miner runner");
+    check(spec["oracle"]["id"] == "miner.language.audit_policy",
+          "Unsupported miner language oracle");
+    if (inputs == object({{"root", "miner_worktree"}})) {
+      runner = Runner::maintained;
+    } else {
+      fields_only(inputs, {"root", "fixture"});
+      check(inputs["root"] == "fixture", "Unsupported language scan root");
+      const auto fixture = text_field(inputs, "fixture");
+      check(fixture == "empty_forbidden_cache_directory" || fixture == "absent_root",
+            "Unknown language fixture");
+      runner = fixture == "absent_root" ? Runner::absent : Runner::forbidden_cache;
+    }
   }
-  check(spec["expected"] == (kind == ScanRoot::forbidden_cache ? "expected_refusal"
-                                                             : "pass_verified"),
-        "Expected disposition differs from the language case");
+  check(spec["expected"] == (runner == Runner::forbidden_cache ? "expected_refusal"
+                                                               : "pass_verified"),
+        "Expected disposition differs from the registered case");
   const auto &budget = spec["budget"];
   fields_only(budget, {"wall_ms", "max_output_bytes"});
-  return {spec, kind, positive(budget, "wall_ms", 180000),
+  return {spec, runner, positive(budget, "wall_ms", runner == Runner::cross_file ? 600000 : 180000),
           positive(budget, "max_output_bytes", 2 * 1024 * 1024)};
 }
 
-void observe_language(const LanguageCase &test, const Result &process,
+void observe_language(const TestCase &test, const Result &process,
                       J &observations, std::string &status, std::string &failure) {
-  if (process.output_exhausted) {
-    status = "budget_exhausted";
-    failure = "read_or_output_budget";
-    return;
-  }
-  if (process.timed_out) {
-    status = "timeout";
-    failure = "wall_budget";
-    return;
-  }
   if (process.status == 2) {
     failure = "language_scan_unavailable";
     return;
@@ -146,7 +147,7 @@ void observe_language(const LanguageCase &test, const Result &process,
   observations = object({{"files", Json::UInt64(files)},
                          {"violations", Json::UInt64(violations)}});
   if (process.status == 0 && violations == 0 && process.err.empty()) {
-    if (test.root_kind == ScanRoot::maintained && files > 0) {
+    if (test.runner == Runner::maintained && files > 0) {
       status = "pass_verified";
       failure.clear();
     } else {
@@ -155,7 +156,7 @@ void observe_language(const LanguageCase &test, const Result &process,
     }
   } else if (process.status == 1 && violations > 0) {
     observations["disposition"] = "policy_violation";
-    if (test.root_kind == ScanRoot::forbidden_cache && files == 0 &&
+    if (test.runner == Runner::forbidden_cache && files == 0 &&
         violations == 1 && process.err == "\"__pycache__\" violates the project language rule\n") {
       status = "expected_refusal";
       failure.clear();
@@ -168,7 +169,72 @@ void observe_language(const LanguageCase &test, const Result &process,
   }
 }
 
-J run_language(const LanguageCase &test, const Path &tool, const Path &work) {
+std::string fixture_hash(const Path &fixture) {
+  std::map<std::string, std::string> files;
+  for (const auto &entry : fs::recursive_directory_iterator(fixture)) {
+    const auto path = entry.path();
+    check(!entry.is_symlink() && (entry.is_regular_file() || entry.is_directory()),
+          "Unexpected cross-file fixture member");
+    if (entry.is_regular_file())
+      files.emplace(path.lexically_relative(root).generic_string(), sha(bytes(path)));
+  }
+  std::string manifest;
+  for (const auto &[name, digest] : files)
+    manifest += digest + "  " + name + '\n';
+  return sha(manifest);
+}
+
+Strings cross_file_command(const TestCase &test, const Path &tool,
+                           const Path &work, J &resolved, std::string &failure) {
+  const auto fixture = root / "tests/project/fixture";
+  const auto actual = fixture_hash(fixture);
+  resolved["fixture_tree_sha256"] = actual;
+  check(actual == test.spec["inputs"]["fixture_tree_sha256"].asString(),
+        "Cross-file fixture tree digest mismatch");
+
+  failure = "runner_unavailable";
+  fs::create_directory(work / "scratch");
+  auto command = sandbox(tool, work / "scratch");
+  command.insert(command.end() - 1, {"--setenv", "PATH", "/usr/bin",
+                                     "--setenv", "HOME", "/tmp",
+                                     "--setenv", "TMPDIR", "/case",
+                                     "--symlink", "usr/bin", "/bin", "--proc", "/proc"});
+  const auto probe = root / "src/project_probe.hpp";
+  const auto miner_tool = root / ".build/project-miner", scan = root / ".build/brick-scan";
+  resolved["project_probe_sha256"] = sha(bytes(probe));
+  resolved["project_miner_sha256"] = sha(bytes(miner_tool));
+  resolved["brick_scan_sha256"] = sha(bytes(scan));
+  for (const auto *name : {"clang++", "cmake", "ninja"})
+    resolved[std::string(name) + "_sha256"] = sha(bytes(Path("/usr/bin") / name));
+  for (const auto &path : {fixture, root / "src/host/common.cpp", probe, miner_tool, scan})
+    command.insert(command.end() - 1, {"--ro-bind", path.string(), path.string()});
+  command.push_back("--observations");
+  return command;
+}
+
+void observe_cross_file(const Result &process, const Path &work, J &observations,
+                        std::string &status, std::string &failure) {
+  if (process.status != 0) {
+    failure = "runner_failure_unlocalized";
+    return;
+  }
+  failure = "invalid_runner_receipt";
+  const auto result = parse(process.out);
+  check(result["callables"] == 7 && result["inputs_per_callable"] == 9 &&
+            result["fixture_variants"] == 3 &&
+            result["relocation_and_reordering_matched"] == true &&
+            result["renamed_ids_distinct"] == true &&
+            pin(text_field(result, "original_inventory_sha256")) &&
+            pin(text_field(result, "renamed_inventory_sha256")) &&
+            result["original_inventory_sha256"] != result["renamed_inventory_sha256"] &&
+            fs::is_empty(work / "scratch"),
+        "Incomplete cross-file observations or remaining scratch files");
+  observations = result;
+  status = "pass_verified";
+  failure.clear();
+}
+
+J run_test(const TestCase &test, const Path &bin, const Path &work) {
   const auto start = Clock::now();
   J row = object({{"test", test.spec}}), resolved = object(), artifacts = object();
   J exit, observations;
@@ -181,25 +247,33 @@ J run_language(const LanguageCase &test, const Path &tool, const Path &work) {
     resolved["baseline_sha256"] = baseline_pin;
     check(baseline_pin == baseline["sha256"].asString(), "Baseline evidence pin mismatch");
 
-    Path scan_root = root;
-    std::string scan = "/scan";
-    if (test.root_kind == ScanRoot::maintained) {
-      resolved["language_policy_sha256"] = sha(bytes(root / "AGENTS.md"));
+    Strings argv;
+    Path tool;
+    if (test.runner == Runner::cross_file) {
+      tool = bin / "project-regression";
+      argv = cross_file_command(test, tool, work, resolved, failure);
     } else {
-      scan_root = work / "fixture";
-      fs::create_directory(scan_root);
-      if (test.root_kind == ScanRoot::forbidden_cache)
-        fs::create_directory(scan_root / "__pycache__");
-      else
-        scan += "/nonexistent";
-      resolved["fixture_spec_sha256"] = sha(dump(test.spec["inputs"]));
+      tool = bin / "language-check";
+      Path scan_root = root;
+      std::string scan = "/scan";
+      if (test.runner == Runner::maintained) {
+        resolved["language_policy_sha256"] = sha(bytes(root / "AGENTS.md"));
+      } else {
+        scan_root = work / "fixture";
+        fs::create_directory(scan_root);
+        if (test.runner == Runner::forbidden_cache)
+          fs::create_directory(scan_root / "__pycache__");
+        else
+          scan += "/nonexistent";
+        resolved["fixture_spec_sha256"] = sha(dump(test.spec["inputs"]));
+      }
+      argv = sandbox(tool);
+      argv.insert(argv.end() - 1, {"--ro-bind", scan_root.string(), "/scan"});
+      argv.push_back(scan);
     }
     failure = "runner_unavailable";
     resolved["runner_binary_sha256"] = sha(bytes(tool));
-    auto argv = sandbox(tool);
     argv.front() = bwrap.string();
-    argv.insert(argv.end() - 1, {"--ro-bind", scan_root.string(), "/scan"});
-    argv.push_back(scan);
     row["argv"] = string_array(argv);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         Clock::now() - start).count();
@@ -215,7 +289,17 @@ J run_language(const LanguageCase &test, const Path &tool, const Path &work) {
       save(work / "stderr", process.err);
       artifacts["stdout"] = sha(process.out);
       artifacts["stderr"] = sha(process.err);
-      observe_language(test, process, observations, status, failure);
+      if (process.output_exhausted) {
+        status = "budget_exhausted";
+        failure = "read_or_output_budget";
+      } else if (process.timed_out) {
+        status = "timeout";
+        failure = "wall_budget";
+      } else if (test.runner == Runner::cross_file) {
+        observe_cross_file(process, work, observations, status, failure);
+      } else {
+        observe_language(test, process, observations, status, failure);
+      }
     }
   } catch (const std::exception &error) {
     row["diagnostic"] = error.what();
@@ -241,9 +325,8 @@ int main(int argc, char **argv) try {
   const auto registry_sha = sha(data);
   check(registry_sha == argv[3], "Test registry digest mismatch");
   const std::string id = argv[6];
-  const auto test = language_case(data, id);
+  const auto test = selected_test(data, id);
   const auto self = fs::canonical("/proc/self/exe");
-  const auto tool = self.parent_path() / "language-check";
   const auto requested = fs::absolute(argv[4]).lexically_normal();
   const auto work = fs::canonical(requested.parent_path()) / requested.filename();
   check_corpus(work);
@@ -256,7 +339,7 @@ int main(int argc, char **argv) try {
   if (fs::is_regular_file(bwrap))
     environment["bwrap_sha256"] = sha(bytes(bwrap));
 
-  const auto result = run_language(test, tool, work / id);
+  const auto result = run_test(test, self.parent_path(), work / id);
   const auto status = result["status"].asString();
   const bool passed = status == "pass_verified" || status == "expected_refusal";
   const int code = status == "infrastructure_error" ? 2 : passed ? 0 : 1;

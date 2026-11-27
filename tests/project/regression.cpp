@@ -78,8 +78,8 @@ J trial(const Path &work, const Names &names, bool reverse) {
       check(bool(source_output >> v), "short fixture output");
       col.push_back(v);
     }
-  run({root / "mine-project", "--source", app, "--database", build, "--output",
-       dest});
+  run({root / ".build/project-miner", "--source", app, "--database", build,
+       "--output", dest});
   auto records = load(dest / "inventory.json"),
        report = load(dest / "report.json");
   check(report["units"] ==
@@ -165,7 +165,9 @@ J trial(const Path &work, const Names &names, bool reverse) {
                  {"ids", ids}});
 }
 } // namespace
-int main() try {
+int main(int argc, char **argv) try {
+  const bool structured = argc == 2 && std::string_view(argv[1]) == "--observations";
+  check(argc == 1 || structured, "Usage: project-regression [--observations]");
   QTemporaryDir dir;
   check(dir.isValid(), "cannot create fixture directory");
   Path tmp = dir.path().toStdString();
@@ -175,8 +177,18 @@ int main() try {
   auto renamed = trial(tmp / "renamed", replacements, false);
   for (const auto &[s, values] : oracles)
     check(first["ids"][s] != renamed["ids"][s], "stale ID: " + s);
-  std::cout << "Passed cross-file discovery, rejection, isolated clients, "
-               "relocation, reordering and renaming.\n";
+  if (structured) {
+    std::cout << dump(object({{"callables", Json::UInt64(oracles.size())},
+                             {"inputs_per_callable", Json::UInt64(inputs.size())},
+                             {"fixture_variants", 3},
+                             {"relocation_and_reordering_matched", true},
+                             {"renamed_ids_distinct", true},
+                             {"original_inventory_sha256", first["inventory"]},
+                             {"renamed_inventory_sha256", renamed["inventory"]}}));
+  } else {
+    std::cout << "Passed cross-file discovery, rejection, isolated clients, "
+                 "relocation, reordering and renaming.\n";
+  }
   return 0;
 } catch (const std::exception &e) {
   std::cerr << e.what() << "\n";
