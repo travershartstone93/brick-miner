@@ -1,0 +1,34 @@
+{
+  "description":"Serialize a map of named string sets, including dependency maps, as a JSON object.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A map of string keys to sets of strings and a destination path.",
+    "semantic_output":"A JSON object with an array of strings per decoded key, in the corresponding set's iteration order.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","structured JSON writers"],
+    "application":["named collections","dependency graphs"],
+    "construction_role":["file writer"],
+    "abstraction":["named string sets to JSON object"],
+    "implementation_form":["retained C++ template over Qt QSaveFile"],
+    "platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","pinned Qt6Core","pugixml headers for the shared source unit"],
+    "resources":["Constructs the JSON object and serialized bytes in memory. Resource scaling remains unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a map of string keys to string sets and a destination path. The text preservation claim covers valid UTF-8 keys and values with a writable destination directory.","evidence":["source.json","original/providers/structure.hpp"]},
+    "postconditions":{"status":"observed","detail":"The independent parser recovered the expected key-to-array mapping with members in set iteration order. The direct client supplied already unique elements. In the complete round trip, repeated input elements became one member when the x02 reader built its sets.","evidence":["client.cpp","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The valid fixtures preserved NUL, distinct composed and decomposed keys, and escaped controls. Two malformed key bytes both decoded to U+FFFD and the later entry replaced the earlier one. Two distinct malformed value bytes became two identical U+FFFD strings.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"Successful writes created or replaced the destination. Missing-parent, directory-target and file-size-limit failures preserved the recorded file tree.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Successful direct calls left the map unchanged. The empty map produced an empty object. A self-cycle and a referenced name absent from the map both serialized in the tested case.","evidence":["client.cpp","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General round-trip equivalence, crash durability and resource bounds remain unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The JSON oracle and destination fault probes establish bounded observations.","evidence":[]},
+    "state_protocol":{"status":"declared","detail":"Construct the object, open QSaveFile, write the compact JSON and commit. The operation retains no writer object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the input map and path for one call. The caller controls the destination filesystem context.","evidence":["client.cpp","original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent writers and concurrent filesystem changes remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The retained registration routes the prerequisites port to write_named_sets. The round trip pairs it with the named_sets reader.","evidence":["source.json","integration.json"]},
+    "specification_question":{"status":"declared","detail":"Should the output serialize each collection as a set of strings in deterministic order?","evidence":["spec.json","integration.json"]}
+  }
+}

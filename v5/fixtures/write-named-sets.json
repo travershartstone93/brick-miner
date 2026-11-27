@@ -1,0 +1,17 @@
+{
+  "binding":{"component_id":"j85","binding_id":"write_named_sets","from":"prerequisites","to":"out:application/json"},
+  "cases":[
+    {"name":"archived-round-trip","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","direct_input":"{\"\\u00e9\":[\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","z"],"empty":[]}},
+    {"name":"empty-object","input":"{}","expected":{}},
+    {"name":"duplicates-and-case-sensitive-set-order","input":"{\"set\":[\"z\",\"a\",\"z\",\"A\",\"\"],\"none\":[]}","direct_input":"{\"set\":[\"\",\"A\",\"a\",\"z\"],\"none\":[]}","expected":{"set":["","A","a","z"],"none":[]}},
+    {"name":"writer-iterates-typed-set","input":"{\"set\":[\"z\",\"a\",\"A\",\"\"]}","expected":{"set":["","A","a","z"]},"direct_only":true},
+    {"name":"unicode-nul-and-escapes","input":"{\"a\\u0000b\":[\"\\u0000\",\"line\\nnext\",\"quote\\\"slash\\\\\",\"🚀\"],\"e\\u0301\":[\"decomposed\"],\"\\u00e9\":[\"composed\"],\"\":[\"\"]}","expected":{"a\u0000b":["\u0000","line\nnext","quote\"slash\\","🚀"],"é":["decomposed"],"é":["composed"],"":[""]}},
+    {"name":"cycle-and-undeclared-prerequisite","input":"{\"self\":[\"absent\",\"self\"]}","expected":{"self":["absent","self"]}},
+    {"name":"invalid-utf8-collisions","input":"[{\"80\":[\"6669727374\"],\"ff\":[\"ff\",\"80\",\"610062\"]}]","expected":{"�":["a\u0000b","�","�"]},"direct_only":true},
+    {"name":"missing-destination-parent","input":"{\"key\":[\"text\"]}","fault":"missing-parent","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"directory-destination","input":"{\"key\":[\"text\"]}","fault":"directory","error":"runtime_error","message":"JSON write failed","both_destinations":false},
+    {"name":"file-size-limit","input":"{\"key\":[\"the complete JSON exceeds eight bytes\"]}","fault":"limit-8","error":"runtime_error","message":"JSON write failed"}
+  ],
+  "named_lists_control":{"name":"same-input-as-named-lists","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","x","z"],"empty":[]}},
+  "nested_lists_control":{"name":"anonymous-lists","input":"[[\"z\",\"z\"],[],[\"a\"]]","expected":[["z","z"],[],["a"]]}
+}

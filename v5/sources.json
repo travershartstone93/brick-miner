@@ -1623,6 +1623,33 @@
     {
       "source": "retained-nested-lists",
       "route": "direct",
+      "target": "write_named_sets",
+      "callable": "bricks::save_named",
+      "tests": "v5/fixtures/write-named-sets.json",
+      "stream": "foundational",
+      "approval_reference": "Local H1b qualification of the retained j85 named string-set writer from the reviewed MIT structure archive.",
+      "priority": {
+        "path": "v5-active-binding-review-XXvFnL8p/report.json",
+        "sha256": "b66691f63fa266a26487eb7435106c14b6fd9bc2e3c1c85f64987539139fbb82",
+        "ledger_revision": "c038393a4e42f9b98b78b9406a6c97e0b903c1c432773f375fbe48b46c25b67a"
+      },
+      "reader": {
+        "manifest": "v5-named-sets-XXLEXxJ4/stage/manifest.json",
+        "sha256": "1e63b177842aaf593acfd369ff849ede9ae5d71a9c0a0441dd6b4adf8ee55936"
+      },
+      "registration": {
+        "path": "experiments/boilerplate/component-trial/expanded/register.cpp",
+        "sha256": "ef1d021fbe6b81b11d5179c18bec19295b01f5ee6157df1a6368bb951b841c02"
+      },
+      "fixture_files": {
+        "spec.json": "3305932433eddae569729b065fec93e186c37e9133c15595826c0e69d1c53ae5",
+        "client.cpp": "4ea077273fbeef0841941332e286adb0f416b0bb3651a5b5a214563842e98253",
+        "annotation.json": "e7136a5e95f55c32bd1c8890ada0943b4ad8e5f72e3c322708c51af421f51626"
+      }
+    },
+    {
+      "source": "retained-nested-lists",
+      "route": "direct",
       "target": "write_named_lists",
       "callable": "bricks::save_named",
       "tests": "v5/fixtures/write-named-lists.json",
@@ -3639,6 +3666,11 @@
         "binding_id": "write_named_lists",
         "manifest": "v5-write-named-lists-XXrdu08g/stage/manifest.json",
         "sha256": "2dec43593950da944d305a3d66ef16e1e147cdacac81ce572e96c98ac9779543"
+      },
+      {
+        "binding_id": "write_named_sets",
+        "manifest": "v5-write-named-sets-XX6dzl5k/stage/manifest.json",
+        "sha256": "056ca07b22e2b821e818a1211dabd3b91bf62502fa956d564dcc0d3ef9912987"
       }
     ]
   },
