@@ -1530,6 +1530,17 @@
   ],
   "jobs": [
     {
+      "source":"retained-nested-lists","route":"direct","target":"named_lists",
+      "callable":"bricks::named<bricks::NamedLists>","tests":"v5/fixtures/named-lists.json","stream":"foundational",
+      "approval_reference":"Local H1b requalification of x01 from the exact reviewed project MIT archive used for x03, under the same dependency notices and detached staging scope.",
+      "priority":{"path":"v5-active-binding-review-XX78b9bd/report.json",
+                  "sha256":"155dfee39e08556c969872676ffa74939346e2c4991e1b71ba2c26f4b2c93d0b"},
+      "telemetry":{"receipt":"v5-sensor-history-replay-XXAGXfAx/report.json","sha256":"6df035658af1a276ab9feff95063fde93544da0c36ab3ce1101a496bca479b3c",
+                   "input_root":"english-audit-bcsgf8pi/replay-staged/H037"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H037/run/calls/interpret/response.json",
+                              "sha256":"75d7a4b998cc58cbfee82d632477702ac6a9bba962dea4b3be56e103e871aef2"}
+    },
+    {
       "source":"retained-text-measures","route":"direct","target":"matching_lines",
       "callable":"bricks::contains_text","tests":"v5/fixtures/matching-lines.json","stream":"foundational",
       "documentation_sha256":"15459d1462e44736ce30c63c82ded87d5f6188b69390a6e7aaedab6a13316599",
@@ -3342,6 +3353,11 @@
         "binding_id": "matching_lines",
         "manifest": "v5-matching-lines-XXobXqI7/stage/manifest.json",
         "sha256": "1a9e37d71aaae5eef21a0feeef3af70ab066fa8a3fb363d60f0847b72e62fd4d"
+      },
+      {
+        "binding_id": "named_lists",
+        "manifest": "v5-named-lists-XXL6Js1h/stage/manifest.json",
+        "sha256": "d0f0b6a437f096208c17fc703f72cc8445f95f145debe3373e23e69c3c896c21"
       }
     ]
   },

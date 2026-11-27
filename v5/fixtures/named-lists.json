@@ -1,0 +1,22 @@
+{
+  "binding":{"component_id":"x01","binding_id":"named_lists","from":"in:application/json","to":"named_lists"},
+  "cases":[
+    {"name":"archived-example","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","x","z"],"empty":[]}},
+    {"name":"encounter-order-and-repeated-items","input":"{\n\"z\":[\"z\",\"a\",\"z\",\"\"],\"p\":[],\"a\":[\"z\",\"a\",\"z\",\"\"]\n}\n","expected":{"z":["z","a","z",""],"p":[],"a":["z","a","z",""]}},
+    {"name":"empty-object","input":"{}","expected":{}},
+    {"name":"exact-unicode-and-nul","input":"{\"\\u0000key\":[\"a\\u0000b\",\"🚀\",\"line\\nnext\"],\"e\\u0301\":[\"distinct\"],\"\\u00e9\":[],\"\":[\"\"]}","expected":{"\u0000key":["a\u0000b","🚀","line\nnext"],"é":["distinct"],"é":[],"":[""]}},
+    {"name":"duplicate-member-name","input":"{\"sensor\":[\"early\"],\"se\\u006esor\":[\"later\",\"later\"]}","expected":{"sensor":["later","later"]}},
+    {"name":"anonymous-list-of-lists","input":"[[\"named elsewhere\"],[]]","error":"invalid_argument","message":"Expected an object"},
+    {"name":"scalar-member-after-valid-member","input":"{\"keep\":[\"first\"],\"scalar\":\"no\"}","error":"invalid_argument","message":"Expected an array"},
+    {"name":"nested-object-member","input":"{\"x\":{\"sensor\":[\"v\"]}}","error":"invalid_argument","message":"Expected an array"},
+    {"name":"number-inside-list","input":"{\"x\":[\"legitimate\",21]}","error":"invalid_argument","message":"Expected a string"},
+    {"name":"boolean-inside-list","input":"{\"x\":[true]}","error":"invalid_argument","message":"Expected a string"},
+    {"name":"null-inside-list","input":"{\"x\":[null]}","error":"invalid_argument","message":"Expected a string"},
+    {"name":"nested-array-inside-list","input":"{\"x\":[[\"nested\"]]}","error":"invalid_argument","message":"Expected a string"},
+    {"name":"malformed-json","input":"{\"x\":[\"a\"],","error":"invalid_argument"},
+    {"name":"missing-input","error":"runtime_error","message":"Cannot open JSON"}
+  ],
+  "telemetry":["ordinary","boundary","empty","transfer","sparse"],
+  "nested_sibling":{"name":"anonymous-array","input":"[[\"z\",\"z\"],[],[\"a\"]]","expected":[["z","z"],[],["a"]]},
+  "set_sibling":{"name":"same-archived-object","input":"{\"\\u00e9\":[\"x\",\"x\",\"z\"],\"empty\":[]}","expected":{"é":["x","z"],"empty":[]}}
+}

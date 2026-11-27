@@ -1,0 +1,31 @@
+{
+  "description":"Read a JSON object as a map of text names to ordered lists of strings.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A readable file containing a JSON object whose values are arrays of strings.",
+    "semantic_output":"An owned map of decoded text names to owned ordered string lists.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","JSON collection readers"],"application":["named-list imports","grouped text data"],
+    "construction_role":["file reader"],"abstraction":["named sequences of strings"],
+    "implementation_form":["retained C++ template instantiated with a map of vectors"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","Qt6Core JSON and file I/O","pugixml headers for the shared interface"],
+    "resources":["Reads the whole file before constructing the map. Runtime and memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable path and a JSON object containing only arrays of strings as values.","evidence":["original/providers/structure.hpp","source.json"]},
+    "postconditions":{"status":"observed","detail":"The tested reads retained decoded keys, empty names and lists, the order of each list and repeated items. The C++ result is a map. Object-member encounter order is outside the interface.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"Anonymous lists and all five H037 object-array inputs, including the empty array, raised Expected an object. Non-array values and non-string list elements failed. The tested repeated decoded object name retained the later value on the pinned Qt runtime. Duplicate-name handling across parsers is unqualified.","evidence":["spec.json","standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"Reads the input file. All tested failures left the source unchanged and left the ordinary destination absent or preserved its existing sentinel.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"The tested keys and values retained embedded NUL, and composed and decomposed UTF-8 spellings remained distinct. An empty object returned an empty map.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No exhaustive equivalence, parser-independence or resource-bound proof was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The independent JSON parse and native fixture checks establish bounded observations.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"The interface is a synchronous path-to-value call without a retained reader object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the path for the call and returns an owning map of vectors of strings.","evidence":["client.cpp","original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads and concurrent file modification remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned project example reads a named list with duplicated strings and an empty sibling list.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"Does the JSON have named arrays of strings, and should each list preserve duplicates and order?","evidence":["spec.json","standalone.json"]}
+  }
+}
