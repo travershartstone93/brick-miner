@@ -1,0 +1,27 @@
+{
+  "binding":{"component_id":"x06","binding_id":"xml_text","from":"in:application/xml","to":"strings"},
+  "saved_xpath":"/feed/article[@state='live']/title",
+  "cases":[
+    {"name":"archived-example","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["first","next"]},
+    {"name":"saved-h041-published-titles","xpath":"/feed/article[@state='live']/title","input":"<feed><article state=\"draft\"><title>Twin</title></article><article state=\"live\"><title>Shared &amp; Name</title></article><article state=\"live\"><title>Twin</title></article><article state=\"live\"><title>Shared &#38; Name</title></article><article state=\"live\"><title>twin</title></article></feed>","expected":["Shared & Name","Twin","Shared & Name","twin"]},
+    {"name":"reverse-union-document-order","xpath":"/root/a[2] | /root/a[1]","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["first","next"]},
+    {"name":"entity-attribute-values","xpath":"/root/a/@x","input":"<root><a x=\"A &amp; B\"/><a x=\"A &#38; B\"/><a x=\"\"/></root>","expected":["A & B","A & B",""]},
+    {"name":"first-text-chunk-and-empty","xpath":"/root/a","input":"<root><a>before<em>nested</em>after</a><a/><a><em>child</em></a></root>","expected":["before","",""]},
+    {"name":"cdata-and-normalized-newline","xpath":"/root/a","input":"<root><a><![CDATA[<tag>&text]]></a><a>alpha\r\nbeta</a><a>é é</a></root>","expected":["<tag>&text","alpha\nbeta","é é"]},
+    {"name":"no-match","xpath":"/root/absent","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":[]},
+    {"name":"selector-byte-after-nul","xpath":"/root/a\u0000[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["first","next"],"direct_only":true},
+    {"name":"empty-attribute-node","xpath":"/root/a/@y","input":"<root><a y=\"\"/><a x=\"1\"/></root>","expected":[""],"direct_only":true},
+    {"name":"missing-xml","xpath":"/root/a","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"unclosed-element","xpath":"/root/a","input":"<root><a>malformed</root>","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"empty-xml","xpath":"/root/a","input":"","error":"runtime_error","message":"Invalid or unreadable XML"},
+    {"name":"malformed-xpath","xpath":"/root/a[","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception"},
+    {"name":"scalar-xpath","xpath":"count(/root/a)","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","error":"xpath_exception","direct_only":true}
+  ],
+  "invalid_parameters":[
+    {"name":"missing-xpath","parameters":{}},
+    {"name":"numeric-xpath","parameters":{"xpath":42}},
+    {"name":"wrong-field","parameters":{"selector":"/root/a"}}
+  ],
+  "attributes_sibling":{"name":"attribute-names","xpath":"/root/a","input":"<root><a x=\"1\" y=\"2\">first</a><a x=\"3\">next</a></root>","expected":["x","y","x"]},
+  "dedup_expected":["Shared & Name","Twin","twin"]
+}

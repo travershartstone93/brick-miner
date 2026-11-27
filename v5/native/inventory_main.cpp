@@ -372,6 +372,7 @@ int main(int argc, char **argv) try {
       {"--qualify-schedule", qualify_schedule},
       {"--qualify-nested-writer", qualify_nested_writer},
       {"--qualify-xml-attributes", qualify_xml_attributes},
+      {"--qualify-xml-text", qualify_xml_text},
       {"--qualify-text-column", qualify_text_column},
       {"--qualify-zip-records", qualify_zip_records},
       {"--qualify-tree-records", qualify_tree_records},
@@ -423,7 +424,8 @@ int main(int argc, char **argv) try {
       "--qualify-recursive-files "
       "--qualify-parent-paths, --qualify-basenames, --qualify-archive-names, --qualify-archive-members, "
       "--qualify-nested-lists, --qualify-named-lists, --qualify-named-sets, --qualify-schedule, "
-      "--qualify-nested-writer, --qualify-xml-attributes, --qualify-text-column, --qualify-zip-records, "
+      "--qualify-nested-writer, --qualify-xml-attributes, --qualify-xml-text, "
+      "--qualify-text-column, --qualify-zip-records, "
       "--qualify-tree-records, --qualify-json-records, --qualify-csv-records, --qualify-uri-records, "
       "--qualify-sqlite-records, --qualify-xml-records, "
       "--qualify-filter-extension, --qualify-matching-lines, "
