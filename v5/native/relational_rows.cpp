@@ -22,6 +22,7 @@ struct RowScope {
   bool groups() const { return operation == "group_rows"; }
   bool selects() const { return operation == "select_group_row"; }
   bool aggregates() const { return operation == "aggregate_groups"; }
+  bool text_length() const { return operation == "field_text_length"; }
   bool group_transform() const { return selects() || aggregates(); }
   bool row_kernels() const { return groups() || group_transform(); }
   bool scoped_transform() const { return !domain_kind.empty(); }
@@ -241,11 +242,31 @@ bool json_destination(const RowScope &scope, const J &trial) {
          trial["output_format"] == "application/json";
 }
 
+bool article_titles(const RowScope &scope, const J &trial) {
+  return scope.text_length() && trial["article_titles"] == true;
+}
+
 J goal(const RowScope &scope, const J &trial, bool tsv = false) {
   auto steps = array();
+  const bool titles = article_titles(scope, trial);
+  if (titles)
+    steps.append(object(
+        {{"outcome", "xml_records"},
+         {"parameters", object({{"records", "/feed/article"},
+                                {"fields", "@editor,@section,@state,title"}})}}));
   if (scope.group_transform())
     steps.append(object({{"outcome", "group_rows"}, {"parameters", trial["group"]}}));
   steps.append(object({{"outcome", scope.operation}, {"parameters", trial["parameters"]}}));
+  if (titles) {
+    check(trial["parameters"] == object({{"column", 3}}) && trial["fields"] == "1,3",
+          "XML title fixture must use the retained H048 projection");
+    steps.append(object({{"outcome", "group_rows"},
+                         {"parameters", object({{"keys", "1"}, {"group_order", "asc"}})}}));
+    steps.append(object({{"outcome", "select_group_row"},
+                         {"parameters", object({{"which", "first"},
+                                                {"order_by", "4:num:desc"},
+                                                {"result_order", "group"}})}}));
+  }
   if (scope.filter()) {
     steps.append(object({{"outcome", "ordered_column"},
                          {"parameters", object({{"column", 0}})}}));
@@ -263,7 +284,7 @@ J goal(const RowScope &scope, const J &trial, bool tsv = false) {
   const char *format = tsv ? "text/tab-separated-values" : "text/plain";
   if (json_destination(scope, trial))
     format = "application/json";
-  return spec_for("text/tab-separated-values", format,
+  return spec_for(titles ? "application/xml" : "text/tab-separated-values", format,
                   object({{"operations", steps}, {"uncovered", array()}}));
 }
 
@@ -277,18 +298,21 @@ J ordinary(const Path &work, const Path &bundle, const Path &base, const J &row,
   if (!scope.scoped_transform())
     report["chain"] = chain;
   std::map<std::string, Path> arms{{"baseline", base}, {"staged", bundle}};
-  auto tsv_chain = chain;
   if (!tsv.empty()) {
     arms.emplace("tsv", tsv);
-    tsv_chain[tsv_chain.size() - 1] = "write_tsv_lines";
-    report["tsv_chain"] = tsv_chain;
+    if (scope.report())
+      report["tsv_chain"] = array({"tab_records", "report_fields", "write_tsv_lines"});
   }
   for (const auto &trial : spec["ordinary"]) {
     const auto name = trial["name"].asString();
     const auto spec = goal(scope, trial);
     auto result = object({{"name", name}, {"goal", spec}});
     auto expected = chain;
-    if (scope.groups()) {
+    if (article_titles(scope, trial)) {
+      expected = array({"op_0_xml_records", "op_1_field_text_length", "op_2_group_rows",
+                        "op_3_select_group_row", "op_4_report_fields", "write_lines"});
+      result["chain"] = expected;
+    } else if (scope.groups()) {
       expected =
           trial["count"].asBool()
               ? array({"tab_records", "op_0_group_rows",
@@ -315,10 +339,15 @@ J ordinary(const Path &work, const Path &bundle, const Path &base, const J &row,
       auto exe = work / ".test-programs" / (arm + "-" + name);
       const auto explicit_tsv = arm == "tsv";
       const auto selected_goal = explicit_tsv ? goal(scope, trial, true) : spec;
-      if (explicit_tsv)
+      auto selected_chain = expected;
+      if (explicit_tsv) {
         result["tsv_goal"] = selected_goal;
+        selected_chain[selected_chain.size() - 1] = "write_tsv_lines";
+        if (scope.text_length())
+          result["tsv_chain"] = selected_chain;
+      }
       const auto compiled = complete_file_plan(
-          catalog, dir, selected_goal, explicit_tsv ? tsv_chain : expected);
+          catalog, dir, selected_goal, selected_chain);
       build_emission(compiled, dir, exe, "g++-15");
       auto observations = array();
       for (const auto &fixture : trial["cases"]) {
@@ -897,8 +926,8 @@ J select_ranked_scope(const Path &package, const std::string &parent,
     ++next;
   }
   next = std::find_if(next, end, pending);
-  check(next != end, "no further ranked pending binding");
-  return object({{"selected", *next}, {"reviewed_predecessors", reviewed}});
+  return object({{"selected", next == end ? J{} : *next},
+                 {"reviewed_predecessors", reviewed}});
 }
 
 J rank_job_usage(const J &job) {
@@ -959,7 +988,7 @@ Path qualify_rows(const Path &package, const std::string &pin,
         "qualification differs from ranked ledger or relational ABI");
   write(stage / "priority.json", priority);
   Path tsv;
-  if (scope.report()) {
+  if (scope.report() || scope.text_length()) {
     const auto tsv_stage =
         project_file(runs, job["tsv_manifest"].asString()).parent_path();
     const auto tsv_manifest =
@@ -1261,8 +1290,14 @@ Path qualify_detached_row(const std::string &target, const Path &package,
       "Detached forward and reverse seed reachability with a finite edge relation.",
       "Distinct result labels, seed exclusion, lexical order and cyclic paths.",
       "nodes", "calls_per_graph", "seeded_reachability", "relations"};
+  static const RowScope length{
+      "field_text_length", "retained-field-text-length", "field-text-length",
+      "rows", "src/function/scalar/string/length.cpp", array({"column"}),
+      "Detached UTF-8 code point counts and the reviewed H048 title-selection chain.",
+      "Canonical nonnegative counts, original rows, and earliest-max title on tested sections.",
+      "lengths", "calls_per_sequence", "utf8_code_point_counts", "decisions"};
   for (const auto *scope :
-       {&first_matching, &conditional, &graph, &intervals, &endpoints, &reachability})
+       {&first_matching, &conditional, &graph, &intervals, &endpoints, &reachability, &length})
     if (target == scope->operation)
       return qualify_rows(package, pin, registry, registry_pin, *scope, work);
   throw std::runtime_error("Unknown registered detached-row qualification");

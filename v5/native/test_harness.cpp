@@ -18,7 +18,8 @@ const std::map<std::string, std::string> detached_families{
     {"graph_witnesses", "witnesses"},
     {"match_intervals", "pairs"},
     {"interval_endpoints", "events"},
-    {"reachable_nodes", "nodes"}};
+    {"reachable_nodes", "nodes"},
+    {"field_text_length", "lengths"}};
 
 bool pin(const std::string &value) {
   return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;
@@ -406,6 +407,8 @@ void observe_qualification(const TestCase &test, const Result &process, const Pa
         "Detached receipt lacks the qualified binding");
   const auto &trials = integrated["trials"];
   const auto &removals = integrated["removed"]["gaps"];
+  const bool explicit_tsv = key == "field_text_length";
+  const auto &tsv_removals = integrated["removed_tsv"]["gaps"];
   const auto &family = detached_families.at(key.asString());
   const auto &observed = direct["observations"];
   check(direct["fresh_processes"] == 2 && !spec["direct"].empty() &&
@@ -413,7 +416,8 @@ void observe_qualification(const TestCase &test, const Result &process, const Pa
             observed["errors"].size() == spec["errors"].size() &&
             observed["controls"].size() == spec["controls"].size() &&
             trials.isArray() && !trials.empty() && trials.size() == spec["ordinary"].size() &&
-            removals.size() == trials.size(),
+            removals.size() == trials.size() &&
+            (!explicit_tsv || tsv_removals.size() == trials.size()),
         "Incomplete detached test coverage");
   unsigned executions = 0;
   for (Json::ArrayIndex i = 0; i < trials.size(); ++i) {
@@ -423,6 +427,14 @@ void observe_qualification(const TestCase &test, const Result &process, const Pa
               trial["baseline"] == trial["staged"] && count == 2 * spec["ordinary"][i]["cases"].size() &&
               removals[i]["r"].asString().find(key.asString()) != std::string::npos,
           "Detached trial or exact-removal control differs");
+    if (explicit_tsv) {
+      const auto &tsv_chain = trial["tsv_chain"];
+      check(trial["tsv"]["observations"] == trial["staged"]["observations"] &&
+                tsv_chain.isArray() && !tsv_chain.empty() &&
+                tsv_chain[tsv_chain.size() - 1] == "write_tsv_lines" &&
+                tsv_removals[i]["r"].asString().find(key.asString()) != std::string::npos,
+            "Detached title-length TSV trial or removal differs");
+    }
     executions += count;
   }
   artifacts["qualification/stage/manifest.json"] = manifest_sha;
@@ -434,6 +446,10 @@ void observe_qualification(const TestCase &test, const Result &process, const Pa
                          {"ordinary_executions_per_arm", executions},
                          {"removals", removals.size()},
                          {"application_delivered", false}});
+  if (explicit_tsv) {
+    observations["ordinary_tsv_executions"] = executions;
+    observations["tsv_removals"] = tsv_removals.size();
+  }
   status = "pass_verified";
   failure.clear();
 }

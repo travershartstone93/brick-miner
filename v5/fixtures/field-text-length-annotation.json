@@ -1,0 +1,32 @@
+{
+  "description":"Append the number of Unicode code points in one selected UTF-8 field.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows with a valid UTF-8 string in the selected field.",
+    "semantic_output":"Original rows in encounter order with one appended decimal count of Unicode code points.",
+    "parameters":{"column":"Zero-based field whose UTF-8 text is measured"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","text measurement","Unicode code point count"],
+    "application":["title selection","text reports"],"construction_role":["transform"],
+    "abstraction":["positioned rows with appended numeric measure"],
+    "implementation_form":["retained C++ adapter with linked DuckDB string length"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_decisions","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes visited rows and results. Peak process memory, throughput and input-size limits are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Use a finite row producer, an existing selected field in each row, a selector below INT32_MAX, and well-formed UTF-8. Malformed UTF-8 is outside this scope.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"Appended a canonical nonnegative decimal count to each tested row. The independent oracle matched the counts for ASCII and multibyte text, including empty fields and embedded U+0000.","evidence":["standalone.json","client.cpp","integration.json"]},
+    "refinements":{"status":"observed","detail":"Combining marks, zero-width joiners and regional indicators were counted individually. The witnesses distinguished code points from UTF-8 bytes, UTF-16 code units and grapheme clusters.","evidence":["standalone.json","spec.json"]},
+    "effects":{"status":"observed","detail":"In the emitted file programs, short TSV rows and malformed XML preserved the tested destination states. Reading, parsing and writing belong to surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Original positions, fields, order and duplicate occurrences survived on the tested rows. In the XML construction, downstream numeric selection chose the earliest title at a tied maximum.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General equality to the code point count is unproved outside the observed domain.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"Qualification uses bounded executable observations.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Construction is lazy. Invalid selectors fail before enumeration, and tested missing fields fail during visitation before output. Repeated visits reproduced the same observations.","evidence":["client.cpp","standalone.json"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. External data referenced by the source must survive visitation.","evidence":["original/adapter.cpp","original/table.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent execution was untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter invokes DuckDB length on the selected text field and renders the numeric result in original encounter order.","evidence":["original/adapter.cpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which field should be measured and does length mean bytes, Unicode code points or displayed graphemes?","evidence":["spec.json"]}
+  }
+}

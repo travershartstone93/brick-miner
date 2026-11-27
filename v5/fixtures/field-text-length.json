@@ -1,0 +1,41 @@
+{
+  "binding":{"component_id":"miner_field_text_length","binding_id":"field_text_length","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"code-point-witness","parameters":{"column":1},"rows":[[8,["a","é","end"]],[-3,["b","e\u0301","end"]],[8,["c","🚀","end"]],[2,["d","👩‍💻","end"]],[1,["e","🇨🇦","end"]]],"graphemes":[1,1,1,1,1]},
+    {"name":"several-widths","parameters":{"column":0},"rows":[[12,["Ω€中","id"]],[2,["x🚀é€","distinct"]],[0,["\u007f\u0080\u07ff\u0800𐀀","edge"]]]},
+    {"name":"embedded-nul-control-and-spaces","parameters":{"column":1},"rows":[[-2,["extra","a\u0000🚀","first"]],[1,["extra","\r\n","second"]],[0,["extra"," x ","third"]]]},
+    {"name":"nonzero-selector-and-repeat","parameters":{"column":2},"rows":[[11,["🚀🚀🚀","ignored","A"]],[11,["id","ignored",""]],[3,["","ignored","A"]],[11,["🚀🚀🚀","ignored","A"]]]},
+    {"name":"empty-field","parameters":{"column":0},"rows":[[99,[""]]]},
+    {"name":"empty","parameters":{"column":0},"rows":[]}
+  ],
+  "errors":[
+    {"name":"out-of-range-selector","parameters":{"column":2147483647},"rows":[[1,["x"]]],"error":"invalid_argument"},
+    {"name":"missing-field-after-valid","parameters":{"column":1},"rows":[[9,["a","👩‍💻"]],[0,["short"]]],"error":"missing column"},
+    {"name":"empty-row-missing-field","parameters":{"column":0},"rows":[[0,[]]],"error":"missing column"}
+  ],
+  "controls":[
+    {"name":"count-utf8-bytes","alternative":"bytes"},
+    {"name":"count-utf16-units","alternative":"utf16_units"},
+    {"name":"count-grapheme-clusters","alternative":"graphemes"}
+  ],
+  "ordinary":[
+    {"name":"tsv-count-report","parameters":{"column":1},"fields":"pos,0,1,2",
+     "cases":[
+       {"name":"unicode-units","input":"one\té\ntwo\té\nthree\t🚀\nfour\t👩‍💻\nfive\t🇨🇦\n","output":"1\tone\té\t1\n2\ttwo\té\t2\n3\tthree\t🚀\t1\n4\tfour\t👩‍💻\t3\n5\tfive\t🇨🇦\t2\n"},
+       {"name":"empty-and-embedded-nul","input":"empty\t\nnul\ta\u0000🚀\n","output":"1\tempty\t\t0\n2\tnul\ta\u0000🚀\t3\n"},
+       {"name":"empty-input","input":"","output":""},
+       {"name":"short-row","input":"one\té\nmissing\n","error":true}
+     ]},
+    {"name":"h048-xml-title-selection","article_titles":true,"parameters":{"column":3},"fields":"1,3",
+     "cases":[
+       {"name":"bytes-graphemes-utf16-and-decoding",
+        "input":"<feed><article editor=\"x\" section=\"B\" state=\"live\"><title>e&#769;</title></article><article editor=\"x\" section=\"A\" state=\"live\"><title>&#233;🙂</title></article><article editor=\"x\" section=\"C\" state=\"live\"><title>🚀</title></article><article editor=\"x\" section=\"D\" state=\"live\"><title>x&amp;y</title></article><article editor=\"x\" section=\"A\" state=\"draft\"><title>abc</title></article><article editor=\"x\" section=\"B\" state=\"live\"><title>aa</title></article><article editor=\"x\" section=\"C\" state=\"live\"><title>ab</title></article><article editor=\"x\" section=\"D\" state=\"live\"><title>four</title></article></feed>",
+        "output":"A\tabc\nB\té\nC\tab\nD\tfour\n"},
+       {"name":"zwj-and-document-order",
+        "input":"<feed><article editor=\"x\" section=\"Z\" state=\"draft\"><title>👩‍💻</title></article><article editor=\"x\" section=\"Z\" state=\"live\"><title>abc</title></article><article editor=\"x\" section=\"a\" state=\"live\"><title></title></article><article editor=\"x\" section=\"a\" state=\"live\"><title>µ</title></article></feed>",
+        "output":"Z\t👩‍💻\na\tµ\n"},
+       {"name":"empty-feed","input":"<feed/>","output":""},
+       {"name":"malformed-feed","input":"<feed><article></feed>","error":true}
+     ]}
+  ]
+}
