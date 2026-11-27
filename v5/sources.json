@@ -1621,6 +1621,27 @@
   ],
   "jobs": [
     {
+      "source": "retained-nested-lists",
+      "route": "direct",
+      "target": "read_named_sets",
+      "callable": "bricks::named<brick_data::Graph>",
+      "stream": "foundational",
+      "approval_reference": "Local H1b reuse of the reviewed x02 named-set evidence for the exact scheduling input alias; same retained MIT source and dependency closure.",
+      "priority": {
+        "path": "v5-active-binding-review-XXIXuCRO/report.json",
+        "sha256": "157f52b68d39da5dbabcdd33c537267c0e92fb983df282b8cc382b32fa850c83",
+        "ledger_revision": "462f6442ad924483138af9a7861c2ff9daae65a54bd766a31e1d14e097af221e"
+      },
+      "canonical": {
+        "manifest": "v5-named-sets-XXLEXxJ4/stage/manifest.json",
+        "sha256": "1e63b177842aaf593acfd369ff849ede9ae5d71a9c0a0441dd6b4adf8ee55936"
+      },
+      "pipeline": {
+        "manifest": "v5-write-nested-lists-XXy1MTYl/stage/manifest.json",
+        "sha256": "ea444d243ad716761a96e2d01a337dd2e685dd3123fac5d350acd3ac02699972"
+      }
+    },
+    {
       "source":"retained-nested-lists","route":"direct","target":"xml_text",
       "callable":"bricks::xml_text","tests":"v5/fixtures/xml-text.json","stream":"foundational",
       "approval_reference":"Local H1b requalification of x06 from the retained MIT structure archive and the signed pugixml runtime used for x08.",
@@ -3581,6 +3602,11 @@
         "binding_id": "xml_text",
         "manifest": "v5-xml-text-XXEob1En/stage/manifest.json",
         "sha256": "013b290e8cae6888658f90af336d2a8f55a9f3822edce92a3e7d5d9016d1ef1c"
+      },
+      {
+        "binding_id": "read_named_sets",
+        "manifest": "v5-read-named-sets-XXqUTRRz/stage/manifest.json",
+        "sha256": "840c8f8065ba0c1ec3f310949f132b1e091dfaaeb6eb967cff50173abaa1a6a6"
       }
     ]
   },

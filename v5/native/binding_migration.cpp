@@ -37,7 +37,7 @@ J scope_evidence(const J &scope, const J &review, const std::string &parent) {
   auto evidence = contract_evidence(contract, manifest["files"]["contract.json"], parent);
   evidence["manifest"] = scope["manifest"];
   evidence["manifest_sha256"] = scope["sha256"];
-  for (const auto *field : {"domain_sha256", "selector", "record_scope"})
+  for (const auto *field : {"domain_sha256", "selector", "record_scope", "alias_of"})
     if (review.isMember(field))
       evidence[field] = review[field];
   return evidence;

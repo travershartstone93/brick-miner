@@ -600,6 +600,42 @@ void check_zip_name_scope(const Path &stage, const J &files, const J &contract,
 }
 
 J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
+                      const J &ranked);
+
+J exact_read_alias(const Path &package, const std::string &pin, const J &alias,
+                   const J &raw) {
+  check(alias["schema"] == "unllm.binding-read-alias/1", "Unknown read alias evidence schema");
+  const auto &scope = alias["canonical_scope"];
+  const auto path = project_file(runs, scope["manifest"].asString());
+  check(path.filename() == "manifest.json", "Expected canonical binding manifest");
+  const auto stage = path.parent_path();
+  const auto manifest = detached_manifest(stage, scope["sha256"].asString(), pin,
+                                           "unllm.binding-qualification-stage/1");
+  const auto source = load(project_file(stage, "source.json"));
+  const auto &canonical = source["binding"];
+  check(!source.isMember("alias") && canonical["id"].isString() &&
+            canonical["effect"] == canonical["id"] && canonical["args"] == array() &&
+            canonical["from"].asString().starts_with("in:"),
+        "Read alias must reference a canonical, parameter-free file reader");
+  auto shape = canonical;
+  shape["id"] = "read_" + canonical["id"].asString();
+  shape.removeMember("effect");
+  check(raw == shape, "Read alias changes the canonical callable, ports or other binding data");
+  const auto identity = file_binding_identity(canonical, package / "bundle");
+  auto exact = identity["key"];
+  exact["binding_sha256"] = identity["binding_sha256"];
+  exact["header_sha256"] = identity["header_sha256"];
+  const auto proof = binding_predecessor(stage, package, manifest, exact);
+  const auto &files = manifest["files"];
+  return object({{"binding", proof["key"]}, {"logical_id", proof["logical_id"]},
+                 {"capability_id", canonical["effect"]}, {"manifest_sha256", scope["sha256"]},
+                 {"contract_sha256", proof["contract_sha256"]}, {"spec_sha256", files["spec.json"]},
+                 {"standalone_sha256", files["standalone.json"]},
+                 {"environment_sha256", files["environment.json"]},
+                 {"sources_sha256", files["sources.json"]}});
+}
+
+J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
                       const J &ranked) {
   const auto &files = manifest["files"];
   for (const auto *name : {"payload.json", "contract.json", "source.json",
@@ -624,7 +660,20 @@ J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
             manifest["binding_id"] == expected["logical_id"] &&
             std::count(bindings.begin(), bindings.end(), expected) == 1,
         "detached binding differs from the next ranked binding");
-  const auto capability = raw["effect"].isNull() ? key["binding_id"] : raw["effect"];
+  auto capability = raw["effect"].isNull() ? key["binding_id"] : raw["effect"];
+  J canonical;
+  if (source.isMember("alias")) {
+    canonical = exact_read_alias(package, manifest["catalog_sha256"].asString(),
+                                 source["alias"], raw);
+    check(files["contract.json"] == canonical["contract_sha256"] &&
+              files["spec.json"] == canonical["spec_sha256"] &&
+              files["standalone.json"] == canonical["standalone_sha256"] &&
+              files["environment.json"] == canonical["environment_sha256"] &&
+              files["sources.json"] == canonical["sources_sha256"] &&
+              files.isMember("alias-sources.json"),
+          "Read alias differs from the canonical contract or direct evidence");
+    capability = canonical["capability_id"];
+  }
   check(contract["provider_id"] == key["component_id"] &&
             contract["capability_id"] == capability &&
             contract["interface"]["callable"] == expected["call"] &&
@@ -637,6 +686,11 @@ J binding_predecessor(const Path &stage, const Path &package, const J &manifest,
   if (zip)
     check_zip_name_scope(stage, files, contract, source,
                          load(bundle / "providers/contracts.json")["providers"]);
+  if (!canonical.isNull())
+    expected["alias_of"] = object({{"binding", canonical["binding"]},
+                                   {"logical_id", canonical["logical_id"]},
+                                   {"capability_id", canonical["capability_id"]},
+                                   {"manifest_sha256", canonical["manifest_sha256"]}});
   return expected;
 }
 
@@ -863,6 +917,11 @@ J json_writer_predecessor(const Path &stage, const Path &package,
                  {"disposition", "scoped evidence reconciled"}});
 }
 } // namespace
+
+J review_read_alias(const Path &package, const std::string &pin, const J &alias,
+                    const J &raw) {
+  return exact_read_alias(package, pin, alias, raw);
+}
 
 J review_binding_stage(const Path &package, const std::string &pin,
                        const J &scope, const J &binding) {
