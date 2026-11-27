@@ -1,0 +1,12 @@
+[
+  {"name":"archived-groups","input":"[[\"four\", \"\\u00c5\", \"four\"], [], [\"one\"]]","expected":[["one"],[],["four","Å","four"]]},
+  {"name":"outer-order-only","input":"[[\"left\",\"right\"],[\"one\"],[\"left\",\"right\"],[],[\"top\",\"bottom\"]]","expected":[["top","bottom"],[],["left","right"],["one"],["left","right"]]},
+  {"name":"empty-document","input":"[]","expected":[]},
+  {"name":"one-group-with-empty-record","input":"[[\"\",\"tail\"]]","expected":[["","tail"]]},
+  {"name":"utf8-nul-and-controls","input":"[[\"x\\u0000y\",\"🚀\",\"line\\nnext\"],[\"e\\u0301\",\"\\u00e9\"]]","expected":[["é","é"],["x\u0000y","🚀","line\nnext"]]},
+  {"name":"object-input-rejected","input":"{\"named\":[\"x\"]}","error":"invalid_argument","message":"Expected an array"},
+  {"name":"nontext-member-rejected","input":"[[\"valid\"],[false]]","error":"invalid_argument","message":"Expected a string"},
+  {"name":"malformed-json","input":"[[\"truncated\"]","error":"invalid_argument"},
+  {"name":"missing-input","error":"runtime_error","message":"Cannot open JSON"},
+  {"name":"output-size-limit","input":"[[\"the JSON output exceeds eight bytes\"],[\"other\"]]","fault":"limit-8","error":"runtime_error","message":"JSON write failed"}
+]

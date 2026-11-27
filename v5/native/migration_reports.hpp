@@ -157,6 +157,9 @@ miner::J review_read_alias(const miner::Path &package, const std::string &pin,
 miner::Path qualify_named_sets_alias(const miner::Path &package, const std::string &pin,
                                     const miner::Path &registry,
                                     const std::string &registry_pin);
+miner::Path qualify_nested_lists_alias(const miner::Path &package, const std::string &pin,
+                                       const miner::Path &registry,
+                                       const std::string &registry_pin);
 miner::J reconcile_active_bindings(const miner::Path &package, const std::string &pin,
                                   const miner::Path &registry,
                                   const std::string &registry_pin);

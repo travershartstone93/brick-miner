@@ -1623,6 +1623,35 @@
     {
       "source": "retained-nested-lists",
       "route": "direct",
+      "target": "read_nested_lists",
+      "callable": "bricks::groups",
+      "tests": "v5/fixtures/read-nested-lists-reversal.json",
+      "tests_sha256": "8a1f77d06e122e4bf565d3dfd2f18738904f48853c3c378ded6e00386809d498",
+      "stream": "foundational",
+      "approval_reference": "Local H1b review of the x03 nested-list reader alias under the approved retained MIT structure archive and pinned reversal route.",
+      "priority": {
+        "path": "v5-active-binding-review-XXjqAWVq/report.json",
+        "sha256": "28bb016c14716893884ea447df21d929ae1756f856b1cf29c1bff3175a6abc8d",
+        "ledger_revision": "c74686513d4468c0a3d2db3e22038fbed0052d356f2ad5789b424f14fcd85ec6"
+      },
+      "canonical": {
+        "manifest": "v5-nested-lists-XXv1K9VG/stage/manifest.json",
+        "sha256": "5f6f25e7d046196d521369519995cc8deee3cf01d3a6817bf155430a3ca53d03"
+      },
+      "pipeline": {
+        "manifest": "v5-write-nested-lists-XXy1MTYl/stage/manifest.json",
+        "sha256": "ea444d243ad716761a96e2d01a337dd2e685dd3123fac5d350acd3ac02699972"
+      },
+      "preflight": {
+        "path": "v5-nested-reader-preflight-iiZP54jS/components/emission.json",
+        "sha256": "e6cd44d6f53734f164073dd2d5ebf41be7bf33ddce8ddfa7c1a5f3d11511bea0",
+        "transform_binding_sha256": "640feeb5fe78352f7ce5c8bf08aa159f33d81cb4b5016004f8e1cbfd8ff51cc8",
+        "transform_header_sha256": "aa4f5de8ed2779d6ec3592f3178fe0a6a4926fc0c455f03c32436a547bcc5ccc"
+      }
+    },
+    {
+      "source": "retained-nested-lists",
+      "route": "direct",
       "target": "write_named_sets",
       "callable": "bricks::save_named",
       "tests": "v5/fixtures/write-named-sets.json",
@@ -3671,6 +3700,11 @@
         "binding_id": "write_named_sets",
         "manifest": "v5-write-named-sets-XX6dzl5k/stage/manifest.json",
         "sha256": "056ca07b22e2b821e818a1211dabd3b91bf62502fa956d564dcc0d3ef9912987"
+      },
+      {
+        "binding_id": "read_nested_lists",
+        "manifest": "v5-read-nested-lists-XXzuEih3/stage/manifest.json",
+        "sha256": "3e62e4179af0af4eeaf318ff23bb4f7c1573198301c9a6ca93ebb9c82a86dea6"
       }
     ]
   },
