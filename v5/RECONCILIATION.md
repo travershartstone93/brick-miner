@@ -2509,3 +2509,23 @@ timeout --signal=KILL 600s .build/v5-inventory --qualify-retained-file-values \
 Three TAR bindings passed with detached evidence. The harness checked 15 direct fixtures twice each, 30 ordinary cases and three exact removals. Each removal preserved 107 other raw rows. All 12 ordinary missing or malformed input failures preserved the destination state. Four separate output-limit checks on valid input left the one-byte prefix `[`, including when replacing an existing file. These are bounded observations for the frozen fixture domains. No binding entered the staged catalog. [Batch receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-retained-file-value-qualification-XXg3KRkp/receipt.json)
 
 The batch stopped on `database_tables` at the shared linked-runtime check, before any SQLite behavior probes. The new verifier incorrectly requests the key `libsqlite3.so.3`. Static ELF readback of the blocked binary and the pinned runtime shows `libsqlite3.so.0`, which resolves to `libsqlite3.so.3.54.1` with the authorized digest. The other two SQLite members are unrun. The one run took 47.16 seconds of wall time and 44.76 CPU seconds. The interval from decision recording to run start was 2 minutes 52 seconds including compilation and review. Hands-on time and token usage were unmeasured. The only new implementation is shared tooling. There were zero provider edits and zero new per-binding fixtures this turn, with six manually authored oracle tables inherited from packet preparation. Proposed next track is to derive the expected SQLite SONAME from the pinned ELF file and resume just the three SQLite rows after evaluator review. [Static diagnosis](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-retained-file-value-decision-VxGcqa9m/sqlite-loader-readback.txt) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-retained-file-value-decision-VxGcqa9m/evidence.sha256)
+
+### H1b retained reader resume completed
+
+The runtime verifier checks the installed library digest, reads the ELF SONAME, requires a matching executable `DT_NEEDED` entry, and compares the resolved shared object's digest. The first resume preflight compared JsonCpp signed and unsigned count representations. It stopped before building or running a candidate. The corrected comparison preserves the exact numerical case count. The resume validates the prior receipt against the same approval, packet, catalog and toolchain, and carries its completed observations by digest. [Resume evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-retained-file-value-resume-VKef43sU/evidence.sha256)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+timeout --signal=KILL 552s .build/v5-inventory --qualify-retained-file-values \
+  "$r/v5-queue-XXk1tahQ/stage/package" "$r/v5-queue-XXH5XMi9/stage/package" \
+  "$r/v5-h1b-retained-file-value-batch-2BwgMTau/manifest.json" \
+  "$r/v5-h1b-retained-file-value-decision-VxGcqa9m/approval.json" \
+  f1925c821ea7978b2650dc32c1e58c772ee1df98c9370c785eafda0ba949a6f3 \
+  "$r/v5-write-numbers-XX4pevSw/stage/manifest.json" --resume \
+  "$r/v5-retained-file-value-qualification-XXg3KRkp/receipt.json" \
+  2c2ba5506d229cd22bec1c2c55d1d3e890a1cb813ceb5df9421c7e2b9f6cbd1c
+~~~
+
+All three SQLite readers passed on the pinned `libsqlite3.so.0`. The shared verifier rejected an incorrect digest and a different pinned library whose SONAME the SQLite executable does not need. The joined result has six detached passes, 27 direct fixtures run twice, 54 ordinary file checks and six exact removals preserving 107 sibling rows each. All 24 ordinary input-failure checks preserved the destination. Four separate writer-limit controls left the one-byte prefix `[`. Evidence is limited to the packet's synthetic USTAR and SQLite domains. The resumed qualification ran only the three SQLite bindings in 46.20 seconds. The two candidate-bearing runs used 93.36 seconds of wall time and 89.22 CPU seconds. There were zero per-binding edits or new fixtures during qualification. Six inherited oracle tables and two fixture groups were hand-authored during preparation. Manual review time remains unmeasured. Catalog staging and distinct acquisition yield were zero. Proposed next track is independent scope review and preparation of the six detached records for the existing staged-catalog review process. [Joined receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-retained-file-value-qualification-XXIHzTfC/receipt.json)

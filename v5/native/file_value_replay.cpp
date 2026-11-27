@@ -444,6 +444,43 @@ J retain_candidate_source(const Path &out, const J &approved, const J &member) {
   return runtime;
 }
 
+std::set<std::string> elf_dynamic_names(const Path &elf, const std::string &tag) {
+  const auto marker = "(" + tag + ")";
+  std::istringstream dynamic(run({"/usr/bin/readelf", "--dynamic", "--wide", elf},
+                                 {.environment = {{"LC_ALL", "C"}}}));
+  std::set<std::string> names;
+  for (std::string line; std::getline(dynamic, line);) {
+    if (line.find(marker) == line.npos)
+      continue;
+    const auto first = line.find('['), last = line.find(']', first);
+    check(first != line.npos && last != line.npos && last > first + 1, "Malformed ELF " + tag + " entry");
+    const auto name = line.substr(first + 1, last - first - 1);
+    check(name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-") == name.npos &&
+              names.insert(name).second, "Invalid or duplicate ELF " + tag + " name");
+  }
+  return names;
+}
+
+J verified_elf_dependency(const Path &exe, const Path &library, const J &pin) {
+  check(pin.isString() && pin == digest(library), "Pinned ELF library digest differs");
+  const auto sonames = elf_dynamic_names(library, "SONAME");
+  check(sonames.size() == 1, "Pinned ELF library lacks a unique SONAME");
+  const auto &soname = *sonames.begin();
+  check(elf_dynamic_names(exe, "NEEDED").contains(soname), "Executable lacks pinned ELF dependency " + soname);
+  return pinned_libraries(exe, object({{"direct_libraries", object({{soname, object({{"sha256", pin}})}})}}));
+}
+
+Path reader_library(const J &runtime) {
+  Path found;
+  for (const auto &name : runtime.getMemberNames())
+    if (name.starts_with("usr/lib/libarchive.so.") || name.starts_with("usr/lib/libsqlite3.so.")) {
+      check(found.empty(), "Ambiguous retained reader ELF runtime");
+      found = name;
+    }
+  check(!found.empty(), "Expected a pinned retained reader ELF runtime");
+  return found;
+}
+
 std::uintmax_t scratch_bytes(const Path &work) {
   std::uintmax_t bytes = 0;
   for (const auto &entry : fs::recursive_directory_iterator(work))
@@ -594,7 +631,7 @@ Path replay_integer_file_values(const Path &package, const std::string &pin, con
 
 Path qualify_retained_file_values(const Path &package, const Path &regular, const Path &packet_path,
                                 const Path &approval_path, const std::string &approval_pin,
-                                const Path &integer_writer) {
+                                const Path &integer_writer, const Path &prior_receipt, const std::string &prior_pin) {
   using Clock = std::chrono::steady_clock;
   const auto started = Clock::now();
   check_corpus(packet_path);
@@ -621,6 +658,61 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
   }
   check(approval["members"] == expected_grants, "Approval excludes a requested exact binding");
 
+  J prior, carried = array();
+  std::set<std::string> tested_writers;
+  unsigned accepted = 0, attempted = 0, prior_attempts = 0;
+  Json::Int64 prior_elapsed_ms = 0;
+  std::uintmax_t prior_bytes = 0;
+  if (!prior_receipt.empty()) {
+    check_corpus(prior_receipt);
+    check(digest(prior_receipt) == prior_pin, "Retained reader resume receipt pin differs");
+    prior = load(prior_receipt);
+    const auto &recorded = prior["results"];
+    check(prior["schema"] == "unllm.h1b-retained-file-value-qualification/1" &&
+              prior["disposition"] == "shared_blocker" && prior["approval_sha256"] == approval_pin &&
+              prior["packet_sha256"] == sha(packet_bytes) && prior["catalog_sha256"] == packet["catalog_sha256"] &&
+              recorded.isArray() && recorded.size() == members.size(),
+          "Retained reader resume belongs to a different approved batch");
+    prior_elapsed_ms = prior.get("cumulative_elapsed_ms", prior["elapsed_ms"]).asInt64();
+    const auto lineage = prior.get("resume", object());
+    const auto &inherited = lineage["carried"];
+    prior_attempts = lineage.get("cumulative_candidate_attempts", prior["candidate_attempts"]).asUInt();
+    prior_bytes = scratch_bytes(prior_receipt.parent_path()) + lineage["retained_prior_bytes"].asUInt64();
+    check(prior_elapsed_ms > 0 && prior_elapsed_ms < 584000 && prior_bytes < 512u * 1024u * 1024u,
+          "Retained reader resume exhausted the original budget");
+    for (Json::ArrayIndex i = 0; i < recorded.size(); ++i) {
+      const auto &entry = recorded[i], &verdict = entry["verdict"], &member = members[i];
+      check(entry["binding"] == results[i]["binding"] && entry["planned_fixtures"].isUInt() &&
+                entry["planned_fixtures"].asUInt() == member["independent_probes"].size(),
+            "Retained reader resume membership differs");
+      if (verdict == "blocked" || verdict == "unrun")
+        continue;
+      check(verdict == "passed_detached" || verdict == "failed_probe", "Unknown retained reader resume verdict");
+      const auto id = entry["binding"]["logical_id"].asString();
+      const auto inherited_entry = std::find_if(inherited.begin(), inherited.end(), [&](const J &item) {
+        return item["logical_id"] == id;
+      });
+      const bool previously_carried = inherited_entry != inherited.end();
+      const auto previous = previously_carried ? pinned_file(runs, (*inherited_entry)["observation"])
+          : project_file(prior_receipt.parent_path(), id + "/observation.json");
+      const auto fixtures = previously_carried ? pinned_file(runs, (*inherited_entry)["fixtures"])
+          : project_file(prior_receipt.parent_path(), id + "/fixtures.json");
+      check(load(previous) == entry && entry["fixtures_sha256"] == digest(fixtures),
+            "Retained reader carried evidence differs from the pinned receipt");
+      results[i] = entry;
+      carried.append(object({{"logical_id", id},
+          {"observation", object({{"path", previous.lexically_relative(runs).string()}, {"sha256", digest(previous)}})},
+          {"fixtures", object({{"path", fixtures.lexically_relative(runs).string()}, {"sha256", entry["fixtures_sha256"]}})}}));
+      if (verdict == "passed_detached") {
+        ++accepted;
+        if (!entry["writer_failure_control"].empty())
+          tested_writers.insert(member["writer"].asString());
+      }
+    }
+    check(prior["detached_passes"].asUInt() == accepted && carried.size() < members.size(),
+          "Retained reader resume pass count or pending set differs");
+  }
+
   const auto work = fresh_run("v5-retained-file-value-qualification");
   save(work / "packet.json", packet_bytes);
   save(work / "approval.json", approved_bytes);
@@ -633,7 +725,7 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
   std::uintmax_t sampled_bytes = 0;
   const auto budget = [&] {
     sampled_bytes = std::max(sampled_bytes, scratch_bytes(work));
-    check(elapsed_ms() < 584000 && sampled_bytes < 512u * 1024u * 1024u,
+    check(prior_elapsed_ms + elapsed_ms() < 584000 && prior_bytes + sampled_bytes < 512u * 1024u * 1024u,
           "Retained reader batch reached its budget boundary");
   };
   const auto progress = work / "progress.json";
@@ -645,8 +737,7 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
   Json::ArrayIndex current = 0;
   std::string phase = "preflight", blocker;
   J tools, string_scope, integer_scope;
-  std::set<std::string> tested_writers;
-  unsigned accepted = 0, attempted = 0;
+  auto runtime_controls = array();
   try {
     const auto pin = packet["catalog_sha256"].asString();
     verify(package, pin);
@@ -670,6 +761,7 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
     check(integer_scope == integer_prior["writer_scope"] && string_scope == string_prior["writer_scope"],
           "Writer scope differs from existing exact control evidence");
     const auto json_c = integer_scope["linked_json_c_sha256"];
+    const auto json_c_library = Path("/usr/lib/libjson-c.so.5.5.0");
     auto unique = std::set<std::string>();
     for (const auto &member : members) {
       const auto &binding = member["binding"], &key = binding["key"];
@@ -692,6 +784,10 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
             "Approved candidate names a different exact writer route");
     }
     tools = file_qualification_tools();
+    if (!prior.isNull())
+      check(prior["toolchain"] == tools && prior["writer_scopes"] ==
+                object({{"strings", string_scope}, {"integers", integer_scope}}),
+            "Cannot continue retained reader batch with a changed toolchain or writer scope");
     fs::copy_file(v5_root() / "fixtures/file-value-client.cpp", client);
     for (; current < members.size(); ++current) {
       budget();
@@ -700,6 +796,8 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
       const auto directory = work / binding["logical_id"].asString(), ordinary = directory / "ordinary";
       const auto exe = directory / ".test-programs/direct", program = exe.parent_path() / "ordinary";
       auto &result = results[current];
+      if (result["verdict"] != "unrun")
+        continue;
       result["verdict"] = "started";
       ++attempted;
       const auto &raw = member["raw_binding"], &chain = member["ordinary_chain"];
@@ -719,13 +817,27 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
       const auto dependencies = compile_direct(ordinary, client, exe, binding, "-DFILE_VALUE_READ=" + raw["call"].asString());
       result["direct_executable_sha256"] = digest(exe);
       result["direct_dependencies"] = string_array(dependencies);
-      auto resolved = object();
-      if (runtime.isMember("usr/lib/libarchive.so.13.8.11"))
-        resolved["linked_libarchive_sha256"] = runtime["usr/lib/libarchive.so.13.8.11"];
-      if (runtime.isMember("usr/lib/libsqlite3.so.3.54.1"))
-        resolved["direct_libraries"]["libsqlite3.so.3"]["sha256"] = runtime["usr/lib/libsqlite3.so.3.54.1"];
-      result["direct_runtime"] = pinned_libraries(exe, resolved);
-      check(!result["direct_runtime"].empty(), "Missing expected resolved reader dependency");
+      phase = "direct_runtime_identity";
+      const auto library = reader_library(runtime);
+      const auto library_pin = runtime[library.string()];
+      result["direct_runtime"] = verified_elf_dependency(exe, Path("/") / library, library_pin);
+      if (runtime_controls.empty() && !prior.isNull()) {
+        const auto reject = [&](const std::string &label, const Path &file, const J &pin, const std::string &expected) {
+          try {
+            verified_elf_dependency(exe, file, pin);
+          } catch (const std::exception &error) {
+            check(std::string_view(error.what()).starts_with(expected), "ELF control failed at an unexpected gate");
+            runtime_controls.append(object({{"control", label}, {"verdict", "rejected"}, {"detail", error.what()}}));
+            return;
+          }
+          check(false, "ELF identity check accepted a mismatched dependency");
+        };
+        reject("different-library-digest", Path("/") / library, std::string(64, '0'), "Pinned ELF library digest differs");
+        const auto &other_runtime = prior["results"][0u]["runtime_member_pins"];
+        const auto other = reader_library(other_runtime);
+        reject("different-library-soname", Path("/") / other, other_runtime[other.string()],
+            "Executable lacks pinned ELF dependency");
+      }
       result["direct"] = array();
       result["ordinary"] = array();
       phase = "direct_behavior";
@@ -753,8 +865,11 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
       if (!mismatch) {
         phase = "ordinary_build";
         build_emission(provider, ordinary, program, "g++-15");
-        resolved["linked_json_c_sha256"] = json_c;
-        result["ordinary_runtime"] = pinned_libraries(program, resolved);
+        phase = "ordinary_runtime_identity";
+        result["ordinary_runtime"] = verified_elf_dependency(program, Path("/") / library, library_pin);
+        const auto writer_runtime = verified_elf_dependency(program, json_c_library, json_c);
+        for (const auto &soname : writer_runtime.getMemberNames())
+          result["ordinary_runtime"][soname] = writer_runtime[soname];
         result["ordinary_program_sha256"] = digest(program);
         result["emission_sha256"] = digest(ordinary / "component.hpp");
         result["chain"] = chain;
@@ -820,8 +935,15 @@ Path qualify_retained_file_values(const Path &package, const Path &regular, cons
       {"approval_sha256", approval_pin}, {"catalog_sha256", packet["catalog_sha256"]}, {"results", results},
       {"writer_scopes", object({{"strings", string_scope}, {"integers", integer_scope}})},
       {"toolchain", tools}, {"elapsed_ms", Json::Int64(elapsed_ms())}, {"sampled_work_bytes", Json::UInt64(sampled_bytes)},
+      {"runtime_verifier", object({{"readelf_sha256", digest("/usr/bin/readelf")}, {"ldd_sha256", digest("/usr/bin/ldd")}})},
+      {"runtime_controls", runtime_controls},
       {"candidate_attempts", attempted}, {"detached_passes", accepted}, {"catalog_staged", 0},
       {"distinct_capabilities_acquired", 0}, {"per_binding_code_edits", 0}, {"hand_authored_oracle_tables", 6}});
+  if (!prior.isNull())
+    report["resume"] = object({{"prior_receipt_sha256", prior_pin}, {"carried", carried},
+         {"prior_elapsed_ms", prior_elapsed_ms}, {"cumulative_candidate_attempts", prior_attempts + attempted},
+         {"retained_prior_bytes", Json::UInt64(prior_bytes)}});
+  report["cumulative_elapsed_ms"] = Json::Int64(prior_elapsed_ms + report["elapsed_ms"].asInt64());
   if (!blocker.empty())
     report["first_blocker"] = object({{"phase", phase}, {"detail", blocker}});
   const auto out = work / "receipt.json";

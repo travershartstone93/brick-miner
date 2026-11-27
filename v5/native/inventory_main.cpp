@@ -307,9 +307,11 @@ int main(int argc, char **argv) try {
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
   if (action == "--qualify-retained-file-values") {
-    check(argc == 8, "Expected PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER");
+    check(argc == 8 || (argc == 11 && std::string_view(argv[8]) == "--resume"),
+          "Expected PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256]");
     const auto out = qualify_retained_file_values(fs::canonical(argv[2]), fs::canonical(argv[3]),
-        fs::canonical(argv[4]), fs::canonical(argv[5]), argv[6], fs::canonical(argv[7]));
+        fs::canonical(argv[4]), fs::canonical(argv[5]), argv[6], fs::canonical(argv[7]),
+        argc == 11 ? fs::canonical(argv[9]) : Path{}, argc == 11 ? argv[10] : "");
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return load(out)["disposition"] == "completed" ? 0 : 1;
   }
@@ -511,7 +513,7 @@ int main(int argc, char **argv) try {
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
-      "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER, "
+      "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
       "--review-file-value-admission PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 INPUT SHA256 "
       "[--git-leads-sha256 SHA256], "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "
