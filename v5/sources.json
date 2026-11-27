@@ -1530,6 +1530,17 @@
   ],
   "jobs": [
     {
+      "source":"retained-nested-lists","route":"direct","target":"named_sets",
+      "callable":"bricks::named<brick_data::Graph>","tests":"v5/fixtures/named-sets.json","stream":"foundational",
+      "approval_reference":"Local H1b requalification of the exact x02 named_sets binding from the reviewed project MIT archive used for x01 and x03, under the same dependency notices and detached staging scope.",
+      "priority":{"path":"v5-active-binding-review-XX92NUxm/report.json",
+                  "sha256":"6caaf8f698c1bede649cdbd2c9553178ad60992ce4ccb9a21d7a8086326ad868"},
+      "telemetry":{"receipt":"v5-booking-state-replay-XXSn4lGn/report.json","sha256":"2a954d81d08f485e1cb8ded584a836907fad82026e0ead01dd3f370e43083048",
+                   "input_root":"english-audit-bcsgf8pi/replay-staged/H096"},
+      "saved_interpretation":{"path":"english-audit-bcsgf8pi/replay-staged/H096/run/calls/interpret/response.json",
+                              "sha256":"99be2116f3a185c3c188996bc343affe59e2d5541ddf3037fbe3418166c0534b"}
+    },
+    {
       "source":"retained-nested-lists","route":"direct","target":"named_lists",
       "callable":"bricks::named<bricks::NamedLists>","tests":"v5/fixtures/named-lists.json","stream":"foundational",
       "approval_reference":"Local H1b requalification of x01 from the exact reviewed project MIT archive used for x03, under the same dependency notices and detached staging scope.",
@@ -3358,6 +3369,11 @@
         "binding_id": "named_lists",
         "manifest": "v5-named-lists-XXL6Js1h/stage/manifest.json",
         "sha256": "d0f0b6a437f096208c17fc703f72cc8445f95f145debe3373e23e69c3c896c21"
+      },
+      {
+        "binding_id": "named_sets",
+        "manifest": "v5-named-sets-XXLEXxJ4/stage/manifest.json",
+        "sha256": "1e63b177842aaf593acfd369ff849ede9ae5d71a9c0a0441dd6b4adf8ee55936"
       }
     ]
   },

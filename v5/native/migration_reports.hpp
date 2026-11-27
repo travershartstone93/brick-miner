@@ -87,6 +87,9 @@ miner::Path qualify_named_lists(const miner::Path &package,
                                 const std::string &pin,
                                 const miner::Path &registry,
                                 const std::string &registry_pin);
+miner::Path qualify_named_sets(const miner::Path &package, const std::string &pin,
+                               const miner::Path &registry,
+                               const std::string &registry_pin);
 miner::Path qualify_basenames(const miner::Path &package, const std::string &pin,
                              const miner::Path &registry,
                              const std::string &registry_pin);

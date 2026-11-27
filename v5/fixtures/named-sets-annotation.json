@@ -1,0 +1,31 @@
+{
+  "description":"Read a JSON object as a map from text names to sets of exact text labels.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A readable file containing a JSON object with arrays of strings as values.",
+    "semantic_output":"An owned map of decoded names to unique text labels per name, represented as prerequisite sets.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","JSON collection readers"],"application":["dependency declarations","named-set imports"],
+    "construction_role":["file reader"],"abstraction":["named sets of strings"],
+    "implementation_form":["retained C++ template instantiated with a map of sets"],"platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","Qt6Core JSON and file I/O","pugixml headers for the shared interface"],
+    "resources":["Reads the whole file before constructing the map and sets. Runtime and memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable path to a JSON object whose values are all arrays of strings.","evidence":["original/providers/structure.hpp","source.json"]},
+    "postconditions":{"status":"observed","detail":"The tested outputs collapsed equal labels within each named set, retained shared labels across different names, and enumerated members in ascending string order. Empty sets and names were retained.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The tested cycles, self-reference and reference to an undeclared label remained in the result. Graph validation belongs to the consumer. All five H096 booking arrays, including an empty array, raised Expected an object. The tested repeated decoded name kept its later value on the pinned Qt runtime.","evidence":["spec.json","standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The reader left the input unchanged. Tested read failures through the emitted program preserved the existing destination or left it absent.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Empty objects produced empty maps. Embedded NUL, case and Unicode spelling distinctions were preserved in the tested strings.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No proof across all JSON encodings, parser versions or input sizes was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"Independent parsing and sort-then-deduplicate checks establish bounded fixture observations.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"Synchronous path-to-value call without a retained reader object.","evidence":["original/providers/structure.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the path for the call and returns an owning map of owning string sets.","evidence":["client.cpp","original/providers/structure.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads and concurrent file modification remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The pinned example reads one repeated item and one empty set from a JSON object.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"Should labels be unique within each named collection? For dependency data, which downstream step checks that the references form a valid schedule?","evidence":["spec.json","standalone.json","integration.json"]}
+  }
+}

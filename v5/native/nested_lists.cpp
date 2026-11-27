@@ -9,15 +9,20 @@ namespace v5 {
 namespace {
 const std::string source_id = "retained-nested-lists";
 
+struct CollectionReader {
+  std::string id, component, output, writer, callable, fixtures, request, input_file;
+};
+
 J goal(const std::string &operation) {
   return spec_for("application/json", "application/json",
                   object({{"outcome", operation}, {"parameters", object()},
                           {"uncovered", array()}}));
 }
 
-std::string telemetry_input(const std::string &archive, const std::string &name) {
+std::string replay_input(const std::string &archive, const std::string &name,
+                         const std::string &filename) {
   const auto dir = (name == "transfer" || name == "sparse") ? "held" : "run/check-initial";
-  return bytes(project_file(runs, archive + "/" + dir + "/" + name + "/input/readings.json"));
+  return bytes(project_file(runs, archive + "/" + dir + "/" + name + "/input/" + filename));
 }
 
 J telemetry_cases(const J &labels, const J &reference) {
@@ -30,7 +35,7 @@ J telemetry_cases(const J &labels, const J &reference) {
   auto tests = array();
   for (const auto &label : labels) {
     const auto name = label.asString();
-    const auto raw = telemetry_input(archive, name);
+    const auto raw = replay_input(archive, name, "readings.json");
     const auto historical = prior[name];
     check(sha(raw) == historical["input_sha256"].asString(),
           "Telemetry input changed: " + name);
@@ -53,49 +58,67 @@ J telemetry_cases(const J &labels, const J &reference) {
   return tests;
 }
 
-J named_telemetry_cases(const J &labels, const J &reference, const std::string &pin) {
+J object_reader_refusals(const J &labels, const J &reference, const std::string &pin,
+                         const CollectionReader &reader) {
   const auto report_bytes = bytes(project_file(runs, reference["receipt"].asString()));
-  check(sha(report_bytes) == reference["sha256"].asString(), "H037 replay receipt changed");
+  check(sha(report_bytes) == reference["sha256"].asString(),
+        "Replay receipt changed for " + reader.request);
   const auto report = parse(report_bytes);
-  check(report["request"] == "H037" && report["parent_manifest_sha256"] == pin.c_str() &&
+  check(report["request"].asString() == reader.request &&
+            report["parent_manifest_sha256"] == pin.c_str() &&
             report["input_sha256"].size() == labels.size() &&
             labels == array({"ordinary", "boundary", "empty", "transfer", "sparse"}),
-        "H037 replay does not cover these named-list controls");
+        "Replay does not cover these object-reader controls for " + reader.request);
   const auto archive = reference["input_root"].asString();
+  const std::string prefix = reader.id == "named_sets" ? "booking-" : "telemetry-";
   auto tests = array();
   for (const auto &label : labels) {
     const auto name = label.asString();
-    const auto raw = telemetry_input(archive, name);
+    const auto raw = replay_input(archive, name, reader.input_file);
     const auto hash = report["input_sha256"][name];
     const auto data = parse(raw);
     check(sha(raw) == hash.asString() && data.isArray() &&
               std::all_of(data.begin(), data.end(), [](const J &item) { return item.isObject(); }),
-          "Changed H037 sensor records: " + name);
-    tests.append(object({{"name", "telemetry-" + name}, {"input", raw},
+          "Changed replay records for " + reader.request + "/" + name);
+    tests.append(object({{"name", prefix + name}, {"input", raw},
                          {"archived_input_sha256", hash}, {"error", "invalid_argument"},
                          {"message", "Expected an object"}}));
   }
   return tests;
 }
 
-J named_interpretation(const J &job) {
+J saved_object_interpretation(const J &job, const CollectionReader &reader) {
   const auto ref = job["saved_interpretation"];
   const auto raw = bytes(project_file(runs, ref["path"].asString()));
-  check(sha(raw) == ref["sha256"].asString(), "H037 saved interpretation changed");
+  check(sha(raw) == ref["sha256"].asString(), "Saved interpretation changed for " + reader.request);
   const auto response = parse(raw);
-  const auto operations = array({object({{"outcome", "named_lists"}, {"parameters", object()}})});
+  const auto operations = array({object({{"outcome", reader.id}, {"parameters", object()}})});
   auto roles = array();
   check(response["input_type"] == "application/json" && response["roles"].size() == 2,
-        "H037 saved interpretation differs from the reviewed reader pairing");
+        "Saved interpretation differs from the reviewed reader pairing for " + reader.request);
   for (const auto &role : response["roles"]) {
     const auto requirement = role["requirement"];
     check(requirement["operations"] == operations && role["output_type"] == "text/plain" &&
               !requirement["uncovered"].empty(),
-          "Changed H037 role reader, destination or residuals");
+          "Changed role reader, destination or residuals for " + reader.request);
     roles.append(object({{"id", role["id"]}, {"output_type", role["output_type"]},
                          {"operations", operations}, {"uncovered", requirement["uncovered"]}}));
   }
-  return object({{"source", ref}, {"request", "H037"}, {"roles", roles}});
+  return object({{"source", ref}, {"request", reader.request}, {"roles", roles}});
+}
+
+J expected_collection(const J &test, bool sets) {
+  auto input = parse(test["input"].asString());
+  if (!sets)
+    return input;
+  auto expected = object();
+  for (const auto &name : input.getMemberNames()) {
+    auto values = strings(input[name]);
+    std::sort(values.begin(), values.end());
+    values.erase(std::unique(values.begin(), values.end()), values.end());
+    expected[name] = string_array(values);
+  }
+  return expected;
 }
 
 J observe(const Path &exe, const Path &dir, const J &test, bool ordinary,
@@ -151,9 +174,9 @@ J emitted_suite(const Path &work, const Path &catalog, const std::string &name,
 }
 
 J ordinary(const Path &work, const Path &base, const Path &bundle, const J &binding,
-           const J &tests, const J &spec, bool named) {
-  const auto id = binding["id"].asString();
-  const auto chain = array({id, named ? "write_named_lists" : "write_nested_lists"});
+           const J &tests, const J &spec, const CollectionReader &reader) {
+  const auto &id = reader.id;
+  const auto chain = array({id, reader.writer});
   auto baseline = emitted_suite(work, base, "baseline", id, chain, tests);
   const auto staged = emitted_suite(work, bundle, "staged", id, chain, tests);
   check(baseline == staged, "Active and staged results differ for " + id);
@@ -168,7 +191,7 @@ J ordinary(const Path &work, const Path &base, const Path &bundle, const J &bind
   auto result = object({{"baseline", baseline}, {"staged", staged},
                         {"removed", object({{"gaps", removed["gaps"]},
                                             {"bundle_sha256", digest(cut / "SHA256SUMS")}})}});
-  if (named) {
+  if (id == "named_lists") {
     result["remaining_nested_sibling"] = emitted_suite(
         work, cut, "nested-sibling", "nested_lists", array({"nested_lists", "write_nested_lists"}),
         array({spec["nested_sibling"]}));
@@ -179,21 +202,39 @@ J ordinary(const Path &work, const Path &base, const Path &bundle, const J &bind
         work, cut, "set-sibling", "named_sets", array({"named_sets", "write_named_sets"}),
         array({sibling}));
   } else {
+    const auto &sibling = spec["named_sibling"];
     result["remaining_named_sibling"] = emitted_suite(
         work, cut, "named-sibling", "named_lists", array({"named_lists", "write_named_lists"}),
-        array({spec["named_sibling"]}));
+        array({sibling}));
+    if (id == "named_sets") {
+      check(sibling["input"] == tests[0u]["input"] && sibling["expected"] != tests[0u]["expected"],
+            "List control must change the archived set example");
+      const auto boundary = std::find_if(tests.begin(), tests.end(), [](const J &test) {
+        return test["name"] == "booking-ordinary";
+      });
+      check(boundary != tests.end(), "Missing booking-array control for the scheduling alias");
+      auto alias = binding;
+      alias.removeMember("effect");
+      alias["id"] = "read_named_sets";
+      const auto rows = load(cut / "providers/contracts.json")["providers"];
+      check(std::count(rows.begin(), rows.end(), alias) == 1,
+            "Scheduling alias must keep the same callable and ports");
+      result["remaining_schedule_alias"] = emitted_suite(
+          work, cut, "schedule-alias", "parallel_layers",
+          array({"read_named_sets", "schedule", "write_nested_lists"}),
+          array({spec["schedule_sibling"], *boundary}));
+      result["remaining_schedule_alias"]["reader"] = alias;
+    }
   }
   return result;
 }
 
 Path qualify_list_reader(const Path &package, const std::string &pin, const Path &registry,
-                         const std::string &registry_pin, bool named) {
+                         const std::string &registry_pin, const CollectionReader &reader) {
   verify(package, pin);
-  const std::string id = named ? "named_lists" : "nested_lists";
-  const std::string fixtures = named ? "named-lists" : "nested-lists";
-  const std::string output = named ? "named_lists" : "layers";
+  const auto &id = reader.id, &fixtures = reader.fixtures, &request = reader.request;
+  const bool named = !request.empty();
   const auto src = sources()[source_id];
-  const auto callable = named ? J("bricks::named<bricks::NamedLists>") : src["symbols"][0u];
   const auto job = retained_binding_job(registry, id, registry_pin);
   check(src["approval"] == "local-pilot" && src["method"] == "reviewed-local-git-archive" &&
             digest(src["archive"].asString()) == src["sha256"].asString() &&
@@ -209,11 +250,11 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
   auto source = retained_source(stage, source_id, "project-LICENSE");
   save_file_registry(stage, src, registry, registry_pin);
   const auto defs = load(bundle / "providers/contracts.json");
-  const auto row = select_binding(defs["providers"], id, named ? "x01" : "x03",
-                                  "in:application/json", output);
+  const auto row = select_binding(defs["providers"], id, reader.component,
+                                  "in:application/json", reader.output);
   const auto record = file_binding_identity(row, bundle);
   check(row["id"] == id && row["args"] == array() && row["call"] == job["callable"] &&
-            row["call"] == callable &&
+            row["call"].asString() == reader.callable &&
             defs["outcomes"][id]["parameters"] == object() &&
             record["header_sha256"] == digest(stage / "original/providers/structure.hpp") &&
             digest(bundle / "providers/provider_types.hpp") ==
@@ -231,12 +272,13 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
     const auto match = std::find_if(rows.begin(), rows.end(), [&](const J &entry) {
       return entry["ledger_revision"] == priority["ledger_revision"];
     });
-    check(priority["requests"] == array({"H037"}) && match != rows.end() &&
+    check(priority["requests"] == array({request}) && match != rows.end() &&
+              (*match)["binding"]["key"] == record["key"] &&
               (*match)["disposition"] == "pending-qualification" &&
               (*match)["binding"]["binding_sha256"] == record["binding_sha256"] &&
               (*match)["binding"]["header_sha256"] == record["header_sha256"],
-          "Named-list provider differs from the frozen inventory");
-    write(stage / "saved-interpretation.json", named_interpretation(job));
+          "Object reader differs from the frozen inventory");
+    write(stage / "saved-interpretation.json", saved_object_interpretation(job, reader));
     source["job"] = job;
   }
   source["priority"] = job["priority"];
@@ -254,7 +296,7 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
     check(sha(raw) == src[key + "_sha256"].asString(), "Changed project " + key);
     return raw;
   };
-  const auto declaration = id + "|in:application/json|" + output + "|" + row["call"].asString() +
+  const auto declaration = id + "|in:application/json|" + reader.output + "|" + row["call"].asString() +
                            "||" + defs["outcomes"][id]["meaning"].asString();
   check(archived("documentation").find("\n" + declaration + "\n") != std::string::npos,
         "Missing exact project operation declaration");
@@ -265,9 +307,12 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
             examples["files_hex"][example["source"].asString()] ==
                 QByteArray::fromStdString(fixture["input"].asString()).toHex().toStdString(),
         "List reader fixture differs from the archived example");
-  if (named)
+  if (id == "named_lists")
     check(spec["set_sibling"]["expected"] == examples["cases"]["named_sets"]["expected"],
           "Named-set control differs from the archived example");
+  if (id == "named_sets")
+    check(spec["named_sibling"]["expected"] == examples["cases"]["named_lists"]["expected"],
+          "Named-list control differs from the archived example");
   source["declaration"] = declaration;
   source["archived_example"] = example;
   write(stage / "source.json", source);
@@ -299,27 +344,27 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
         "List reader dependency version or runtime differs from the registry");
   write(stage / "environment.json", env);
   auto tests = spec["cases"];
-  const auto telemetry = named ? named_telemetry_cases(spec["telemetry"], job["telemetry"], pin)
+  const auto telemetry = named ? object_reader_refusals(spec["telemetry"], job["telemetry"], pin, reader)
                                : telemetry_cases(spec["telemetry"], job["telemetry"]);
   for (const auto &test : telemetry)
     tests.append(test);
   auto direct = array();
   for (const auto &test : tests) {
     if (test.isMember("expected"))
-      check(parse(test["input"].asString()) == test["expected"],
+      check(expected_collection(test, id == "named_sets") == test["expected"],
             "Independent JSON parser differs from frozen expected collections");
     const auto name = test["name"].asString();
     auto observation = observe(exe, work / "direct" / name, test, false);
     if (named)
       check(observation == observe(exe, work / "direct-repeat" / name, test, false),
-            "Inconsistent named-list reader observation for " + name);
+            "Inconsistent object reader observation for " + name);
     direct.append(observation);
   }
   auto standalone = object({{"cases", direct}});
   if (named)
     standalone["processes_per_case"] = 2;
   write(stage / "standalone.json", standalone);
-  write(stage / "integration.json", ordinary(work, base, bundle, row, tests, spec, named));
+  write(stage / "integration.json", ordinary(work, base, bundle, row, tests, spec, reader));
   check(tools == file_qualification_tools(), "List reader toolchain changed in qualification");
   const auto contract = file_contract(stage, package, record, src, stage / "sources.json");
   return seal_file_qualification(work, package, pin, array({record}), 0, contract);
@@ -328,11 +373,22 @@ Path qualify_list_reader(const Path &package, const std::string &pin, const Path
 
 Path qualify_nested_lists(const Path &package, const std::string &pin,
                           const Path &registry, const std::string &registry_pin) {
-  return qualify_list_reader(package, pin, registry, registry_pin, false);
+  return qualify_list_reader(package, pin, registry, registry_pin,
+                             {"nested_lists", "x03", "layers", "write_nested_lists",
+                              "bricks::groups", "nested-lists", "", ""});
 }
 
 Path qualify_named_lists(const Path &package, const std::string &pin,
                          const Path &registry, const std::string &registry_pin) {
-  return qualify_list_reader(package, pin, registry, registry_pin, true);
+  return qualify_list_reader(package, pin, registry, registry_pin,
+                             {"named_lists", "x01", "named_lists", "write_named_lists",
+                              "bricks::named<bricks::NamedLists>", "named-lists", "H037", "readings.json"});
+}
+
+Path qualify_named_sets(const Path &package, const std::string &pin,
+                        const Path &registry, const std::string &registry_pin) {
+  return qualify_list_reader(package, pin, registry, registry_pin,
+                             {"named_sets", "x02", "prerequisites", "write_named_sets",
+                              "bricks::named<brick_data::Graph>", "named-sets", "H096", "bookings.json"});
 }
 } // namespace v5
