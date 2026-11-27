@@ -370,6 +370,24 @@ struct ReviewedInput {
   std::string destination;
 };
 
+J reviewed_import_members(const J &batches, const std::string &selection) {
+  std::vector<J> levels;
+  std::set<std::string> visited;
+  for (auto name = selection; !name.empty();) {
+    check(visited.insert(name).second, "Cyclic reviewed import batch: " + name);
+    const auto &entry = batches[name];
+    const auto rules = entry.isArray() ? entry : entry["members"];
+    check(rules.isArray() && !rules.empty(), "Unknown or empty reviewed import batch: " + name);
+    levels.push_back(rules);
+    name = entry.isObject() ? entry["extends"].asString() : "";
+  }
+  auto members = array();
+  for (auto level = levels.rbegin(); level != levels.rend(); ++level)
+    for (const auto &member : *level)
+      members.append(member);
+  return members;
+}
+
 ReviewedInput reviewed_input(const J &member, const J &registrations, const J &active,
                              const Path &registry, const std::string &registry_pin, bool batch) {
   const auto target = member["binding_id"].asString();
@@ -393,6 +411,15 @@ ReviewedInput reviewed_input(const J &member, const J &registrations, const J &a
     check(rules.isArray() && std::count(rules.begin(), rules.end(), J(target)) == 1 &&
               source["source_id"] == profile["source"] && source["probe_schema"] == profile["probe_schema"],
           "Detached binding differs from approved import profile: " + target);
+  } else if (member.isMember("retained_source")) {
+    const auto &registered = registrations["sources"];
+    const auto matches = std::count_if(registered.begin(), registered.end(), [&](const auto &row) {
+      const auto &symbols = row["symbols"];
+      return row["id"] == member["retained_source"] && row["id"] == source["source_id"] &&
+             row["approval"] == "local-pilot" && symbols.isArray() &&
+             std::count(symbols.begin(), symbols.end(), source["binding"]["call"]) == 1;
+    });
+    check(matches == 1, "Detached binding differs from approved retained symbol: " + target);
   } else {
     const auto job = retained_binding_job(registry, target, registry_pin);
     check(job["route"] == "direct" && job["source"] == source["source_id"],
@@ -410,7 +437,7 @@ Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
   const auto registry_bytes = bytes(registry);
   check(sha(registry_bytes) == registry_pin, "Reviewed binding registry pin mismatch");
   const auto registrations = parse(registry_bytes);
-  const auto members = batch ? registrations["reviewed_import_batches"][selection]
+  const auto members = batch ? reviewed_import_members(registrations["reviewed_import_batches"], selection)
                              : array({object({{"binding_id", selection}, {"qualification_batch", "text-trim"}})});
   check(members.isArray() && !members.empty(), "Unknown reviewed import batch: " + selection);
   const auto active = reconcile_active_bindings(parent, pin, registry, registry_pin);

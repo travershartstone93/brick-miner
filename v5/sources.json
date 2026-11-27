@@ -1627,7 +1627,16 @@
       {"binding_id": "extensions", "qualification_batch": "path-parts"},
       {"binding_id": "parent_paths"},
       {"binding_id": "normalize_paths", "qualification_batch": "path-parts"}
-    ]
+    ],
+    "trim-path-and-directory": {
+      "extends": "trim-and-path-parts",
+      "members": [
+        {"binding_id": "file_names", "qualification_batch": "directory-readers"},
+        {"binding_id": "directory_names", "qualification_batch": "directory-readers"},
+        {"binding_id": "recursive_files", "retained_source": "retained-recursive-files"},
+        {"binding_id": "symbolic_links", "qualification_batch": "directory-readers"}
+      ]
+    }
   },
   "qualification_batches": {
     "path-parts": {

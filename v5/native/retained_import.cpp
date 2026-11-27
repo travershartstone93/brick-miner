@@ -28,6 +28,31 @@ bool import_member(const std::string &member) {
          member.starts_with(std::string(retained_import_archive) + "/") ||
          member.starts_with("evidence/retained-bindings/");
 }
+
+void check_directory_import(const Path &archive, const J &proof, const J &key) {
+  const auto spec = load(archive / "spec.json");
+  const auto integration = load(archive / "integration.json");
+  const auto &staged = integration["staged"];
+  const auto &cases = spec["cases"];
+  const auto prefix = join({key["binding_id"].asString(), key["from"].asString(),
+      key["to"].asString(), proof["binding"]["call"].asString(), "", ""}, "|");
+  check(spec["binding"] == key && proof["declaration"].asString().starts_with(prefix) &&
+            staged["chain"] == array({key["binding_id"], "write_texts"}) &&
+            integration["baseline"]["cases"] == staged["cases"] &&
+            cases.isArray() && !cases.empty() && staged["cases"].size() == 2 * cases.size(),
+        "Directory import lacks matching input and destination evidence");
+  auto observations = array();
+  for (const auto &fixture : cases) {
+    const bool failed = fixture.isMember("error");
+    check(failed ? fixture["error"].isString() : fixture["expected"].isArray(),
+          "Directory import fixture has no independent expectation");
+    for (const bool existed : {false, true})
+      observations.append(object({{"case", fixture["name"]}, {"destination_existed", existed},
+          {"exit", failed ? 1 : 0}, {"destination_exists", !failed || existed},
+          {"output", failed ? (existed ? J("sentinel") : J()) : fixture["expected"]}}));
+  }
+  check(observations == staged["cases"], "Directory import effects differ from the pinned fixtures");
+}
 } // namespace
 
 J retained_import_interface(bool batch) {
@@ -91,17 +116,18 @@ RetainedImport describe_retained_import(const Path &package, const std::string &
   const auto &iface = original["interface"];
   const auto &raw = proof["binding"];
   const auto bundle = package / "bundle";
+  const bool directory = raw["from"] == "in:inode/directory";
   const auto binding = select_binding(load(bundle / "providers/contracts.json")["providers"],
       original["capability_id"].asString(), original["provider_id"].asString(),
       iface["structural_input"].asString(), iface["structural_output"].asString());
   check(binding == raw && raw["id"] == raw["effect"] && raw["args"] == array() &&
-            raw["from"] == "strings" && raw["to"] == "strings" && !raw.isMember("when") &&
+            (raw["from"] == "strings" || directory) && raw["to"] == "strings" && !raw.isMember("when") &&
             iface["parameters"] == object() && iface["callable"] == raw["call"] &&
             original["legacy_brick"] == raw["brick"] &&
             !proof.isMember("alias") &&
             original["claims"]["state_protocol"]["status"] == "not-applicable" &&
             qualification["level"] == "ordinary-emission-tested",
-        "Import requires an exact qualified parameter-free string transform");
+        "Import requires an exact qualified string transform or directory reader");
   auto identity = file_binding_identity(raw, bundle);
   identity["contract_sha256"] = files["contract.json"];
   identity["qualification"] = qualification["level"];
@@ -150,6 +176,8 @@ RetainedImport describe_retained_import(const Path &package, const std::string &
     check(tested[key + "_sha256"] == files[key + ".json"],
           "Retained test receipt does not pin " + key);
   }
+  if (directory)
+    check_directory_import(archive, proof, identity["key"]);
 
   auto contract = original;
   contract["source"]["source_registry_sha256"] = parent_registry_pin;
