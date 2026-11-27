@@ -5,6 +5,8 @@
 #include "retained_import.hpp"
 #include <QByteArray>
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <sstream>
 
@@ -373,6 +375,82 @@ Replay replay_integer_control(const Path &work, const Path &bundle, const Path &
       {"direct_processes_per_case", 2}, {"fixtures_sha256", digest(work / "fixtures.json")}, {"ordinary", emitted},
       {"runtime_files", pinned_libraries(program, scope)}, {"exact_removal", removal}}), direct_tests, exe};
 }
+
+Path pinned_file(const Path &base, const J &ref) {
+  const auto file = project_file(base, ref["path"].asString());
+  check(ref["sha256"] == digest(file), "File value batch input pin differs: " + ref["path"].asString());
+  return file;
+}
+
+J candidate_fixtures(const Path &packet, const J &member, const J &assets) {
+  auto tests = array();
+  std::set<std::string> seen;
+  for (const auto &probe : member["independent_probes"]) {
+    const auto name = probe["case"].asString();
+    check(!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == name.npos &&
+              seen.insert(name).second && probe.isMember("expected") != probe.isMember("expected_exception"),
+          "Malformed or repeated independent file probe for " + name);
+    auto test = object({{"name", name}});
+    if (!probe["input"].isNull()) {
+      const auto relative = probe["input"].asString();
+      check(probe["input_sha256"] == assets[relative]["sha256"], "Fixture reference differs from packet inventory");
+      const auto file = pinned_file(packet, object({{"path", relative}, {"sha256", probe["input_sha256"]}}));
+      const auto contents = bytes(file);
+      test["input_hex"] = QByteArray::fromStdString(contents).toHex().toStdString();
+    }
+    if (probe.isMember("expected")) {
+      check(probe["expected"].isArray(), "Expected a sequence-valued file oracle");
+      test["expected"] = probe["expected"];
+    } else {
+      check(probe["expected_exception"] == "runtime_error", "Unsupported file reader exception oracle");
+      test["error"] = probe["expected_exception"];
+    }
+    tests.append(test);
+  }
+  check(!tests.empty(), "Missing independent file-value probes");
+  return tests;
+}
+
+J retain_candidate_source(const Path &out, const J &approved, const J &member) {
+  const auto &source = member["source"], &binding = member["binding"];
+  const auto &record = approved["members"][source["member"].asString()];
+  check(approved["sha256"] == source["archive_sha256"] && approved["revision"] == source["revision"] &&
+            approved["rights"] == source["rights"] && record[1u] == binding["header_sha256"] &&
+            binding["header_sha256"] == source["header_sha256"] &&
+            approved["sha256"] == digest(approved["archive"].asString()), "Candidate source or rights pin differs");
+  const auto header = archive_member(approved, record[0u].asString()), license = archive_member(approved, "LICENSE");
+  check(binding["header_sha256"] == sha(header) && source["rights"]["notice_sha256"] == sha(license),
+        "Candidate archive member or notice differs");
+  save(out / "original" / binding["header"].asString(), header);
+  save(out / "notices/project-LICENSE", license);
+  auto runtime = object();
+  const auto pin_runtime = [&](const J &package) {
+    const auto path = package["archive"].asString();
+    check(package["sha256"] == digest(path) && package["signature_sha256"] == digest(path + ".sig"),
+          "Candidate runtime package or recorded signature differs");
+    const auto &files = package["files"];
+    for (const auto &name : files.getMemberNames()) {
+      check(files[name] == digest(Path("/") / name), "Candidate runtime installed pin differs: " + name);
+      runtime[name] = files[name];
+      if (name.starts_with("usr/share/licenses/"))
+        fs::copy_file(Path("/") / name, out / "notices" / Path(name).filename());
+    }
+  };
+  if (approved["runtime"].isObject())
+    pin_runtime(approved["runtime"]);
+  for (const auto &name : approved["runtimes"].getMemberNames())
+    pin_runtime(approved["runtimes"][name]);
+  check(!runtime.empty(), "Candidate has no pinned runtime");
+  return runtime;
+}
+
+std::uintmax_t scratch_bytes(const Path &work) {
+  std::uintmax_t bytes = 0;
+  for (const auto &entry : fs::recursive_directory_iterator(work))
+    if (fs::is_regular_file(entry.symlink_status()))
+      bytes += entry.file_size();
+  return bytes;
+}
 } // namespace
 
 std::string file_value_reader_route(const J &ports, bool needs_parameters) {
@@ -510,6 +588,245 @@ Path replay_integer_file_values(const Path &package, const std::string &pin, con
   for (const auto &item : finished)
     fs::remove_all(item.executable.parent_path());
   fs::remove_all(reduced);
+  fs::rename(work / ".receipt.json", out);
+  return out;
+}
+
+Path qualify_retained_file_values(const Path &package, const Path &regular, const Path &packet_path,
+                                const Path &approval_path, const std::string &approval_pin,
+                                const Path &integer_writer) {
+  using Clock = std::chrono::steady_clock;
+  const auto started = Clock::now();
+  check_corpus(packet_path);
+  check_corpus(approval_path);
+  const auto approved_bytes = bytes(approval_path), packet_bytes = bytes(packet_path);
+  check(sha(approved_bytes) == approval_pin, "Retained reader batch approval digest differs");
+  const auto approval = parse(approved_bytes), packet = parse(packet_bytes);
+  const auto &scope = approval["scope"], &members = packet["members"];
+  check(approval["schema"] == "unllm.h1b-retained-file-value-approval/1" &&
+            approval["status"] == "approved_local_detached_qualification" && approval["packet_sha256"] == sha(packet_bytes) &&
+            packet["schema"] == "unllm.h1b-retained-file-value-batch-review/1" &&
+            packet["status"] == "awaiting_single_batch_scope_decision" && scope == packet["approval_request"] &&
+            scope["max_worker_processes"] == 1 && scope["scratch_limit_mib"] == 512 &&
+            scope["case_timeout_seconds"] == 8 && scope["batch_wall_budget_seconds"] == 600 &&
+            scope["network"] == false && scope["production_activation"] == false &&
+            scope["published_corpus_changes"] == false && scope["system_package_changes"] == false &&
+            scope["redistribution"] == false && scope["external_downloads"] == false &&
+            members.isArray() && !members.empty(), "Unsupported retained reader batch entitlement");
+  auto expected_grants = array(), results = array();
+  for (const auto &member : members) {
+    expected_grants.append(object({{"binding", member["binding"]}, {"source", member["source"]["id"]}}));
+    results.append(object({{"binding", member["binding"]}, {"verdict", "unrun"},
+                           {"planned_fixtures", member["independent_probes"].size()}}));
+  }
+  check(approval["members"] == expected_grants, "Approval excludes a requested exact binding");
+
+  const auto work = fresh_run("v5-retained-file-value-qualification");
+  save(work / "packet.json", packet_bytes);
+  save(work / "approval.json", approved_bytes);
+  const auto scratch = work / ".scratch";
+  fs::create_directory(scratch);
+  check(::setenv("TMPDIR", scratch.c_str(), 1) == 0, "Cannot set run-owned compiler scratch");
+  const auto elapsed_ms = [&] {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
+  };
+  std::uintmax_t sampled_bytes = 0;
+  const auto budget = [&] {
+    sampled_bytes = std::max(sampled_bytes, scratch_bytes(work));
+    check(elapsed_ms() < 584000 && sampled_bytes < 512u * 1024u * 1024u,
+          "Retained reader batch reached its budget boundary");
+  };
+  const auto progress = work / "progress.json";
+  const auto checkpoint = [&] {
+    write(work / ".progress.json", results);
+    fs::rename(work / ".progress.json", progress);
+  };
+  checkpoint();
+  Json::ArrayIndex current = 0;
+  std::string phase = "preflight", blocker;
+  J tools, string_scope, integer_scope;
+  std::set<std::string> tested_writers;
+  unsigned accepted = 0, attempted = 0;
+  try {
+    const auto pin = packet["catalog_sha256"].asString();
+    verify(package, pin);
+    const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
+    verify(regular, regular_pin);
+    const auto &refs = packet["references"];
+    const auto registrations = load(pinned_file(runs, refs["source_registry"]));
+    const auto archive_review = pinned_file(runs, refs["source_review"]).parent_path();
+    const auto admission = load(pinned_file(runs, refs["admission"]));
+    const auto bundle = package / "bundle", client = work / "client.cpp";
+    const auto catalog = load(bundle / "providers/contracts.json");
+    const auto number_writer = raw_row(catalog, "write_numbers");
+    const auto writer_registry = load(package / qualified_registry);
+    const auto integer_prior = load(pinned_file(runs, refs["integer_writer_control"]));
+    const auto string_prior = load(pinned_file(runs, refs["string_writer_control"]));
+    const auto integer_pin = integer_prior["writer_scope"]["manifest_sha256"].asString();
+    check(integer_prior["catalog_sha256"] == pin && string_prior["catalog_sha256"] == pin &&
+              admission["catalog_sha256"] == packet["source_cohort_sha256"], "Writer or cohort control catalog differs");
+    integer_scope = integer_writer_proof(package, regular, regular_pin, integer_writer, integer_pin, number_writer);
+    string_scope = writer_proof(regular, regular_pin, writer_registry);
+    check(integer_scope == integer_prior["writer_scope"] && string_scope == string_prior["writer_scope"],
+          "Writer scope differs from existing exact control evidence");
+    const auto json_c = integer_scope["linked_json_c_sha256"];
+    auto unique = std::set<std::string>();
+    for (const auto &member : members) {
+      const auto &binding = member["binding"], &key = binding["key"];
+      const auto raw = raw_row(catalog, key["binding_id"]);
+      auto identity = file_binding_identity(raw, bundle);
+      identity.removeMember("contract_sha256");
+      identity.removeMember("qualification");
+      const auto review = load(pinned_file(archive_review, member["sealed_review"]));
+      const auto route = file_value_reader_route(key, !raw["args"].empty() || raw.isMember("when"));
+      check(unique.insert(binding["logical_id"].asString()).second && identity == binding &&
+                raw == member["raw_binding"] && raw == review["raw_binding"] && review["binding"] == binding &&
+                callable_name(raw["call"].asString()) && raw["effect"].isString() &&
+                (route == "string_sequence" || route == "requires_integer_sequence_delivery") &&
+                std::count_if(admission["results"].begin(), admission["results"].end(), [&](const J &row) {
+                  return row["binding"] == binding && row["has_direct_value_fixture"] == true &&
+                         row["execution_permitted"] == false && row["route"] == route;
+                }) == 1, "Approved candidate differs from its exact retained review");
+      const auto writer = key["to"] == "integers" ? "write_numbers" : "write_texts";
+      check(member["writer"] == writer && member["ordinary_chain"] == array({key["binding_id"], writer}),
+            "Approved candidate names a different exact writer route");
+    }
+    tools = file_qualification_tools();
+    fs::copy_file(v5_root() / "fixtures/file-value-client.cpp", client);
+    for (; current < members.size(); ++current) {
+      budget();
+      const auto &member = members[current], &binding = member["binding"], &key = binding["key"];
+      const auto name = key["binding_id"].asString();
+      const auto directory = work / binding["logical_id"].asString(), ordinary = directory / "ordinary";
+      const auto exe = directory / ".test-programs/direct", program = exe.parent_path() / "ordinary";
+      auto &result = results[current];
+      result["verdict"] = "started";
+      ++attempted;
+      const auto &raw = member["raw_binding"], &chain = member["ordinary_chain"];
+      phase = "source_and_fixtures";
+      const auto source = approved_source_entry(registrations, member["source"]["id"]);
+      const auto runtime = retain_candidate_source(directory, source, member);
+      const auto tests = candidate_fixtures(packet_path.parent_path(), member, packet["inputs"]);
+      write(directory / "fixtures.json", tests);
+      result["fixtures_sha256"] = digest(directory / "fixtures.json");
+      result["source_archived_header_sha256"] = binding["header_sha256"];
+      result["runtime_member_pins"] = runtime;
+      const auto spec = spec_for(key["from"].asString().substr(3), "application/json",
+          object({{"outcome", binding["effect"]}, {"parameters", object()}, {"uncovered", array()}}));
+      phase = "ordinary_plan_and_direct_build";
+      const auto provider = complete_file_plan(bundle, ordinary, spec, chain);
+      fs::create_directories(exe.parent_path());
+      const auto dependencies = compile_direct(ordinary, client, exe, binding, "-DFILE_VALUE_READ=" + raw["call"].asString());
+      result["direct_executable_sha256"] = digest(exe);
+      result["direct_dependencies"] = string_array(dependencies);
+      auto resolved = object();
+      if (runtime.isMember("usr/lib/libarchive.so.13.8.11"))
+        resolved["linked_libarchive_sha256"] = runtime["usr/lib/libarchive.so.13.8.11"];
+      if (runtime.isMember("usr/lib/libsqlite3.so.3.54.1"))
+        resolved["direct_libraries"]["libsqlite3.so.3"]["sha256"] = runtime["usr/lib/libsqlite3.so.3.54.1"];
+      result["direct_runtime"] = pinned_libraries(exe, resolved);
+      check(!result["direct_runtime"].empty(), "Missing expected resolved reader dependency");
+      result["direct"] = array();
+      result["ordinary"] = array();
+      phase = "direct_behavior";
+      bool mismatch = false;
+      for (const auto &test : tests) {
+        budget();
+        const auto case_id = test["name"].asString();
+        try {
+          const auto first = observe_json_file(exe, directory / "direct" / case_id, test, JsonFileProbe::direct_reader);
+          check(first == observe_json_file(exe, directory / "direct-repeat" / case_id, test, JsonFileProbe::direct_reader),
+                "Direct reader evidence did not repeat");
+          if (first["exit"] == 0) {
+            if (key["to"] == "integers")
+              verify_signed_json_records(first["value"]);
+            else
+              verify_scoped_json_records(first["value"], string_scope);
+          }
+          result["direct"].append(first);
+        } catch (const std::exception &error) {
+          result["case_failure"] = object({{"phase", phase}, {"case", case_id}, {"detail", error.what()}});
+          mismatch = true;
+          break;
+        }
+      }
+      if (!mismatch) {
+        phase = "ordinary_build";
+        build_emission(provider, ordinary, program, "g++-15");
+        resolved["linked_json_c_sha256"] = json_c;
+        result["ordinary_runtime"] = pinned_libraries(program, resolved);
+        result["ordinary_program_sha256"] = digest(program);
+        result["emission_sha256"] = digest(ordinary / "component.hpp");
+        result["chain"] = chain;
+        phase = "ordinary_behavior";
+        for (const auto &test : tests) {
+          budget();
+          const auto case_id = test["name"].asString();
+          for (bool existing : {false, true}) {
+            try {
+              const auto observed = observe_json_file(program, ordinary / case_id /
+                  (existing ? "existing" : "absent"), test, JsonFileProbe::emitted, existing);
+              result["ordinary"].append(observed);
+            } catch (const std::exception &error) {
+              result["case_failure"] = object({{"phase", phase}, {"case", case_id},
+                                              {"destination_existed", existing}, {"detail", error.what()}});
+              mismatch = true;
+              break;
+            }
+          }
+          if (mismatch)
+            break;
+        }
+      }
+      if (!mismatch) {
+        phase = "exact_reader_removal";
+        budget();
+        result["exact_removal"] = reject_removed(bundle, directory, raw, spec);
+        const auto writer = member["writer"].asString();
+        if (!tested_writers.contains(writer)) {
+          phase = "writer_failure_control";
+          const auto positive = std::find_if(tests.begin(), tests.end(), [](const J &test) { return test.isMember("expected"); });
+          check(positive != tests.end(), "Missing valid input for writer failure control");
+          auto fault = *positive;
+          fault["fault"] = "limit-1";
+          fault["error"] = "writer-output-limit";
+          fault["expected_bytes"] = "[";
+          result["writer_failure_control"] = array();
+          for (bool existing : {false, true})
+            result["writer_failure_control"].append(observe_json_file(program, directory /
+                (existing ? "writer-limit-existing" : "writer-limit-absent"), fault, JsonFileProbe::emitted, existing));
+          tested_writers.insert(writer);
+        }
+        ++accepted;
+      }
+      result["verdict"] = mismatch ? "failed_probe" : "passed_detached";
+      write(directory / "observation.json", result);
+      run({"sync", "-f", directory / "observation.json"});
+      if (!mismatch)
+        fs::remove_all(exe.parent_path());
+      checkpoint();
+    }
+    phase = "final_tool_check";
+    check(tools == file_qualification_tools(), "Retained reader batch tools changed");
+  } catch (const std::exception &error) {
+    blocker = error.what();
+    if (current < results.size() && results[current]["verdict"] == "started")
+      results[current]["verdict"] = "blocked";
+    checkpoint();
+  }
+  sampled_bytes = std::max(sampled_bytes, scratch_bytes(work));
+  auto report = object({{"schema", "unllm.h1b-retained-file-value-qualification/1"},
+      {"disposition", blocker.empty() ? "completed" : "shared_blocker"}, {"packet_sha256", sha(packet_bytes)},
+      {"approval_sha256", approval_pin}, {"catalog_sha256", packet["catalog_sha256"]}, {"results", results},
+      {"writer_scopes", object({{"strings", string_scope}, {"integers", integer_scope}})},
+      {"toolchain", tools}, {"elapsed_ms", Json::Int64(elapsed_ms())}, {"sampled_work_bytes", Json::UInt64(sampled_bytes)},
+      {"candidate_attempts", attempted}, {"detached_passes", accepted}, {"catalog_staged", 0},
+      {"distinct_capabilities_acquired", 0}, {"per_binding_code_edits", 0}, {"hand_authored_oracle_tables", 6}});
+  if (!blocker.empty())
+    report["first_blocker"] = object({{"phase", phase}, {"detail", blocker}});
+  const auto out = work / "receipt.json";
+  write(work / ".receipt.json", report);
+  run({"sync", "-f", work / ".receipt.json"});
   fs::rename(work / ".receipt.json", out);
   return out;
 }

@@ -97,6 +97,9 @@ miner::Path replay_file_values(const miner::Path &package, const std::string &pi
                               const miner::Path &regular);
 miner::Path replay_integer_file_values(const miner::Path &package, const std::string &pin,
     const miner::Path &regular, const miner::Path &writer_manifest, const std::string &writer_pin);
+miner::Path qualify_retained_file_values(const miner::Path &package, const miner::Path &regular,
+    const miner::Path &packet, const miner::Path &approval, const std::string &approval_pin,
+    const miner::Path &integer_writer);
 miner::J pending_file_value_admission(const miner::Path &package, const std::string &pin,
     const miner::Path &regular, const miner::Path &inventory, const std::string &inventory_pin,
     const miner::Path &registry, const std::string &registry_pin, const miner::Path &review,
