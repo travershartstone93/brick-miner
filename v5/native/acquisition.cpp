@@ -262,15 +262,12 @@ void standalone(const Path &extracted, const Path &dest,
          {"result", trimmed(output)},
          {"scope", "one authored transfer probe, no planner consumption"}});
   } else {
-    check(route == "api" || route == "direct", "unknown standalone route");
-    bool is_api = route == "api";
-    auto key = is_api ? api : direct;
+    check(route == "direct", "unknown standalone route");
+    const auto &key = direct;
     auto work = dest / key;
     fs::create_directories(work);
-    auto alias = work / (is_api ? "provider.hpp" : "subject.hpp"),
-         dep = work / "dependencies.d";
-    auto client = is_api ? v5_root() / "fixtures/reverse-client.cpp"
-                         : root / "one-brick/check.cpp";
+    auto alias = work / "subject.hpp", dep = work / "dependencies.d";
+    auto client = root / "one-brick/check.cpp";
     auto exe = probe_program(work / "client");
     fs::copy_file(extracted / (key + ".hpp"), alias);
     run({"g++-15", "-std=c++17", "-O1", "-MD", "-MF", dep, "-I", work, "-I",
@@ -281,31 +278,14 @@ void standalone(const Path &extracted, const Path &dest,
     check(pos != raw.npos, "malformed dependencies");
     auto deps = command_args(object({{"command", raw.substr(pos + 2)}}));
     J system = object();
-    bool uses_reverse = false;
     for (const auto &path : deps)
-      if (path.starts_with("/usr/")) {
+      if (path.starts_with("/usr/"))
         system[path] = digest(path);
-        uses_reverse |= path.ends_with("/bits/stl_algo.h");
-      }
-    if (is_api) {
-      check(uses_reverse, "public header not used");
-      auto correct = bytes(alias);
-      auto mutated_header = work / "identity/provider.hpp";
-      save(mutated_header,
-           replace(correct, "std::reverse(record.begin(), record.end());",
-                   "(void)record;"));
-      auto mutant = probe_program(work / "mutant");
-      run({"g++-15", "-std=c++17", "-I", mutated_header.parent_path(), client,
-           "-o", mutant});
-      auto mutated =
-          execute(sandbox(mutant), {.seconds = 8, .probe_limits = true});
-      check(mutated.status == 1, "identity mutant escaped independent oracle");
-    }
     results[key] =
         object({{"client_sha256", digest(client)},
                 {"outcome", trimmed(out)},
                 {"system_dependencies", system},
-                {"mutation", is_api ? "identity rejected" : "not exercised"}});
+                {"mutation", "not exercised"}});
   }
   write(dest / "standalone.json", results);
 }

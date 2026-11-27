@@ -1645,6 +1645,8 @@
         "reverse_record_bytes": {
           "phase": "extract-api",
           "symbol": "std::reverse",
+          "involution": true,
+          "mutation": {"find": "std::reverse(record.begin(), record.end());", "replace": "(void)record;"},
           "notices": ["COPYING.RUNTIME", "COPYING3", "stl_algo.txt"],
           "primary_family": "algorithms",
           "semantic_input": "Ordered sequence of byte strings.",
@@ -1657,7 +1659,8 @@
           },
           "claims": {
             "preconditions": {"status": "declared", "detail": "A sequence of byte strings. Ordinary fixtures cover ASCII records without line separators whose reversals can be represented by the JSON writer.", "evidence": ["spec.json", "source.json"]},
-            "refinements": {"status": "observed", "detail": "Fixtures covered repeated and empty records, embedded NUL and changes in byte order. Output validity for arbitrary UTF-8 input is unknown.", "evidence": ["spec.json", "standalone.json"]},
+            "refinements": {"status": "observed", "detail": "Fixtures covered repeated and empty records, embedded NUL, high bytes and changes in byte order. Unicode character reversal is outside this byte contract.", "evidence": ["spec.json", "standalone.json"]},
+            "mathematical_properties": {"status": "observed", "detail": "Reapplying the callable restored the original values on the tested sequences.", "evidence": ["standalone.json"]},
             "effects": {"status": "declared", "detail": "The callable transforms its value parameter. File effects belong to the surrounding reader and writer.", "evidence": ["source.json"]},
             "ownership": {"status": "declared", "detail": "The callable takes and returns an owned sequence by value.", "evidence": ["client.cpp", "source.json"]},
             "upstream_usage": {"status": "declared", "detail": "The acquired adapter invokes the approved public std::reverse interface on each record.", "evidence": ["source.json"]},

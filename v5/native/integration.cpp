@@ -190,6 +190,9 @@ void integrate(const Path &extracted, const Path &dest) {
           prefix_argument_controls(draft, dest / key / "arguments");
     } else {
       report[key] = trial(requirements[key], dest / key);
+      if (key == api)
+        report[key]["sequence"] = integrate_pilot_api(
+            dest, draft, row, load(extracted.parent_path() / "standalone/standalone.json")[key]);
     }
   }
   write(dest / "integration.json", report);

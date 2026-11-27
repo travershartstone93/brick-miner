@@ -302,6 +302,35 @@ int main() try {
   const auto contract_rows = load(pack / "contracts.json");
   const auto binding_rows =
       load(pack / "bundle/providers/contracts.json")["providers"];
+  const auto direct_api = load(pack / "evidence/standalone.json")[api];
+  const auto integrated_api = load(pack / "evidence/integration.json")[api];
+  const auto programs_api = load(q / "test-api/tested-programs.json")["program_sha256"];
+  const auto emitted_api = load(q / "integration/tested-programs.json")["program_sha256"];
+  check(programs_api.size() == 2 &&
+            programs_api[api + "/direct"] == direct_api["binary_sha256"] &&
+            programs_api[api + "/identity"] == direct_api["mutation"]["binary_sha256"] &&
+            emitted_api["staged"] == integrated_api["sequence"]["staged"]["program_sha256"] &&
+            emitted_api[api + "/staged/program"] == integrated_api["staged"]["binary_sha256"] &&
+            direct_api["fresh_processes"] == 2 &&
+            direct_api["observed"][4u][0u] == array({65, 0, 255}) &&
+            integrated_api["sequence"]["staged"]["cases"].size() == 10 &&
+            integrated_api["staged"]["probes"].size() == 6,
+        "Missing shared API qualification or raw/JSON transfer evidence");
+  const auto tampered = evidence / "altered-api";
+  fs::copy(pack, tampered, fs::copy_options::recursive);
+  auto altered_integration = load(tampered / "evidence/integration.json");
+  altered_integration[api]["sequence"]["staged"]["cases"][0u]["value"][0u] = "altered";
+  write(tampered / "evidence/integration.json", altered_integration);
+  auto altered_manifest = load(tampered / "manifest.json");
+  altered_manifest["files"]["evidence/integration.json"] = digest(tampered / "evidence/integration.json");
+  write(tampered / "manifest.json", altered_manifest);
+  negative({tool(), "verify", tampered, digest(tampered / "manifest.json")},
+           "Missing or inconsistent shared API qualification");
+  report["shared_api"] = object({{"direct_cases", direct_api["observed"].size()},
+      {"fresh_processes", direct_api["fresh_processes"]},
+      {"mutant_rejected", true}, {"rehash_control_rejected", true},
+      {"raw_file_cases", integrated_api["staged"]["probes"].size()},
+      {"json_file_cases", integrated_api["sequence"]["staged"]["cases"].size()}});
   for (const auto &contract : contract_rows) {
     if (contract["capability_id"] != "prefixed_lines")
       continue;

@@ -59,6 +59,10 @@ J class_schema(J common, const J &interface);
 void qualify_latch(const Path &extracted, const Path &dest);
 void standalone(const Path &extract, const Path &dest,
                 const std::string &route);
+void qualify_pilot_api(const Path &work, const Path &out);
+J integrate_pilot_api(const Path &out, const Path &bundle, const J &row,
+                      const J &direct);
+J apply_pilot_api_evidence(J contract, const Path &package, const J &row);
 void integrate(const Path &extract, const Path &dest);
 void assemble(const Path &work, const Path &dest);
 void validate(const J &c, const J &schema);

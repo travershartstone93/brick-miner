@@ -90,7 +90,7 @@ J contract(const J &a, const Path &work, const J &registry, const J &bindings) {
        end = "evidence/integration.json#" + key;
   auto standalone = load(work / "materials/standalone/standalone.json")[key];
   auto integration = load(work / "integration/integration.json")[key];
-  check(!row.isNull() && !standalone["outcome"].asString().empty() &&
+  check(!row.isNull() && (key == api || !standalone["outcome"].asString().empty()) &&
             integration["staged"]["result"] == "passed",
         "missing qualification for " + key);
   auto facets = a["facets"];
@@ -498,7 +498,8 @@ void assemble(const Path &work, const Path &dest) {
                 package / "semantic-vocabulary.json");
   for (const auto *name : {"measure-client.cpp", "measure-probes.json",
                            "sequence-client.cpp", "sequence-probes.json",
-                           "prefix-client.cpp", "prefix-probes.json"})
+                           "prefix-client.cpp", "prefix-probes.json",
+                           "path-part-client.cpp", "byte-sequence-probes.json"})
     fs::copy_file(v5_root() / "fixtures" / name, e / name);
   fs::copy_file(work / "integration/fifo/fifo-integration.json",
                 e / "fifo-integration.json");
@@ -514,13 +515,15 @@ void assemble(const Path &work, const Path &dest) {
   auto contracts = array(), ports = array();
   for (const auto &a : load(v5_root() / "fixtures/annotations.json")) {
     auto c = contract(a, work, registry, bindings);
-    validate(c, schema);
-    contracts.append(c);
     const auto &iface = c["interface"];
     auto binding = select_binding(
         bindings["providers"], c["capability_id"].asString(),
         c["provider_id"].asString(), iface["structural_input"].asString(),
         iface["structural_output"].asString());
+    if (c["capability_id"] == api)
+      c = apply_pilot_api_evidence(c, package, binding);
+    validate(c, schema);
+    contracts.append(c);
     for (const auto &p : semantic_ports(c, binding, a))
       ports.append(p);
   }
@@ -582,6 +585,7 @@ void assemble(const Path &work, const Path &dest) {
                         object({{"version", "unllm.semantic-ports/1"},
                                 {"contracts", "semantic-ports.json"},
                                 {"vocabulary", "semantic-vocabulary.json"}})},
+                       {"shared_api_qualification", "unllm.sequence-direct/1"},
                        {"library_class",
                         object({{"version", "unllm.library-class/1"},
                                 {"contracts", "class-contracts.json"},
@@ -635,6 +639,14 @@ J verify(const Path &package, const std::string &expected) {
       check_sequence_evidence(package, c, binding);
     if (c["capability_id"] == "prefixed_lines")
       check_prefix_evidence(package, c, binding);
+    if (c["capability_id"] == api) {
+      const auto view = m["interfaces"]["shared_api_qualification"];
+      const auto direct = load(package / "evidence/standalone.json")[api];
+      if (!view.isNull() || direct.isMember("profile"))
+        check(view == "unllm.sequence-direct/1" &&
+                  apply_pilot_api_evidence(c, package, binding) == c,
+              "Package API contract differs from shared qualification");
+    }
     ids.append(c["capability_id"]);
     auto events = lifecycle(package, c, binding);
     if (!events.steps.empty()) {

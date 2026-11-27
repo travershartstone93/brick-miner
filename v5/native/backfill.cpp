@@ -9,6 +9,8 @@
 namespace v5 {
 namespace {
 constexpr auto schema = "unllm.binding-backfill/1";
+constexpr auto api_profile_id = "acquired-byte-sequences";
+constexpr auto api_direct_schema = "unllm.sequence-direct/1";
 
 J annotation(const std::string &meaning, const J &candidate, const J &profile) {
   auto claim = [](const char *status, const char *detail, J evidence = array()) {
@@ -67,8 +69,11 @@ J cases_for(const J &probes, const J &candidate, const J &gallery) {
     const auto &expected = row[rule];
     check(expected.isArray() && expected.size() == row["records"].size(),
           "Incomplete family probe oracle");
-    cases.append(object({{"name", row["name"]}, {"records", row["records"]},
-                         {"expected", expected}}));
+    auto test = object({{"name", row["name"]}, {"records", row["records"]},
+                        {"expected", expected}});
+    if (row.get("direct_only", false).asBool())
+      test["direct_only"] = true;
+    cases.append(test);
   }
   check(!cases.empty(), "Empty family probe suite");
   if (gallery.isNull())
@@ -82,6 +87,109 @@ J cases_for(const J &probes, const J &candidate, const J &gallery) {
                 gallery["files_hex"][example["source"].asString()].asString(),
         "Family archive example differs from the frozen oracle");
   return cases;
+}
+
+J batch_cases(const J &profile, const J &candidate, const J &gallery = J{}) {
+  const auto probes = load(project_file(v5_root(), profile["probes"].asString()));
+  check(probes["schema"] == profile["probe_schema"], "Unknown sequence probe rules");
+  return cases_for(probes, candidate, gallery);
+}
+
+J direct_sequence(const Path &exe, const Path &client, const Path &header,
+                  const J &row, const J &cases, const J &rule) {
+  Strings compile{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", header.parent_path(),
+                  "-DBRICK_HEADER=\"" + header.filename().string() + "\"",
+                  "-DBRICK_CALL=" + row["call"].asString(), client, "-o", exe};
+  if (rule.get("involution", false).asBool())
+    compile.push_back("-DBRICK_INVOLUTION");
+  append(compile, flags({"jsoncpp"}));
+  run(compile);
+  auto inputs = array(), expected = array();
+  for (const auto &test : cases) {
+    inputs.append(test["records"]);
+    expected.append(test["expected"]);
+  }
+  const auto call = [&] {
+    return parse(run(sandbox(exe), {.input = dump(inputs), .seconds = 10, .probe_limits = true}));
+  };
+  const auto observed = call();
+  unsigned processes = 1;
+  if (observed == expected) {
+    check(call() == observed, "Direct sequence observations did not reproduce");
+    ++processes;
+  }
+  return object({{"observed", observed}, {"expected", expected},
+                 {"binary_sha256", digest(exe)}, {"fresh_processes", processes}});
+}
+
+void check_api_input(const J &src, const J &inputs, const J &extraction,
+                     const J &rule, const J &implementation) {
+  const auto id = src["id"].asString();
+  check(src["approval"] == "local-pilot" && src["method"] == "signed-local-package" &&
+            inputs["base_sha256"] == base_hash &&
+            !inputs["package_signers"][id].asString().empty(),
+        "Missing signed acquisition inventory evidence");
+  const auto &input = inputs["sources"][id];
+  for (const auto *key : {"approval", "method", "revision", "sha256"})
+    check(input[key] == src[key], "Acquisition inventory differs from approved source");
+  check(extraction["schema"] == "unllm.api-extraction/1" &&
+            extraction["source"] == src["id"] && extraction["symbol"] == rule["symbol"] &&
+            extraction["implementation_sha256"] == implementation,
+        "Acquisition extraction receipt differs from the approved API binding");
+  const auto symbols = strings(src["symbols"]);
+  check(std::find(symbols.begin(), symbols.end(), rule["symbol"].asString()) != symbols.end(),
+        "Acquisition symbol is outside source approval");
+}
+
+J sequence_ordinary(const Path &out, const Path &bundle, const J &row,
+                    const J &cases, bool acquired) {
+  const auto id = row["id"].asString();
+  const auto spec = spec_for("text/plain", "application/json",
+      object({{"outcome", id}, {"parameters", object()}, {"uncovered", array()}}));
+  const auto chain = array({"read_lines", id, "write_texts"});
+  auto ordinary_cases = array();
+  for (const auto &fixture : cases) {
+    if (fixture.get("direct_only", false).asBool())
+      continue;
+    std::string input;
+    for (const auto &record : fixture["records"]) {
+      if (acquired)
+        check(record.asString().find_first_of("\r\n") == std::string::npos,
+              "Acquired probe cannot round-trip through the line reader");
+      input += record.asString() + "\n";
+    }
+    if (acquired)
+      for (const auto &record : fixture["expected"]) {
+        const auto value = record.asString();
+        check(value.size() <= INT_MAX && std::all_of(value.begin(), value.end(),
+                    [](unsigned char c) { return c < 0x80; }),
+              "Acquired probe escaped the ASCII JSON writer test scope");
+      }
+    ordinary_cases.append(object({{"name", fixture["name"]}, {"input", input},
+                                   {"expected", fixture["expected"]}}));
+  }
+  J baseline;
+  if (acquired) {
+    const auto prior = plan(verified_base(), spec, out / "baseline");
+    check(prior["providers"].isArray() && prior["providers"].empty(),
+          "Acquisition baseline already binds the candidate goal");
+    baseline = object({{"gaps", prior["gaps"]},
+                       {"interpretation_errors", prior["interpretation_errors"]}});
+    ordinary_cases.append(object({{"name", "missing-input"}, {"error", "read failure"}}));
+  } else {
+    baseline = emit_json_file_suite(out, verified_base(), "baseline", spec, chain, ordinary_cases);
+  }
+  const auto staged = emit_json_file_suite(out, bundle, "staged", spec, chain, ordinary_cases);
+  if (!acquired)
+    check(baseline == staged, "Ordinary path differs between catalog arms");
+  const auto cut = out / "control-bundle";
+  write_tree(cut, remove_binding(read_tree(bundle), row));
+  const auto removed = plan(cut, spec, out / "removed");
+  check(removed["providers"].isArray() && removed["providers"].empty() &&
+            removed["interpretation_errors"].empty() && removed["clarifications"].empty() &&
+            removed["gaps"]["r"].asString().find(id) != std::string::npos,
+        "Exact batch removal did not block the candidate goal");
+  return object({{"baseline", baseline}, {"staged", staged}, {"removed_gaps", removed["gaps"]}});
 }
 
 J acquired_source(const Path &stage, const Path &package, const J &candidate,
@@ -102,29 +210,16 @@ J acquired_source(const Path &stage, const Path &package, const J &candidate,
             header["archive_sha256"] == src["sha256"] &&
             header["source_registry_sha256"] == original_registry_pin &&
             acquisition["schema"] == "unllm.acquisition-evidence/1" &&
-            acquisition["registry_sha256"] == original_registry_pin &&
-            inputs["base_sha256"] == base_hash,
+            acquisition["registry_sha256"] == original_registry_pin,
         "Acquired contract does not match the approved source and acquisition inputs");
-  const auto &input = inputs["sources"][source_id];
-  for (const auto *key : {"approval", "method", "revision", "sha256"})
-    check(input[key] == src[key], "Acquisition inventory differs from approved source");
-  check(src["method"] == "signed-local-package" &&
-            !inputs["package_signers"][source_id].asString().empty(),
-        "Missing signed acquisition inventory evidence");
+  check_api_input(src, inputs, extraction, rule, candidate["record"]["header_sha256"]);
   const auto &checkpoints = acquisition["checkpoints"];
   check(std::count_if(checkpoints.begin(), checkpoints.end(), [&](const J &entry) {
           return entry["schema"] == "unllm.acquisition-checkpoint/1" &&
                  entry["source"] == source_id && entry["route"] == "api" &&
                  entry["phase"] == rule["phase"];
-        }) == 1 &&
-            extraction["schema"] == "unllm.api-extraction/1" &&
-            extraction["source"] == source_id && extraction["symbol"] == rule["symbol"] &&
-            extraction["implementation_sha256"] == candidate["record"]["header_sha256"] &&
-            header["implementation_sha256"] == extraction["implementation_sha256"],
+        }) == 1 && header["implementation_sha256"] == extraction["implementation_sha256"],
         "Acquisition extraction receipt differs from the approved API binding");
-  const auto symbols = strings(src["symbols"]);
-  check(std::find(symbols.begin(), symbols.end(), rule["symbol"].asString()) != symbols.end(),
-        "Acquisition symbol is outside source approval");
   const auto implementation = project_file(package / "bundle", header["header"].asString());
   fs::create_directories(stage / "original/headers");
   fs::copy_file(implementation, stage / "original/headers" / implementation.filename());
@@ -144,6 +239,161 @@ J acquired_source(const Path &stage, const Path &package, const J &candidate,
                  {"extraction", extraction}, {"source", src}, {"notices", notices}});
 }
 } // namespace
+
+void qualify_pilot_api(const Path &work, const Path &out) {
+  const auto profile = load(v5_root() / "sources.json")["qualification_batches"][api_profile_id];
+  const auto &rule = profile["acquired_rules"][api];
+  const auto extracted = work / rule["phase"].asString();
+  const auto header = extracted / (api + ".hpp");
+  const auto client = project_file(v5_root(), profile["client"].asString());
+  const auto inputs = work / "inventory/inputs.json", extraction = extracted / "api.json";
+  const auto src = sources()[profile["source"].asString()];
+  const auto impl = digest(header);
+  check_api_input(src, load(inputs), load(extraction), rule, impl);
+  const auto callable = "brick_miner::" + api;
+  const auto row = object({{"call", callable}});
+  const auto cases = batch_cases(profile, object({{"rule", api}}));
+  const auto exe = probe_program(out / api / "direct");
+  const auto tools = file_qualification_tools();
+  auto direct = direct_sequence(exe, client, header, row, cases, rule);
+  check(direct["observed"] == direct["expected"],
+        "Acquired implementation disagrees with the reviewed probe oracle");
+
+  const auto needle = rule["mutation"]["find"].asString();
+  const auto original = bytes(header);
+  const auto where = original.find(needle);
+  check(!needle.empty() && where != std::string::npos &&
+            original.find(needle, where + needle.size()) == std::string::npos,
+        "Reviewed sequence mutation is not unique");
+  const auto mutant = out / api / "control" / header.filename();
+  save(mutant, original.substr(0, where) + rule["mutation"]["replace"].asString() +
+                  original.substr(where + needle.size()));
+  auto refused = direct_sequence(probe_program(out / api / "identity"), client, mutant,
+                                 row, cases, rule);
+  check(refused["observed"] != refused["expected"],
+        "Seeded implementation mutation escaped the shared sequence oracle");
+  refused["implementation_sha256"] = digest(mutant);
+  direct["mutation"] = refused;
+  direct["environment"] = path_client_environment(exe, tools);
+  direct["schema"] = api_direct_schema;
+  direct["profile"] = api_profile_id;
+  direct["callable"] = callable;
+  direct["implementation_sha256"] = impl;
+  direct["probe_sha256"] = digest(v5_root() / profile["probes"].asString());
+  direct["client_sha256"] = digest(client);
+  direct["inventory_sha256"] = digest(inputs);
+  direct["extraction_sha256"] = digest(extraction);
+  check(tools == file_qualification_tools(), "Changed sequence qualification toolchain");
+  write(out / "standalone.json", object({{api, direct}}));
+}
+
+J integrate_pilot_api(const Path &out, const Path &bundle, const J &row,
+                      const J &direct) {
+  const auto profile = load(v5_root() / "sources.json")["qualification_batches"][api_profile_id];
+  const auto id = row["id"].asString();
+  const auto binding = file_binding_identity(row, bundle);
+  check(profile["acquired_rules"].isMember(id) && row["effect"] == id &&
+            row["from"] == "strings" && row["to"] == "strings" && row["args"] == array() &&
+            direct["schema"] == api_direct_schema && direct["profile"] == api_profile_id &&
+            direct["observed"] == direct["expected"] && direct["fresh_processes"] == 2 &&
+            direct["implementation_sha256"] == binding["header_sha256"] &&
+            direct["callable"] == row["call"] &&
+            direct["probe_sha256"] == digest(v5_root() / profile["probes"].asString()),
+        "Draft binding differs from shared direct qualification");
+  const auto cases = batch_cases(profile, object({{"rule", id}}));
+  // The integration worker releases all programs from its top-level scratch.
+  auto results = sequence_ordinary(out, bundle, row, cases, true);
+  fs::remove_all(out / "control-bundle");
+  results["binding"] = binding["key"];
+  results["binding_sha256"] = binding["binding_sha256"];
+  results["standalone_sha256"] = sha(dump(direct));
+  return results;
+}
+
+J apply_pilot_api_evidence(J contract, const Path &package, const J &row) {
+  const auto evidence = package / "evidence";
+  const auto registry = load(package / "sources.json");
+  const auto profile = registry["qualification_batches"][api_profile_id];
+  const auto id = row["id"].asString();
+  const auto &rule = profile["acquired_rules"][id];
+  const auto direct = load(evidence / "standalone.json")[id];
+  const auto integration = load(evidence / "integration.json")[id];
+  const auto &sequence = integration["sequence"];
+  const auto binding = file_binding_identity(row, package / "bundle");
+  const auto &header = contract["source"];
+  const auto src = std::find_if(registry["sources"].begin(), registry["sources"].end(),
+      [&](const J &s) { return s["id"] == profile["source"]; });
+  check(src != registry["sources"].end() && header["id"] == (*src)["id"] &&
+            header["revision"] == (*src)["revision"] && header["archive_sha256"] == (*src)["sha256"],
+        "Shared qualification source contract differs from registry");
+  check_api_input(*src, load(evidence / "inputs.json"), load(evidence / "api.json"), rule,
+                  binding["header_sha256"]);
+  const auto probes = load(evidence / "byte-sequence-probes.json");
+  const auto cases = cases_for(probes, object({{"rule", id}}), J{});
+  auto expected = array(), ordinary = array(), observed = array();
+  for (const auto &test : cases) {
+    expected.append(test["expected"]);
+    if (test.get("direct_only", false).asBool())
+      continue;
+    for (const auto *dest : {"absent", "existing"})
+      ordinary.append(array({test["name"], dest, 0, test["expected"]}));
+  }
+  for (const auto *dest : {"absent", "existing"})
+    ordinary.append(array({"missing-input", dest, 1, J{}}));
+  for (const auto &test : sequence["staged"]["cases"])
+    observed.append(array({test["case"], test["destination_before"], test["exit"], test["value"]}));
+  check(direct["schema"] == api_direct_schema && direct["profile"] == api_profile_id &&
+            direct["callable"] == row["call"] &&
+            direct["implementation_sha256"] == binding["header_sha256"] &&
+            direct["inventory_sha256"] == digest(evidence / "inputs.json") &&
+            direct["extraction_sha256"] == digest(evidence / "api.json") &&
+            direct["client_sha256"] == digest(evidence / "path-part-client.cpp") &&
+            probes["schema"] == profile["probe_schema"] &&
+            direct["probe_sha256"] == digest(evidence / "byte-sequence-probes.json") &&
+            direct["observed"] == expected && direct["expected"] == expected &&
+            direct["fresh_processes"] == 2 && direct["mutation"]["expected"] == expected &&
+            direct["mutation"]["observed"].isArray() &&
+            direct["mutation"]["observed"] != expected &&
+            sequence["binding"] == binding["key"] &&
+            sequence["binding_sha256"] == binding["binding_sha256"] &&
+            sequence["standalone_sha256"] == sha(dump(direct)) &&
+            sequence["staged"]["chain"] == array({"read_lines", id, "write_texts"}) &&
+            observed == ordinary &&
+            sequence["removed_gaps"]["r"].asString().find(id) != std::string::npos &&
+            integration["staged"]["result"] == "passed" &&
+            integration["baseline"]["result"] == "no complete program" &&
+            integration["removed"]["result"] == "no complete program",
+        "Missing or inconsistent shared API qualification");
+
+  const auto reviewed = annotation(contract["description"].asString(),
+      object({{"origin", "acquired"}, {"binding", row}}), profile);
+  contract["primary_family"] = reviewed["primary_family"];
+  contract["interface"]["semantic_input"] = reviewed["interface"]["semantic_input"];
+  for (const auto &facet : reviewed["facets"].getMemberNames())
+    contract["facets"][facet] = reviewed["facets"][facet];
+  auto claims = reviewed["claims"], signature = array();
+  const std::map<std::string, std::string> references{
+      {"source.json", "evidence/api.json"},
+      {"client.cpp", "evidence/path-part-client.cpp"},
+      {"spec.json", "evidence/byte-sequence-probes.json"},
+      {"standalone.json", "evidence/standalone.json#" + id},
+      {"integration.json", "evidence/integration.json#" + id}};
+  for (const auto &name : claims.getMemberNames()) {
+    auto &claim = claims[name];
+    for (auto &ref : claim["evidence"])
+      ref = references.at(ref.asString());
+    if (claim["status"] == "observed")
+      signature.append(name);
+  }
+  contract["claims"] = claims;
+  contract["property_signature"] = signature;
+  contract["fingerprint"] = object({{"suite_sha256", direct["probe_sha256"]},
+      {"observations_sha256", sha(dump(direct["observed"]))},
+      {"scope", "Frozen shared sequence probes on the recorded Linux toolchain"}});
+  contract["qualification"]["scope"] =
+      "Shared direct byte probes and ordinary plain and JSON file trials on the recorded Linux toolchain.";
+  return contract;
+}
 
 J plan_backfill(const J &registry, const Path &package, const std::string &pin,
                 const std::string &profile_id) {
@@ -294,29 +544,16 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
   write(stage / "source.json", source);
   save_file_registry(stage, src, v5_root() / "sources.json", "");
   fs::copy_file(project_file(v5_root(), profile["client"].asString()), stage / "client.cpp");
-  const auto probes = load(project_file(v5_root(), profile["probes"].asString()));
-  check(probes["schema"] == profile["probe_schema"], "Unknown sequence probe rules");
-  const auto cases = cases_for(probes, candidate, gallery);
+  const auto cases = batch_cases(profile, candidate, gallery);
   write(stage / "spec.json", object({{"binding", record["key"]}, {"cases", cases},
                                       {"rule", candidate["rule"]}}));
   const auto tools = file_qualification_tools();
   const auto scratch = out / ".test-programs", exe = scratch / "direct";
   fs::create_directory(scratch);
-  Strings compile{"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", stage / "original/headers",
-                  "-DBRICK_HEADER=\"" + record["header"].asString() + "\"",
-                  "-DBRICK_CALL=" + row["call"].asString(),
-                  stage / "client.cpp", "-o", exe};
-  append(compile, flags({"jsoncpp"}));
-  run(compile);
-  auto inputs = array(), expected = array();
-  for (const auto &test : cases) {
-    inputs.append(test["records"]);
-    expected.append(test["expected"]);
-  }
-  const auto call = [&] {
-    return parse(run(sandbox(exe), {.input = dump(inputs), .seconds = 10, .probe_limits = true}));
-  };
-  const auto observed = call();
+  const auto direct = direct_sequence(exe, stage / "client.cpp",
+      stage / "original/headers" / record["header"].asString(), row, cases,
+      profile["acquired_rules"][id]);
+  const auto &expected = direct["expected"], &observed = direct["observed"];
   const bool matches = observed == expected;
   auto result = object({{"binding", record["key"]}, {"origin", candidate["origin"]},
                         {"control", candidate["control"]}});
@@ -331,54 +568,10 @@ void qualify_batch_member(const J &batch, const std::string &name, const Path &o
     write(out / "result.json", result);
     return;
   }
-  check(call() == observed, "Direct sequence observations did not reproduce");
-  write(stage / "standalone.json", object({{"observed", observed}, {"fresh_processes", 2}}));
+  write(stage / "standalone.json",
+        object({{"observed", observed}, {"fresh_processes", direct["fresh_processes"]}}));
   write(stage / "environment.json", path_client_environment(exe, tools));
-  const auto spec = spec_for("text/plain", "application/json",
-      object({{"outcome", id}, {"parameters", object()}, {"uncovered", array()}}));
-  const auto chain = array({"read_lines", id, "write_texts"});
-  auto ordinary_cases = array();
-  for (const auto &fixture : cases) {
-    std::string input;
-    for (const auto &record : fixture["records"]) {
-      if (acquired)
-        check(record.asString().find_first_of("\r\n") == std::string::npos,
-              "Acquired probe cannot round-trip through the line reader");
-      input += record.asString() + "\n";
-    }
-    if (acquired)
-      for (const auto &record : fixture["expected"]) {
-        const auto value = record.asString();
-        check(value.size() <= INT_MAX && std::all_of(value.begin(), value.end(),
-                    [](unsigned char c) { return c < 0x80; }),
-              "Acquired probe escaped the ASCII JSON writer test scope");
-      }
-    ordinary_cases.append(object({{"name", fixture["name"]}, {"input", input},
-                                   {"expected", fixture["expected"]}}));
-  }
-  J baseline;
-  if (acquired) {
-    const auto prior = plan(verified_base(), spec, out / "baseline");
-    check(prior["providers"].isArray() && prior["providers"].empty(),
-          "Acquisition baseline already binds the candidate goal");
-    baseline = object({{"gaps", prior["gaps"]},
-                       {"interpretation_errors", prior["interpretation_errors"]}});
-    ordinary_cases.append(object({{"name", "missing-input"}, {"error", "read failure"}}));
-  } else {
-    baseline = emit_json_file_suite(out, verified_base(), "baseline", spec, chain, ordinary_cases);
-  }
-  const auto staged = emit_json_file_suite(out, bundle, "staged", spec, chain, ordinary_cases);
-  if (!acquired)
-    check(baseline == staged, "Ordinary path differs between catalog arms");
-  const auto cut = out / "control-bundle";
-  write_tree(cut, remove_binding(read_tree(bundle), row));
-  const auto removed = plan(cut, spec, out / "removed");
-  check(removed["providers"].isArray() && removed["providers"].empty() &&
-            removed["interpretation_errors"].empty() && removed["clarifications"].empty() &&
-            removed["gaps"]["r"].asString().find(id) != std::string::npos,
-        "Exact batch removal did not block the candidate goal");
-  write(stage / "integration.json", object({{"baseline", baseline}, {"staged", staged},
-                                              {"removed_gaps", removed["gaps"]}}));
+  write(stage / "integration.json", sequence_ordinary(out, bundle, row, cases, acquired));
   write(stage / "annotation.json", annotation(meaning, candidate, profile));
   check(tools == file_qualification_tools(), "Changed batch qualification toolchain");
   const auto contract = file_contract(stage, package, record, src, stage / "sources.json");
