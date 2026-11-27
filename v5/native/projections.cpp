@@ -1,6 +1,7 @@
 #include "queue.hpp"
 #include "migration_reports.hpp"
 #include "retained_import.hpp"
+#include "qualified_bindings.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <regex>
@@ -640,7 +641,7 @@ J verify(const Path &package, const std::string &expected) {
         "bundle digest mismatch");
   auto schema = load(package / "contract.schema.json"),
        contracts = load(package / "contracts.json"), ids = array();
-  verify_retained_import(package, m, contracts);
+  verify_retained_import(package, verify_qualified_bindings(package, m), contracts);
   Database db(package / "contracts.sqlite", true);
   const auto bindings =
       load(package / "bundle/providers/contracts.json")["providers"];

@@ -306,6 +306,14 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--stage-qualified-archives") {
+    check(argc == 8 && std::string_view(argv[5]) == "--source-registry",
+          "Expected --stage-qualified-archives PACKAGE SHA256 REGULAR --source-registry FILE SHA256");
+    const auto out = stage_qualified_archives(fs::canonical(argv[2]), argv[3],
+                                              fs::canonical(argv[4]), argv[6], argv[7]);
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
   if (action == "--stage-reviewed-binding" || action == "--stage-reviewed-bindings") {
     check(argc == 8 && std::string_view(argv[5]) == "--source-registry",
           "Expected --stage-reviewed-binding BINDING or --stage-reviewed-bindings BATCH, "
@@ -451,6 +459,7 @@ int main(int argc, char **argv) try {
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "
+      "--stage-qualified-archives PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, --qualify-read-lines, "
       "--qualify-recursive-files "

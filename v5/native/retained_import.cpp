@@ -3,8 +3,7 @@
 #include <algorithm>
 
 namespace v5 {
-namespace {
-J source_entry(const J &registry, const J &id) {
+J approved_source_entry(const J &registry, const J &id) {
   J found;
   for (const auto &row : registry["sources"])
     if (row["id"] == id) {
@@ -16,6 +15,7 @@ J source_entry(const J &registry, const J &id) {
   return found;
 }
 
+namespace {
 bool rebuilt_member(const std::string &member) {
   return member == "contracts.json" || member == "contracts.sqlite" ||
          member == "coverage.json" || member == "cross-check.json" || member == "semantic-ports.json" ||
@@ -143,8 +143,8 @@ RetainedImport describe_retained_import(const Path &package, const std::string &
   const auto &source = original["source"];
   const auto &source_id = source["id"];
   const auto parent_registry_pin = digest(package / "sources.json");
-  const auto parent_entry = source_entry(load(package / "sources.json"), source_id);
-  const auto original_entry = source_entry(load(package / citing("sources.json")), source_id);
+  const auto parent_entry = approved_source_entry(load(package / "sources.json"), source_id);
+  const auto original_entry = approved_source_entry(load(package / citing("sources.json")), source_id);
   check(parent_registry_pin == parent["files"]["sources.json"].asString() &&
             source["source_registry_sha256"] == files["sources.json"] &&
             parent_entry == original_entry && source["revision"] == original_entry["revision"] &&

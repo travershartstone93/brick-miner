@@ -15,6 +15,7 @@ struct RetainedImport {
 
 J retained_import_interface(bool batch = false);
 J retained_import_items(const J &record);
+J approved_source_entry(const J &registry, const J &id);
 std::string retained_import_path(const J &binding);
 RetainedImport describe_retained_import(const Path &package, const std::string &parent_pin,
                                         const std::string &detached_pin,

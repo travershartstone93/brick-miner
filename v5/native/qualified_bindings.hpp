@@ -1,0 +1,16 @@
+#pragma once
+#include "pilot.hpp"
+
+namespace v5 {
+inline const Strings qualified_archives = {"archive_members", "archive_members_zip",
+                                           "archive_files", "archive_files_zip"};
+inline constexpr auto qualified_records = "qualified-bindings.json";
+inline constexpr auto qualified_registry = "evidence/qualified-bindings-registry.json";
+inline constexpr auto qualified_parent = "evidence/qualified-bindings-parent-manifest.json";
+inline constexpr auto qualified_prior_db = "evidence/qualified-bindings-compatibility.sqlite";
+
+J qualified_binding_interface();
+J qualified_archive_entry(const Path &package, const J &reviewed, const std::string &regular_pin);
+J build_qualified_projections(const Path &package, const Path &scratch, const J &records);
+J verify_qualified_bindings(const Path &package, const J &manifest);
+} // namespace v5

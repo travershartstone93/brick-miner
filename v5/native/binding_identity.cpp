@@ -79,6 +79,28 @@ std::vector<Strings> lookup(Database &db, const J &r) {
       "qualification=?",
       binding_values(r));
 }
+void create_binding_table(Database &db, const J &bindings) {
+  db.script("CREATE TABLE binding(logical_id TEXT PRIMARY KEY,component_id "
+            "TEXT NOT NULL,"
+            "binding_id TEXT NOT NULL,inport TEXT NOT NULL,outport TEXT NOT "
+            "NULL,binding_sha256 TEXT NOT NULL,"
+            "effect TEXT,callable TEXT NOT NULL,header TEXT NOT "
+            "NULL,header_sha256 TEXT NOT NULL,"
+            "contract_sha256 TEXT,qualification TEXT NOT "
+            "NULL,UNIQUE(component_id,binding_id,inport,outport))");
+  for (const auto &r : bindings)
+    index_binding(db, r);
+}
+void check_binding_table(Database &db, const J &bindings) {
+  check(db.query("SELECT CAST(count(*) AS TEXT) FROM binding") ==
+            std::vector<Strings>{{std::to_string(bindings.size())}},
+        "unexpected detached binding count");
+  for (const auto &r : bindings)
+    check(lookup(db, r) ==
+              std::vector<Strings>{{r["key"]["binding_id"].asString(),
+                                    r["qualification"].asString()}},
+          "detached binding lookup differs from its payload");
+}
 J controls(Database &db, const J &sort, const J &writer) {
   J results = array();
   for (auto [kept, removed] :
@@ -201,16 +223,17 @@ J file_binding_identity(const J &row, const Path &bundle) {
   return identify(row, bundle, array());
 }
 void verify_binding_records(const Path &stage, const J &bindings) {
-  Database db(stage / "bindings.sqlite", true);
+  verify_exact_binding_table(stage / "bindings.sqlite", bindings);
+}
+void verify_exact_binding_table(const Path &database, const J &bindings) {
+  Database db(database, true);
   db.script("PRAGMA trusted_schema=OFF");
-  check(db.query("SELECT CAST(count(*) AS TEXT) FROM binding") ==
-            std::vector<Strings>{{std::to_string(bindings.size())}},
-        "unexpected detached binding count");
-  for (const auto &r : bindings)
-    check(lookup(db, r) ==
-              std::vector<Strings>{{r["key"]["binding_id"].asString(),
-                                    r["qualification"].asString()}},
-          "detached binding lookup differs from its payload");
+  check_binding_table(db, bindings);
+}
+void add_exact_binding_table(const Path &database, const J &bindings) {
+  Database db(database);
+  create_binding_table(db, bindings);
+  check_binding_table(db, bindings);
 }
 void project_binding_records(const Path &stage) {
   auto canonical = load(stage / "payload.json");
@@ -220,21 +243,8 @@ void project_binding_records(const Path &stage) {
   J checked;
   {
     Database db(stage / "bindings.sqlite");
-    db.script("CREATE TABLE binding(logical_id TEXT PRIMARY KEY,component_id "
-              "TEXT NOT NULL,"
-              "binding_id TEXT NOT NULL,inport TEXT NOT NULL,outport TEXT NOT "
-              "NULL,binding_sha256 TEXT NOT NULL,"
-              "effect TEXT,callable TEXT NOT NULL,header TEXT NOT "
-              "NULL,header_sha256 TEXT NOT NULL,"
-              "contract_sha256 TEXT,qualification TEXT NOT "
-              "NULL,UNIQUE(component_id,binding_id,inport,outport))");
-    for (const auto &r : bindings)
-      index_binding(db, r);
-    for (const auto &r : bindings)
-      check(lookup(db, r) ==
-                std::vector<Strings>{{r["key"]["binding_id"].asString(),
-                                      r["qualification"].asString()}},
-            "binding lookup failed");
+    create_binding_table(db, bindings);
+    check_binding_table(db, bindings);
     if (bindings.size() == 2)
       checked = controls(db, bindings[0], bindings[1]);
     else {

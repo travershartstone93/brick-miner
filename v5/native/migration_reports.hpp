@@ -67,6 +67,8 @@ miner::J file_binding_identity(const miner::J &row, const miner::Path &bundle);
 miner::Path binding_header(const miner::Path &bundle, const std::string &name);
 void project_binding_records(const miner::Path &stage);
 void verify_binding_records(const miner::Path &stage, const miner::J &bindings);
+void add_exact_binding_table(const miner::Path &database, const miner::J &bindings);
+void verify_exact_binding_table(const miner::Path &database, const miner::J &bindings);
 miner::J file_contract(const miner::Path &stage, const miner::Path &package,
                        const miner::J &record, const miner::J &source,
                        const miner::Path &registry);
@@ -188,6 +190,9 @@ miner::Path review_staged_bindings(const miner::Path &package, const std::string
 miner::Path stage_reviewed_bindings(const miner::Path &parent, const std::string &pin,
                                     const miner::Path &registry, const std::string &registry_pin,
                                     const std::string &selection, bool batch);
+miner::Path stage_qualified_archives(const miner::Path &parent, const std::string &pin,
+                                    const miner::Path &regular, const miner::Path &registry,
+                                    const std::string &registry_pin);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,

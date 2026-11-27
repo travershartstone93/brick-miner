@@ -2,6 +2,7 @@
 #include "migration_reports.hpp"
 #include "pilot.hpp"
 #include "retained_import.hpp"
+#include "qualified_bindings.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -497,5 +498,71 @@ Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
   const auto published = stage / "package";
   fs::rename(package, published);
   return published / "manifest.json";
+}
+
+Path stage_qualified_archives(const Path &parent, const std::string &pin,
+                             const Path &regular, const Path &registry,
+                             const std::string &registry_pin) {
+  verify(parent, pin);
+  const auto parent_manifest = load(parent / "manifest.json");
+  check(parent_manifest["interfaces"]["retained_binding_import"] == retained_import_interface(true) &&
+            !parent_manifest["interfaces"].isMember("qualified_bindings"),
+        "Qualified archives require a cumulative compatibility stage");
+  const auto inherited = load(parent / retained_import_record);
+  const auto regular_pin = inherited["parent_sha256"].asString();
+  const auto active = reconcile_active_bindings(regular, regular_pin, registry, registry_pin);
+  const auto registry_bytes = bytes(registry);
+  check(sha(registry_bytes) == registry_pin, "Qualified view review registry changed");
+  const auto approval = approved_source_entry(parse(registry_bytes), J("retained-zip-member-names"));
+  const auto &runtime = approval["runtime"]["files"];
+  check(runtime.isObject() && !runtime.empty(), "Archive approval lacks runtime pins");
+  for (const auto &member : runtime.getMemberNames())
+    check(digest(project_file("/", member)) == runtime[member].asString(),
+          "Installed archive runtime differs from reviewed source: " + member);
+
+  const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";
+  fs::create_directory(stage);
+  fs::copy(parent, package, fs::copy_options::recursive);
+  fs::copy_file(parent / "manifest.json", package / qualified_parent);
+  fs::copy_file(parent / "contracts.sqlite", package / qualified_prior_db);
+  save(package / qualified_registry, registry_bytes);
+  auto records = array();
+  for (const auto &name : qualified_archives) {
+    J selected;
+    for (const auto &row : active["active_bindings"]) {
+      if (row["binding"]["key"]["binding_id"].asString() != name)
+        continue;
+      check(selected.isNull() && row["disposition"] == current_scope,
+            "Archive binding requires unique current-parent detached evidence: " + name);
+      selected = row;
+    }
+    check(!selected.isNull(), "Missing reviewed archive binding: " + name);
+    const auto &binding = selected["binding"], &scope = selected["evidence"];
+    const auto original = project_file(runs, scope["manifest"].asString()).parent_path();
+    const auto destination = package / retained_import_path(binding);
+    fs::copy(original, destination, fs::copy_options::recursive);
+    const auto entry = qualified_archive_entry(package, binding, regular_pin);
+    check(entry["manifest_sha256"] == scope["manifest_sha256"] &&
+              entry["binding"]["contract_sha256"] == scope["contract_sha256"],
+          "Archive stage differs from reviewed active evidence: " + name);
+    records.append(entry);
+  }
+  const auto projections = build_qualified_projections(package, work, records);
+  auto manifest = parent_manifest;
+  manifest["interfaces"]["qualified_bindings"] = qualified_binding_interface();
+  fs::remove(package / "manifest.json");
+  manifest["files"] = tree_hashes(package);
+  write(package / "manifest.json", manifest);
+  const auto candidate_pin = digest(package / "manifest.json");
+  verify(package, candidate_pin);
+  write(work / "qualified-review.json",
+        object({{"schema", "unllm.qualified-binding-stage-review/1"},
+                {"package_sha256", candidate_pin}, {"compatibility_parent_sha256", pin},
+                {"regular_parent_sha256", regular_pin}, {"projections", projections},
+                {"records_sha256", digest(package / qualified_records)}, {"records", records},
+                {"production_activation", false}}));
+  run({"sync", "-f", package});
+  fs::rename(package, stage / "package");
+  return stage / "package/manifest.json";
 }
 } // namespace v5

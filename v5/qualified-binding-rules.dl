@@ -1,0 +1,18 @@
+.decl Binding(id:symbol, component:symbol, op:symbol)
+.input Binding
+.decl Ports(id:symbol, inport:symbol, outport:symbol)
+.input Ports
+.decl Qualification(id:symbol, raw:symbol, contract:symbol, level:symbol)
+.input Qualification
+.decl NamedEffect(id:symbol, effect:symbol)
+.input NamedEffect
+.decl EffectRequest(effect:symbol, inport:symbol, outport:symbol)
+.input EffectRequest
+
+.decl Qualified(id:symbol, component:symbol, op:symbol, inport:symbol, outport:symbol, raw:symbol, contract:symbol)
+Qualified(b,c,n,i,o,r,h) :- Binding(b,c,n), Ports(b,i,o), Qualification(b,r,h,"ordinary-emission-tested").
+.output Qualified
+
+.decl ResolvedEffect(effect:symbol, inport:symbol, outport:symbol, id:symbol, raw:symbol, contract:symbol)
+ResolvedEffect(e,i,o,b,r,h) :- EffectRequest(e,i,o), Qualified(b,_,_,i,o,r,h), NamedEffect(b,e).
+.output ResolvedEffect
