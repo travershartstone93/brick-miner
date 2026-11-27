@@ -1,0 +1,34 @@
+{
+  "description":"Reverse the outer sequence of groups while preserving every group's records in their original order.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"An ordered sequence of ordered string groups.",
+    "semantic_output":"The groups in reverse outer order, with unchanged record bytes and within-group order.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","sequence transformations"],
+    "application":["grouped reports","structured JSON processing"],
+    "construction_role":["sequence transform"],
+    "abstraction":["outer reversal of a nested sequence"],
+    "implementation_form":["retained C++ template over std::reverse"],
+    "platform":["tested Linux x86_64"],
+    "dependencies":["C++17 standard library","Qt6Core headers for the shared source unit"],
+    "resources":["The callable takes its input by value. The direct C++ probes use an lvalue. Resource scaling remains unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a value of type brick_data::Layers. Valid UTF-8 is needed for preservation through the tested JSON reader and writer. The standalone callable also accepted records with non-UTF-8 bytes.","evidence":["client.cpp","standalone.json","original/providers/provider_types.hpp"]},
+    "postconditions":{"status":"observed","detail":"In the recorded tests each output group at position i matched the complete input group at position size minus one minus i.","evidence":["standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"The empty and single-group boundaries behaved as expected. Repeated groups, raw record bytes, empty groups and record order survived the direct calls.","evidence":["spec.json","client.cpp","standalone.json"]},
+    "effects":{"status":"declared","detail":"Reverses the by-value sequence and returns it. File operations in the compiled path belong to the surrounding reader and writer.","evidence":["original/headers/text_ops.hpp","integration.json"]},
+    "invariants":{"status":"observed","detail":"Every tested direct lvalue input retained its original sequence, and the return value retained the original group count.","evidence":["client.cpp","standalone.json"]},
+    "mathematical_properties":{"status":"observed","detail":"Double reversal was identity on the fixed cases and all 341 sequences of length zero through four over the frozen four-group alphabet.","evidence":["client.cpp","standalone.json"]},
+    "formal_predicates":{"status":"unknown","detail":"No formal proof beyond the bounded executable checks was produced.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"The value transform has no initialization or cleanup protocol.","evidence":["original/headers/text_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"The signature takes and returns a value. The tested lvalue caller retained its input.","evidence":["original/headers/text_ops.hpp","standalone.json"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent calls and externally mutated values remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The archived registration specializes the reverse-order operation for layers. The staged JSON reversal route used the exact transform.","evidence":["source.json","integration.json"]},
+    "specification_question":{"status":"declared","detail":"Should reversing the sequence keep the records of each group in their original order?","evidence":["spec.json","integration.json"]}
+  }
+}

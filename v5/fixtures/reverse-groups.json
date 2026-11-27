@@ -1,0 +1,13 @@
+{
+  "binding":{"component_id":"x10","binding_id":"reverse_groups","from":"layers","to":"layers"},
+  "fixed":[
+    {"name":"empty","input":[],"expected":[]},
+    {"name":"single-group","input":[["first","last"]],"expected":[["first","last"]]},
+    {"name":"duplicate-and-empty-groups","input":[["a","c","a"],[],["a","c","a"],["tail",""]],
+      "expected":[["tail",""],["a","c","a"],[],["a","c","a"]]},
+    {"name":"nul-and-unicode","input":[["a\u0000b","line\nnext"],["é","é","🚀"]],
+      "expected":[["é","é","🚀"],["a\u0000b","line\nnext"]]}
+  ],
+  "strings_control":{"name":"remaining-flat-reversal","input":"front\nrepeat\nrepeat\nback\n",
+    "expected":["back","repeat","repeat","front"]}
+}

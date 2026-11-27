@@ -1621,6 +1621,38 @@
   ],
   "jobs": [
     {
+      "source": "retained-text-measures",
+      "route": "direct",
+      "target": "reverse_groups",
+      "callable": "bricks::reversed",
+      "tests": "v5/fixtures/reverse-groups.json",
+      "stream": "foundational",
+      "approval_reference": "Local H1b qualification of the retained x10 layers specialization under the approved MIT text-measures source.",
+      "priority": {
+        "path": "v5-active-binding-review-XX0X9FNB/report.json",
+        "sha256": "64624027a23b50396c20e4a03da377c0a4349cf9d76487020a39aedba1b2a626",
+        "ledger_revision": "3562929208191430252502deae4837221fbe45367ecad2691b6ad6b24478548a"
+      },
+      "reader": {
+        "manifest": "v5-read-nested-lists-XXzuEih3/stage/manifest.json",
+        "sha256": "3e62e4179af0af4eeaf318ff23bb4f7c1573198301c9a6ca93ebb9c82a86dea6"
+      },
+      "writer": {
+        "manifest": "v5-write-nested-lists-XXy1MTYl/stage/manifest.json",
+        "sha256": "ea444d243ad716761a96e2d01a337dd2e685dd3123fac5d350acd3ac02699972"
+      },
+      "registration": {
+        "revision": "a13caea53e2db128e4a2b62ffd1d38c3ae3a709a",
+        "path": "experiments/boilerplate/component-trial/expanded/register.cpp",
+        "sha256": "ef1d021fbe6b81b11d5179c18bec19295b01f5ee6157df1a6368bb951b841c02"
+      },
+      "fixture_files": {
+        "spec.json": "132565c2f394f9e1fbba7ccb87e3b8594bc32b869ae1952e778f2ae65406d3b5",
+        "client.cpp": "a5ca869b0c1fd3d61d37a23f0ee7427107938555a15b310c6e99861af370594f",
+        "annotation.json": "784a0a55e0d324466ea89d82b0b741d7df38e65a1f2978c9faee3f008f1c68ec"
+      }
+    },
+    {
       "source": "retained-nested-lists",
       "route": "direct",
       "target": "read_nested_lists",
@@ -3705,6 +3737,11 @@
         "binding_id": "read_nested_lists",
         "manifest": "v5-read-nested-lists-XXzuEih3/stage/manifest.json",
         "sha256": "3e62e4179af0af4eeaf318ff23bb4f7c1573198301c9a6ca93ebb9c82a86dea6"
+      },
+      {
+        "binding_id": "reverse_groups",
+        "manifest": "v5-reverse-groups-XXCgWJOr/stage/manifest.json",
+        "sha256": "d2f6963f3a6d34618eb8e00ffb5b7f17e62449f6a0f8ae77cbb1cf59ae6a2144"
       }
     ]
   },

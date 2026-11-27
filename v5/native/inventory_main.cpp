@@ -371,6 +371,7 @@ int main(int argc, char **argv) try {
       {"--qualify-named-sets", qualify_named_sets},
       {"--qualify-read-named-sets", qualify_named_sets_alias},
       {"--qualify-read-nested-lists", qualify_nested_lists_alias},
+      {"--qualify-reverse-groups", qualify_reverse_groups},
       {"--qualify-schedule", qualify_schedule},
       {"--qualify-nested-writer", qualify_nested_writer},
       {"--qualify-named-writer", qualify_named_writer},
@@ -428,7 +429,7 @@ int main(int argc, char **argv) try {
       "--qualify-recursive-files "
       "--qualify-parent-paths, --qualify-basenames, --qualify-archive-names, --qualify-archive-members, "
       "--qualify-nested-lists, --qualify-named-lists, --qualify-named-sets, "
-      "--qualify-read-named-sets, --qualify-read-nested-lists, "
+      "--qualify-read-named-sets, --qualify-read-nested-lists, --qualify-reverse-groups, "
       "--qualify-schedule, "
       "--qualify-nested-writer, --qualify-named-writer, --qualify-named-sets-writer, "
       "--qualify-xml-attributes, --qualify-xml-text, "
