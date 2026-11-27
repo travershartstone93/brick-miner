@@ -1619,6 +1619,16 @@
       "approval":"local-pilot","approval_reference":"Existing project-owned provider and MIT license at the pinned revision. No external acquisition."
     }
   ],
+  "reviewed_import_batches": {
+    "trim-and-path-parts": [
+      {"binding_id": "trim_lines", "qualification_batch": "text-trim"},
+      {"binding_id": "basenames"},
+      {"binding_id": "filename_stems", "qualification_batch": "path-parts"},
+      {"binding_id": "extensions", "qualification_batch": "path-parts"},
+      {"binding_id": "parent_paths"},
+      {"binding_id": "normalize_paths", "qualification_batch": "path-parts"}
+    ]
+  },
   "qualification_batches": {
     "path-parts": {
       "source": "retained-recursive-files",

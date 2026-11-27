@@ -25,20 +25,40 @@ bool rebuilt_member(const std::string &member) {
 
 bool import_member(const std::string &member) {
   return member == retained_import_manifest || member == retained_import_record ||
-         member.starts_with(std::string(retained_import_archive) + "/");
+         member.starts_with(std::string(retained_import_archive) + "/") ||
+         member.starts_with("evidence/retained-bindings/");
 }
 } // namespace
 
-J retained_import_interface() {
-  return object({{"version", "unllm.retained-binding-import/1"},
+J retained_import_interface(bool batch) {
+  return object({{"version", batch ? "unllm.retained-binding-import/2"
+                                  : "unllm.retained-binding-import/1"},
                  {"record", retained_import_record}});
 }
 
+J retained_import_items(const J &record) {
+  if (record.isNull())
+    return array();
+  return record["schema"] == retained_import_interface(true)["version"] ? record["imports"]
+                                                                        : array({record});
+}
+
+std::string retained_import_path(const J &binding) {
+  // Preserve the trim contract's already-sealed evidence paths in cumulative stages.
+  if (binding["key"]["binding_id"] == "trim_lines")
+    return retained_import_archive;
+  const auto logical_id = binding["logical_id"].asString();
+  check(logical_id.size() == 64 && logical_id.find_first_not_of("0123456789abcdef") == logical_id.npos,
+        "Invalid retained import logical binding ID");
+  return "evidence/retained-bindings/" + logical_id;
+}
+
 RetainedImport describe_retained_import(const Path &package, const std::string &parent_pin,
-                                        const std::string &detached_pin) {
+                                        const std::string &detached_pin,
+                                        const std::string &archive_path) {
   const auto raw_parent = bytes(package / retained_import_manifest);
   const auto parent = parse(raw_parent);
-  const auto archive = package / retained_import_archive;
+  const auto archive = project_file(package, archive_path);
   const auto raw_detached = bytes(archive / "manifest.json");
   const auto detached = parse(raw_detached);
   check(sha(raw_parent) == parent_pin && parent["schema"] == "unllm.staged-acquisition/1" &&
@@ -60,7 +80,7 @@ RetainedImport describe_retained_import(const Path &package, const std::string &
         "Imported evidence file inventory or scope differs");
   const auto citing = [&](const std::string &member) {
     check(files.isMember(member), "Missing pinned retained evidence: " + member);
-    return std::string(retained_import_archive) + "/" + member;
+    return archive_path + "/" + member;
   };
 
   const auto original = load(package / citing("contract.json"));
@@ -159,31 +179,51 @@ void verify_retained_import(const Path &package, J manifest, J contracts) {
     const auto names = files.getMemberNames();
     check(std::none_of(names.begin(), names.end(), import_member),
           "Retained import files require a versioned manifest interface");
-    const auto prefix = std::string(retained_import_archive) + "/";
     for (const auto &contract : contracts)
-      check(!contract["qualification"]["independent"].asString().starts_with(prefix) &&
-                !contract["qualification"]["integration"].asString().starts_with(prefix),
+      check(!import_member(contract["qualification"]["independent"].asString()) &&
+                !import_member(contract["qualification"]["integration"].asString()),
             "Retained import qualification requires its lineage archive");
     return;
   }
-  check(view == retained_import_interface(), "Unknown retained import interface");
+  const bool batch = view == retained_import_interface(true);
+  check(batch || view == retained_import_interface(), "Unknown retained import interface");
   const auto record = load(package / retained_import_record);
-  const auto input = describe_retained_import(package, record["parent_sha256"].asString(),
-                                               record["detached_manifest_sha256"].asString());
-  check(record == input.record && !contracts.empty() &&
-            contracts[contracts.size() - 1] == input.contract,
-        "Projected retained contract differs from pinned import");
-  contracts.resize(contracts.size() - 1);
-  auto parent = input.parent_manifest;
+  const auto parent_pin = record["parent_sha256"].asString();
+  const auto items = retained_import_items(record);
+  auto ports = load(package / "semantic-ports.json");
+  check(items.isArray() && !items.empty() && items.size() <= contracts.size() &&
+            items.size() <= ports.size() / 2 &&
+            (batch ? record == object({{"schema", retained_import_interface(true)["version"]},
+                                       {"parent_sha256", parent_pin}, {"imports", items}})
+                   : items.size() == 1),
+        "Invalid retained import record set");
+  const auto retained_contracts = contracts.size() - items.size(),
+             retained_ports = ports.size() - items.size() * 2;
+  std::set<std::string> archives, binding_ids;
+  J parent;
+  for (Json::ArrayIndex i = 0; i < items.size(); ++i) {
+    const auto &item = items[i];
+    const auto archive = batch ? retained_import_path(item["binding"]) : retained_import_archive;
+    check(archives.insert(archive + "/").second &&
+              binding_ids.insert(item["binding"]["logical_id"].asString()).second,
+          "Duplicate retained import binding or archive");
+    const auto input = describe_retained_import(package, parent_pin,
+        item["detached_manifest_sha256"].asString(), archive);
+    auto expected = input.record;
+    if (batch)
+      expected["archive"] = archive;
+    check(item == expected && contracts[retained_contracts + i] == input.contract,
+          "Projected retained contract differs from pinned import");
+    for (Json::ArrayIndex direction = 0; direction < input.ports.size(); ++direction)
+      check(ports[retained_ports + i * 2 + direction] == input.ports[direction],
+            "Retained import requires explicit unknown port semantics");
+    parent = input.parent_manifest;
+  }
+  contracts.resize(retained_contracts);
+  ports.resize(retained_ports);
   const auto prior_files = parent["files"];
   parent.removeMember("files");
   manifest["interfaces"].removeMember("retained_binding_import");
-  auto ports = load(package / "semantic-ports.json");
-  check(ports.size() >= input.ports.size(), "Missing retained import port inventory");
-  const auto retained = ports.size() - input.ports.size();
-  for (Json::ArrayIndex i = 0; i < input.ports.size(); ++i)
-    check(ports[retained + i] == input.ports[i], "Retained import requires explicit unknown port semantics");
-  ports.resize(retained);
   check(manifest == parent && sha(dump(contracts)) == prior_files["contracts.json"].asString(),
         "Retained import changed existing contract or manifest metadata");
   check(sha(dump(ports)) == prior_files["semantic-ports.json"].asString(),
@@ -192,7 +232,11 @@ void verify_retained_import(const Path &package, J manifest, J contracts) {
     if (!rebuilt_member(member))
       check(files[member] == prior_files[member], "Retained import changed inherited file: " + member);
   for (const auto &member : files.getMemberNames())
-    check(prior_files.isMember(member) || rebuilt_member(member) || import_member(member),
+    check(prior_files.isMember(member) || rebuilt_member(member) ||
+              member == retained_import_record || member == retained_import_manifest ||
+              std::any_of(archives.begin(), archives.end(), [&](const auto &archive) {
+                return member.starts_with(archive);
+              }),
           "Retained import added an unexpected file: " + member);
 }
 } // namespace v5

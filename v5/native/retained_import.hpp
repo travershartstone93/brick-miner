@@ -13,9 +13,12 @@ struct RetainedImport {
   J ports;
 };
 
-J retained_import_interface();
+J retained_import_interface(bool batch = false);
+J retained_import_items(const J &record);
+std::string retained_import_path(const J &binding);
 RetainedImport describe_retained_import(const Path &package, const std::string &parent_pin,
-                                        const std::string &detached_pin);
+                                        const std::string &detached_pin,
+                                        const std::string &archive_path = retained_import_archive);
 void verify_retained_import(const Path &package, J manifest, J contracts);
 void rebuild_review_projections(const Path &package, const Path &reader);
 } // namespace v5

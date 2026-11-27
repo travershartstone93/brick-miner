@@ -305,10 +305,13 @@ int main(int argc, char **argv) try {
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
-  if (argc >= 2 && std::string_view(argv[1]) == "--stage-reviewed-binding") {
+  const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--stage-reviewed-binding" || action == "--stage-reviewed-bindings") {
     check(argc == 8 && std::string_view(argv[5]) == "--source-registry",
-          "Expected --stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256");
-    const auto out = stage_reviewed_binding(fs::canonical(argv[3]), argv[4], argv[6], argv[7], argv[2]);
+          "Expected --stage-reviewed-binding BINDING or --stage-reviewed-bindings BATCH, "
+          "followed by PACKAGE SHA256 --source-registry FILE SHA256");
+    const auto out = stage_reviewed_bindings(fs::canonical(argv[3]), argv[4], argv[6], argv[7],
+                                             argv[2], action == "--stage-reviewed-bindings");
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
@@ -447,6 +450,7 @@ int main(int argc, char **argv) try {
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
+      "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, --qualify-read-lines, "
       "--qualify-recursive-files "

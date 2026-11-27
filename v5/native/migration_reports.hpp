@@ -185,9 +185,9 @@ miner::Path review_staged_bindings(const miner::Path &package, const std::string
                                    const miner::Path &registry,
                                    const std::string &registry_pin,
                                    const miner::Path &parent = {});
-miner::Path stage_reviewed_binding(const miner::Path &parent, const std::string &pin,
-                                   const miner::Path &registry, const std::string &registry_pin,
-                                   const std::string &target);
+miner::Path stage_reviewed_bindings(const miner::Path &parent, const std::string &pin,
+                                    const miner::Path &registry, const std::string &registry_pin,
+                                    const std::string &selection, bool batch);
 miner::Path qualify_filter_records(const miner::Path &package,
                                    const std::string &pin,
                                    const miner::Path &registry,
