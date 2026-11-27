@@ -1,0 +1,31 @@
+{
+  "description":"List all archive member pathnames in entry order through the retained ZIP input binding.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A path to a readable archive supplied on the ZIP input port.",
+    "semantic_output":"Ordered pathnames as reported by libarchive, including directory and symlink entries on the tested ZIPs.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","archive inventory"],"application":["archive browsers","file inventories"],
+    "construction_role":["file reader"],"abstraction":["synchronous archive operation"],
+    "implementation_form":["retained C++ header template specialization"],
+    "platform":["tested Linux x86_64"],"dependencies":["libarchive 3.8.11","Qt6Core headers","C++17 standard library"],
+    "resources":["Collects member pathnames in memory. Count, name length and processing cost bounds are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"The binding declares a ZIP input port and no parameters. Its implementation uses libarchive content detection.","evidence":["source.json","original/headers/archive_ops.hpp"]},
+    "postconditions":{"status":"observed","detail":"Returned pathnames for regular files, directories and symlinks in fixture entry order, including repeated names.","evidence":["standalone.json","integration.json","entry-types.json"]},
+    "refinements":{"status":"observed","detail":"A valid TAR also enumerated successfully on the ZIP port. Libarchive 3.8.11 reported a slash for both stored spellings in the paired ZIP witnesses.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The direct client observed unchanged inputs. Missing or unrecognized inputs left tested ordinary destinations absent or preserved the pre-existing sentinel.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"The zero-entry ZIP yielded an empty list. The ZIP containing only a directory and a symlink yielded both paths in order. The separately tested regular-file specialization returned an empty list on that archive.","evidence":["spec.json","integration.json"]},
+    "formal_predicates":{"status":"unknown","detail":"Format conformance, payload integrity and coverage of every archive entry type are unproved.","evidence":[]},
+    "mathematical_properties":{"status":"unknown","detail":"No general theorem about ordering, spelling or archive formats was established.","evidence":[]},
+    "state_protocol":{"status":"declared","detail":"Creates a libarchive reader, visits headers and closes it during the call.","evidence":["original/headers/archive_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the input path for the call and returns owned strings.","evidence":["original/headers/archive_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent reads and archive modification were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The retained project declares the all-entry TAR callable and registers a separate ZIP alias.","evidence":["source.json"]},
+    "specification_question":{"status":"declared","detail":"Should the result include directory and symlink entries or only regular files?","evidence":["entry-types.json","integration.json"]}
+  }
+}

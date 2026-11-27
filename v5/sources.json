@@ -1530,6 +1530,13 @@
   ],
   "jobs": [
     {
+      "source":"retained-zip-member-names","route":"direct","target":"archive_members_zip",
+      "callable":"bricks::archives::names<>","stream":"foundational",
+      "tests":"v5/fixtures/archive-spelling.json",
+      "tests_sha256":"8cdcdcb22941cda19e0ca379db7c1003938640cabc6b0caa3b90dd48e0b5c937",
+      "priority":{"path":"v5-active-binding-review-XXh8RHqO/report.json","sha256":"59249188fbfa514d4dfbc8c9def46edab4809a3223a270746c92b439d740db4d"}
+    },
+    {
       "source":"retained-nested-lists","route":"direct","target":"nested_lists","callable":"bricks::groups",
       "tests":"v5/fixtures/nested-lists.json","stream":"foundational",
       "priority":{"path":"v5-active-binding-review-XXHX5m4v/report.json","sha256":"c41471b948679ba1d2e6fdb42ff1b14b3009698264bd336a9aaec27629af48d0"},
@@ -3302,6 +3309,11 @@
         "binding_id": "nested_lists",
         "manifest": "v5-nested-lists-XXv1K9VG/stage/manifest.json",
         "sha256": "5f6f25e7d046196d521369519995cc8deee3cf01d3a6817bf155430a3ca53d03"
+      },
+      {
+        "binding_id": "archive_members_zip",
+        "manifest": "v5-zip-members-XXmdTfq9/stage/manifest.json",
+        "sha256": "a019e8c57adaaf69093d3e2b555845ae7c7080508cf5ea37d50be4ccec4c29c7"
       }
     ]
   },
