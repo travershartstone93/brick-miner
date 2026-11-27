@@ -1,0 +1,31 @@
+{
+  "description":"Read a file as an ordered sequence of byte strings separated by LF.",
+  "primary_family":"files_storage",
+  "interface":{
+    "semantic_input":"A readable file path. The plain-text port carries bytes.",
+    "semantic_output":"An owned ordered sequence of byte strings with each delimiting LF removed.",
+    "parameters":{}
+  },
+  "facets":{
+    "technical_hierarchy":["files_storage","plain-text and byte-record readers"],"application":["text imports","line processing"],
+    "construction_role":["file reader"],"abstraction":["ordered sequence of byte strings"],
+    "implementation_form":["retained C++ standard stream reader"],"platform":["tested Linux x86_64 and ext4"],
+    "dependencies":["C++17 standard library","Qt6Core headers and provider types for the shared header"],
+    "resources":["Collects the records in memory. Runtime and memory scaling remain unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply a readable path. LF is the record delimiter.","evidence":["original/headers/text_ops.hpp","source.json"]},
+    "postconditions":{"status":"observed","detail":"LF delimits records. Consecutive delimiters preserve empty records. An unterminated tail is returned, and terminal LF adds no extra record.","evidence":["spec.json","standalone.json","integration.json"]},
+    "refinements":{"status":"observed","detail":"Preserved CR, BOM bytes, NUL and invalid UTF-8. The tested missing file raised Cannot open text and the directory read raised Read error.","evidence":["spec.json","standalone.json"]},
+    "effects":{"status":"observed","detail":"Read the input without changing its bytes. The surrounding emitted program preserved destinations after the tested input failures.","evidence":["standalone.json","integration.json"]},
+    "invariants":{"status":"observed","detail":"Returned input order and multiplicity. Zero bytes yielded zero records, and one LF yielded one empty record.","evidence":["spec.json","standalone.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"No general equivalence, maximum-size or resource-bound proof was attempted.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The independent byte splitter checked the frozen fixtures.","evidence":[]},
+    "state_protocol":{"status":"not-applicable","detail":"Synchronous path-to-value call without a retained reader object.","evidence":["original/headers/text_ops.hpp"]},
+    "ownership":{"status":"declared","detail":"Borrows the pathname for the call and returns an owning vector of strings.","evidence":["client.cpp","original/headers/text_ops.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent readers and concurrent file modification remain untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity remains untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The upstream registration connects the plain-text file port to the string sequence port. Both saved H016 emission branches begin with this binding.","evidence":["source.json","saved-use.json"]},
+    "specification_question":{"status":"declared","detail":"Are the input records separated by LF, and should carriage returns and other bytes be preserved as data?","evidence":["spec.json","standalone.json"]}
+  }
+}

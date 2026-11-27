@@ -1530,6 +1530,18 @@
   ],
   "jobs": [
     {
+      "source":"retained-text-measures","route":"direct","target":"read_lines",
+      "callable":"bricks::lines","tests":"v5/fixtures/read-lines.json","stream":"foundational",
+      "approval_reference":"Local H1b requalification of the exact x09 plain-text reader from the approved retained MIT text-operations archive. Detached staging only.",
+      "priority":{"path":"v5-active-binding-review-XXPMemGd/report.json",
+                  "sha256":"f5ebe0bd310e940d069bbdf0f0174d0ec9819d393a9cd7a2b414ec896d65d7c5"},
+      "registration":{"revision":"a13caea53e2db128e4a2b62ffd1d38c3ae3a709a",
+                      "path":"experiments/boilerplate/component-trial/expanded/register.cpp",
+                      "sha256":"ef1d021fbe6b81b11d5179c18bec19295b01f5ee6157df1a6368bb951b841c02"},
+      "saved_emission":{"path":"english-audit-bcsgf8pi/replay-staged/H016/run/components/emission.json",
+                        "sha256":"766ff2235161cbd79b264ae87b2b16ecc30055516a553f4288113a0b80de090f"}
+    },
+    {
       "source":"retained-nested-lists","route":"direct","target":"named_sets",
       "callable":"bricks::named<brick_data::Graph>","tests":"v5/fixtures/named-sets.json","stream":"foundational",
       "approval_reference":"Local H1b requalification of the exact x02 named_sets binding from the reviewed project MIT archive used for x01 and x03, under the same dependency notices and detached staging scope.",
@@ -3374,6 +3386,11 @@
         "binding_id": "named_sets",
         "manifest": "v5-named-sets-XXLEXxJ4/stage/manifest.json",
         "sha256": "1e63b177842aaf593acfd369ff849ede9ae5d71a9c0a0441dd6b4adf8ee55936"
+      },
+      {
+        "binding_id": "read_lines",
+        "manifest": "v5-read-lines-XXGYMeD0/stage/manifest.json",
+        "sha256": "9f96dcae0c9b6e6744ed9b3c4c7944858b3585652b5c10bad3411f7157e064e6"
       }
     ]
   },

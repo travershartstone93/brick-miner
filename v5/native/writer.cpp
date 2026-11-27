@@ -15,13 +15,23 @@ std::string unhex(const J &value) {
   check(raw.toHex() == hex, "invalid hex in writer fixture");
   return raw.toStdString();
 }
+void prepare_input(const Path &dir, const J &test) {
+  const auto fault = test["fault"].asString();
+  if (fault == "missing-input")
+    return;
+  if (fault == "input-directory") {
+    save(dir / "in/member", "untouched");
+    return;
+  }
+  save(dir / "in", unhex(test["input_hex"]));
+}
 J observe(const Path &exe, const Path &dir, const J &c) {
   fs::create_directories(dir);
   const bool direct = c.isMember("records");
   const auto fault = c["fault"].asString();
   const std::string target = fault == "missing-parent" ? "missing/out" : "out";
   if (!direct)
-    save(dir / "in", unhex(c["input_hex"]));
+    prepare_input(dir, c);
   if (c.get("existing", false).asBool())
     save(dir / "out", "prior");
   if (fault == "directory")
@@ -80,10 +90,10 @@ J suite(const Path &exe, const Path &dir, const J &cases) {
   return observations;
 }
 void compile_client(const Path &source, const Path &headers, const Path &types,
-                    const Path &exe) {
+                    const Path &exe, const Strings &packages = {"Qt6Core"}) {
   Strings argv = {"g++-15", "-std=c++17", "-fPIC", "-O1", "-I", headers,
                   "-I",     types,        source,  "-o",  exe};
-  append(argv, flags({"Qt6Core"}));
+  append(argv, flags(packages));
   run(argv);
 }
 J standalone(const Path &stage, const Path &work, const J &fixture) {
@@ -253,7 +263,247 @@ J tsv_integration(const Path &work, const Path &bundle, const Path &cut,
                                       {"cases", observations}});
   return report;
 }
+
+J saved_line_reader_use(const J &reference, const J &binding) {
+  const auto raw = bytes(project_file(runs, reference["path"].asString()));
+  check(sha(raw) == reference["sha256"].asString(), "Changed H016 emission pin");
+  const auto replay = parse(raw);
+  const auto step = object({{"provider", binding["id"]}, {"from", binding["from"]},
+                            {"to", binding["to"]}});
+  auto roles = array();
+  check(replay["providers"].size() == 2, "H016 no longer has two recorded roles");
+  for (const auto &provider : replay["providers"]) {
+    check(provider["status"] == "partial" && provider["plan"]["steps"][0u] == step,
+          "H016 replay does not show the exact reader step");
+    roles.append(object({{"reader", step}, {"status", provider["status"]},
+                         {"typed_gaps", provider["typed_gaps"]}}));
+  }
+  return object({{"request", "H016"}, {"emission", reference}, {"roles", roles}});
+}
+
+J line_reader_ledger_row(const J &prior, const J &identity) {
+  const auto &rows = prior["active_bindings"];
+  const auto found = std::find_if(rows.begin(), rows.end(), [&](const J &item) {
+    return item["binding"]["key"] == identity["key"];
+  });
+  check(found != rows.end() && (*found)["binding"]["binding_sha256"] == identity["binding_sha256"] &&
+            (*found)["binding"]["header_sha256"] == identity["header_sha256"],
+        "Line I/O binding differs from its frozen inventory row");
+  return *found;
+}
+
+J split_line_bytes(const std::string &bytes) {
+  auto lines = array();
+  std::size_t start = 0;
+  while (start < bytes.size()) {
+    const auto lf = bytes.find('\n', start);
+    auto part = QByteArray::fromStdString(bytes.substr(start, lf - start));
+    lines.append(part.toHex().toStdString());
+    if (lf == std::string::npos)
+      break;
+    start = lf + 1;
+  }
+  return lines;
+}
+
+J observe_line_reader(const Path &exe, const Path &dir, const J &test) {
+  fs::create_directories(dir);
+  prepare_input(dir, test);
+  const auto before = tree_hashes(dir);
+  auto cmd = sandbox(exe, dir);
+  cmd.push_back("in");
+  const auto result = execute(cmd, {.seconds = 8, .probe_limits = true});
+  const auto observed = parse(result.out);
+  const auto expected = test.isMember("fault")
+      ? object({{"exception", "runtime_error"}, {"message", test["message"]}})
+      : object({{"records_hex", test["records_hex"]}});
+  check(result.status == (test.isMember("fault") ? 1 : 0) && observed == expected &&
+            tree_hashes(dir) == before,
+        "Reader probe failed for " + test["name"].asString() + ": " + dump(observed));
+  return object({{"case", test["name"]}, {"exit", result.status},
+                 {"observed", observed}, {"files_sha256", before}});
+}
+
+J line_reader_trials(const Path &stage, const Path &work, const J &tests) {
+  const auto exe = work / ".test-programs/read-lines-client";
+  compile_client(stage / "client.cpp", stage / "original/headers",
+                 stage / "original/providers", exe, {"Qt6Core", "jsoncpp"});
+  auto results = array();
+  for (const auto &test : tests) {
+    if (test.isMember("records_hex"))
+      check(split_line_bytes(unhex(test["input_hex"])) == test["records_hex"],
+            "Independent byte splitter disagrees with the frozen records");
+    const auto name = test["name"].asString();
+    const auto first = observe_line_reader(exe, work / "direct" / name, test);
+    check(first == observe_line_reader(exe, work / "direct-repeat" / name, test),
+          "Line reader did not reproduce " + name);
+    results.append(first);
+  }
+  return object({{"processes_per_case", 2}, {"cases", results}});
+}
+
+J ordered_line_trials(const J &tests) {
+  auto cases = array();
+  for (auto test : tests) {
+    if (test.isMember("records_hex")) {
+      Strings lines;
+      for (const auto &record : test["records_hex"])
+        lines.push_back(unhex(record));
+      std::sort(lines.begin(), lines.end());
+      const auto bytes = lines.empty() ? "" : join(lines, "\n") + "\n";
+      test["expected_hex"] = QByteArray::fromStdString(bytes).toHex().toStdString();
+    }
+    cases.append(test);
+    test["name"] = test["name"].asString() + "-existing";
+    test["existing"] = true;
+    cases.append(test);
+  }
+  return cases;
+}
+
+J line_reader_integration(const Path &work, const Path &bundle, const J &binding,
+                          const J &writer, const J &fixture) {
+  const auto specs = object({{"outcome", "sort_lines"}, {"parameters", object()},
+                             {"uncovered", array()}});
+  const auto spec = spec_for("text/plain", "text/plain", specs);
+  const auto chain = array({"read_lines", "sort_lines", "write_lines"});
+  const auto cases = ordered_line_trials(fixture["cases"]);
+  auto evidence = object({{"spec", spec}, {"chain", chain}});
+  for (const auto &[arm, catalog] : std::map<std::string, Path>{
+           {"baseline", verified_base()}, {"staged", bundle}}) {
+    const auto dir = work / arm, exe = work / ".test-programs" / arm;
+    build_emission(complete_file_plan(catalog, dir, spec, chain), dir, exe, "g++-15");
+    evidence[arm] = object({{"program_sha256", digest(exe)},
+                            {"emitted_sha256", digest(dir / "component.hpp")},
+                            {"cases", suite(exe, dir, cases)}});
+  }
+  check(evidence["baseline"] == evidence["staged"], "Retained line reader differs between arms");
+  const auto cut = work / "control-bundle";
+  write_tree(cut, remove_binding(read_tree(bundle), binding));
+  const auto removed = plan(cut, spec, work / "removed");
+  const auto &p = removed["providers"][0u];
+  const auto gaps = p["typed_gaps"];
+  auto retained = array();
+  for (const auto &step : p["plan"]["steps"])
+    if (step.isMember("provider"))
+      retained.append(step["provider"]);
+  check(removed["interpretation_errors"].empty() && removed["clarifications"].empty() &&
+            removed["providers"].size() == 1 && p["status"] == "partial" &&
+            p["uncovered"].empty() && gaps.size() == 1 && gaps[0u]["from"] == binding["from"] &&
+            gaps[0u]["to"] == binding["to"] && retained == array({"sort_lines", "write_lines"}),
+        "Removal did not isolate the text input conversion: " + dump(removed["gaps"]));
+  const auto reduced_rows = load(cut / "providers/contracts.json")["providers"];
+  check(std::count(reduced_rows.begin(), reduced_rows.end(), writer) == 1,
+        "Reader removal changed its same-component writer");
+  evidence["removed"] = object({{"bundle_sha256", digest(cut / "SHA256SUMS")},
+                                 {"steps", p["plan"]["steps"]}, {"typed_gaps", gaps}});
+
+  const auto writer_spec = spec_for("application/json", "text/plain",
+      object({{"outcome", "object_keys"}, {"parameters", object()}, {"uncovered", array()}}));
+  const auto writer_chain = array({"object_keys", "write_lines"});
+  const auto dir = work / "remaining-writer", exe = work / ".test-programs/remaining-writer";
+  build_emission(complete_file_plan(cut, dir, writer_spec, writer_chain), dir, exe, "g++-15");
+  evidence["remaining_writer"] =
+      object({{"binding", writer}, {"chain", writer_chain}, {"spec", writer_spec},
+              {"emitted_sha256", digest(dir / "component.hpp")}, {"program_sha256", digest(exe)},
+              {"cases", suite(exe, dir, fixture["writer_sibling"])}});
+  return evidence;
+}
 } // namespace
+
+Path qualify_line_reader(const Path &package, const std::string &pin,
+                         const Path &registry, const std::string &registry_pin) {
+  verify(package, pin);
+  const std::string id = "read_lines";
+  const auto src = sources()[source_id];
+  const auto job = retained_binding_job(registry, id, registry_pin);
+  check(src["approval"] == "local-pilot" && src["method"] == "reviewed-local-git-archive" &&
+            digest(src["archive"].asString()) == src["sha256"].asString() &&
+            job == retained_binding_job(v5_root() / "sources.json", id) &&
+            job["source"] == source_id && job["route"] == "direct" &&
+            job["stream"] == "foundational" && job["tests"] == "v5/fixtures/read-lines.json" &&
+            !job["approval_reference"].asString().empty(),
+        "Unapproved or changed line reader job");
+  const auto bundle = package / "bundle";
+  const auto rows = load(bundle / "providers/contracts.json")["providers"];
+  const auto binding = object({{"id", id}, {"brick", "x09"}, {"from", "in:text/plain"},
+                               {"to", "strings"}, {"call", "bricks::lines"},
+                               {"header", "text_ops.hpp"}, {"args", array()}});
+  check(job["callable"] == binding["call"] && std::count(rows.begin(), rows.end(), binding) == 1,
+        "Line reader binding differs from the reviewed registration");
+  auto writer = binding;
+  writer["id"] = "write_lines";
+  writer["call"] = "bricks::save_lines";
+  writer["from"] = "strings";
+  writer["to"] = "out:text/plain";
+  check(std::count(rows.begin(), rows.end(), writer) == 1, "Missing exact same-component writer");
+  const auto reader_record = file_binding_identity(binding, bundle);
+  const auto writer_record = file_binding_identity(writer, bundle);
+
+  const auto priority_ref = job["priority"];
+  const auto raw_priority = bytes(project_file(runs, priority_ref["path"].asString()));
+  check(sha(raw_priority) == priority_ref["sha256"].asString(), "Line reader priority pin changed");
+  const auto prior = parse(raw_priority);
+  const auto &priority = prior["needs_evidence_with_saved_interpretation_use"][0u];
+  const auto reader_ledger = line_reader_ledger_row(prior, reader_record);
+  check(prior["catalog_sha256"] == pin && priority["binding"] == reader_record["key"] &&
+            priority["requests"] == array({"H016"}) &&
+            priority["ledger_revision"] == reader_ledger["ledger_revision"] &&
+            reader_ledger["disposition"] == "pending-qualification",
+        "Line reader differs from the next reviewed migration priority");
+  const auto writer_ledger = line_reader_ledger_row(prior, writer_record);
+  const auto writer_evidence = writer_ledger["evidence"];
+  auto writer_key = writer_record["key"];
+  writer_key["binding_sha256"] = writer_record["binding_sha256"];
+  writer_key["header_sha256"] = writer_record["header_sha256"];
+  const auto review = review_binding_stage(
+      package, pin, object({{"manifest", writer_evidence["manifest"]},
+                            {"sha256", writer_evidence["manifest_sha256"]}}), writer_key);
+  check(writer_ledger["disposition"] == "detached-current-parent" &&
+            review["contract_sha256"] == writer_evidence["contract_sha256"],
+        "Same-component writer evidence differs from the reviewed ledger");
+
+  const auto work = fresh_run("v5-read-lines"), stage = work / ".stage";
+  fs::create_directory(work / ".test-programs");
+  auto source = retained_source(stage, source_id, "text-measures-LICENSE");
+  save_file_registry(stage, src, registry, registry_pin);
+  for (const auto &file : source["unchanged_members"].getMemberNames())
+    check(digest(bundle / file) == source["unchanged_members"][file][1u].asString(),
+          "Staged line reader differs from retained source " + file);
+  const auto reg = job["registration"];
+  const auto code = run({"git", "-C", main_repo, "show",
+                         reg["revision"].asString() + ":" + reg["path"].asString()});
+  const std::string declaration =
+      "adapter(\"sort_lines\", \"read_lines\",\n"
+      "          fields({{\"call\", \"bricks::lines\"},\n"
+      "                  {\"from\", \"in:text/plain\"},\n"
+      "                  {\"to\", \"strings\"}}));";
+  check(sha(code) == reg["sha256"].asString() && code.find(declaration) != std::string::npos,
+        "Line reader source registration changed");
+  source["usage"] = reg;
+  source["declaration"] = declaration;
+  source["binding"] = binding;
+  source["job"] = job;
+  source["remaining_writer_evidence"] = object({
+      {"binding", writer_record["key"]}, {"logical_id", writer_record["logical_id"]},
+      {"manifest_sha256", writer_evidence["manifest_sha256"]},
+      {"contract_sha256", writer_evidence["contract_sha256"]}});
+  write(stage / "source.json", source);
+  write(stage / "saved-use.json", saved_line_reader_use(job["saved_emission"], binding));
+  for (const auto &[from, to] : std::map<std::string, std::string>{
+           {"read-lines.json", "spec.json"}, {"read-lines-client.cpp", "client.cpp"},
+           {"read-lines-annotation.json", "annotation.json"}})
+    fs::copy_file(v5_root() / "fixtures" / from, stage / to);
+  const auto fixture = load(stage / "spec.json");
+  check(fixture["binding"] == reader_record["key"], "Fixture selects a different text reader");
+  const auto tools = file_qualification_tools();
+  write(stage / "standalone.json", line_reader_trials(stage, work, fixture["cases"]));
+  write(stage / "integration.json", line_reader_integration(work, bundle, binding, writer, fixture));
+  check(tools == file_qualification_tools(), "Line reader qualification toolchain changed");
+  write(stage / "environment.json", path_client_environment(work / ".test-programs/read-lines-client", tools));
+  const auto contract = file_contract(stage, package, reader_record, src, stage / "sources.json");
+  return seal_file_qualification(work, package, pin, array({reader_record}), 0, contract);
+}
 
 Path qualify_writer(const Path &package, const std::string &pin) {
   verify(package, pin);

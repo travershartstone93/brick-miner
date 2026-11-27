@@ -359,6 +359,7 @@ int main(int argc, char **argv) try {
   }
   const std::map<std::string, decltype(&qualify_uri_reader)> file_trials{
       {"--qualify-tsv-writer", qualify_tsv_writer},
+      {"--qualify-read-lines", qualify_line_reader},
       {"--qualify-recursive-files", qualify_recursive_files},
       {"--qualify-parent-paths", qualify_parent_paths},
       {"--qualify-basenames", qualify_basenames},
@@ -414,7 +415,7 @@ int main(int argc, char **argv) try {
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
-      "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, "
+      "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, --qualify-read-lines, "
       "--qualify-recursive-files "
       "--qualify-parent-paths, --qualify-basenames, --qualify-archive-names, --qualify-archive-members, "
       "--qualify-nested-lists, --qualify-named-lists, --qualify-named-sets, --qualify-zip-records, "

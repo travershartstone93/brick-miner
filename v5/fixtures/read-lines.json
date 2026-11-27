@@ -1,0 +1,22 @@
+{
+  "binding":{"component_id":"x09","binding_id":"read_lines","from":"in:text/plain","to":"strings"},
+  "cases":[
+    {"name":"zero-byte-file","input_hex":"","records_hex":[]},
+    {"name":"one-lf","input_hex":"0a","records_hex":[""]},
+    {"name":"consecutive-and-leading-lf","input_hex":"0a0a610a0a62","records_hex":["","","61","","62"]},
+    {"name":"one-terminated-record","input_hex":"610a","records_hex":["61"]},
+    {"name":"unterminated-record","input_hex":"6162","records_hex":["6162"]},
+    {"name":"duplicates-and-order","input_hex":"7a0a7a0a610a7a","records_hex":["7a","7a","61","7a"]},
+    {"name":"crlf-and-unterminated-cr","input_hex":"610d0a0d0a620d","records_hex":["610d","0d","620d"]},
+    {"name":"embedded-nul-and-non-utf8","input_hex":"00ff00410acebb0a","records_hex":["00ff0041","cebb"]},
+    {"name":"utf8-bom-retained","input_hex":"efbbbf780a","records_hex":["efbbbf78"]},
+    {"name":"cr-alone","input_hex":"610d620d","records_hex":["610d620d"]},
+    {"name":"two-final-delimiters","input_hex":"610a0a","records_hex":["61",""]},
+    {"name":"missing-input","fault":"missing-input","message":"Cannot open text"},
+    {"name":"input-is-directory","fault":"input-directory","message":"Read error"}
+  ],
+  "writer_sibling":[
+    {"name":"json-keys","input_hex":"7b227a223a312c2261223a307d","expected_hex":"610a7a0a"},
+    {"name":"json-keys-existing","input_hex":"7b227a223a312c2261223a307d","expected_hex":"610a7a0a","existing":true}
+  ]
+}
