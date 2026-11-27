@@ -3235,6 +3235,39 @@
       "cost": 2
     }
   ],
+  "active_binding_review": {
+    "ranked_target": "field_text_length",
+    "last_ranked_scope": {
+      "manifest": "v5-field-text-length-direct-H1Nl0NWD/qualification/stage/manifest.json",
+      "sha256": "a7ecde7bb793567f630699a9fea9ee943db85605f5b705ceac54f753586c9638",
+      "schema": "unllm.scoped-row-evidence/1"
+    },
+    "archived_replay_usage": {
+      "path": "v5-replay-usage-XXhxnKda/usage.json",
+      "sha256": "602747bc17615569225f2097b732b1add11258740260e587e24646889c065ec9"
+    },
+    "known_detached": [
+      {
+        "binding_id": "filter_extension",
+        "manifest": "v5-filter-extension-XX4YCR3j/stage/manifest.json",
+        "sha256": "2112f0c0853bbcccb0cfb2fd991d8757c491532f16980a47c45bcba3d77c46fa"
+      },
+      {
+        "binding_id": "parent_paths",
+        "manifest": "v5-parent-paths-XX7c0LJJ/stage/manifest.json",
+        "sha256": "3ad7a4c738bbedcb8a91571f6aaa54d1ec05aaf3527bea4f96eefb3a3d9c648d"
+      },
+      {
+        "binding_id": "recursive_files",
+        "manifest": "v5-recursive-files-XX1WSLM2/stage/manifest.json",
+        "sha256": "76469d0a0b233b2f02ffb1923bc87b92b635e3d03e7083fe347d8cac14b2e680",
+        "earlier_parent": {
+          "manifest": "v5-queue-XXAzBQty/stage/package/manifest.json",
+          "sha256": "162704a6d532a566f4c9bef717a1700399bb25ec2db86b4e83f2cb4c05999cdf"
+        }
+      }
+    ]
+  },
   "queue_policy": {
     "version": "unllm.pilot-queue/1",
     "scope": "H1 local staging on registry entries with reviewed selectors. Estimates order only those jobs.",

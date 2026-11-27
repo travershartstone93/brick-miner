@@ -11,9 +11,12 @@ Strings duckdb_sandbox(const Path &exe, const Path &directory, const Path &bundl
                 "--setenv", "LD_LIBRARY_PATH", "/runtime"});
   return args;
 }
-J retained_binding_job(const Path &registry, const std::string &target) {
+J retained_binding_job(const Path &registry, const std::string &target,
+                       const std::string &registry_pin) {
+  const auto raw = bytes(registry);
+  check(registry_pin.empty() || sha(raw) == registry_pin, "Source registry changed");
   J job;
-  for (const auto &row : load(registry).get("jobs", array()))
+  for (const auto &row : parse(raw).get("jobs", array()))
     if (row["target"] == target) {
       check(job.isNull(), "duplicate retained job: " + target);
       job = row;

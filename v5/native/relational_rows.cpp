@@ -864,6 +864,16 @@ J json_writer_predecessor(const Path &stage, const Path &package,
 }
 } // namespace
 
+J review_binding_stage(const Path &package, const std::string &pin,
+                       const J &scope, const J &binding) {
+  const auto path = project_file(runs, scope["manifest"].asString());
+  check(path.filename() == "manifest.json", "Expected a detached stage manifest");
+  const auto stage = path.parent_path();
+  const auto sealed = detached_manifest(stage, scope["sha256"].asString(), pin,
+                                         "unllm.binding-qualification-stage/1");
+  return binding_predecessor(stage, package, sealed, binding);
+}
+
 J select_ranked_scope(const Path &package, const std::string &parent,
                       const J &priority, const J &job) {
   auto next = priority["bindings"].begin();

@@ -296,6 +296,17 @@ J count_by(Database &db, const std::string &sql) {
 }
 } // namespace
 int main(int argc, char **argv) try {
+  if (argc >= 2 && std::string_view(argv[1]) == "--reconcile-active-bindings") {
+    check(argc == 7 && std::string_view(argv[4]) == "--source-registry",
+          "Expected --reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256");
+    const auto report = reconcile_active_bindings(fs::canonical(argv[2]), argv[3],
+                                                  argv[5], argv[6]);
+    const auto work = fresh_run("v5-active-binding-review"), out = work / "report.json";
+    write(work / ".report.json", report);
+    fs::rename(work / ".report.json", out);
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
   if (argc >= 2 && std::string_view(argv[1]) == "--review-ranked-stages") {
     check(argc >= 7 && argc % 2 == 1,
           "Expected --review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...]");
@@ -395,6 +406,7 @@ int main(int argc, char **argv) try {
       "usage: v5-inventory STAGED_PACKAGE EXPECTED_MANIFEST_SHA256 [--frozen "
       "SNAPSHOT LEDGER_SHA256], --replay-usage SNAPSHOT LEDGER_SHA256, "
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
+      "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "
       "--binding-identity-fixture, --qualify-writer, --qualify-tsv-writer, "
       "--qualify-recursive-files "
