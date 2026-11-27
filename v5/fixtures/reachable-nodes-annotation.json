@@ -1,0 +1,32 @@
+{
+  "description":"List distinct text labels reached by following directed edges from one seed, excluding the seed.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows containing the two text labels of a directed edge.",
+    "semantic_output":"Distinct reachable node labels in lexical order, with the seed excluded.",
+    "parameters":{"from_column":"Zero-based source-label field","to_column":"Zero-based target-label field","seed":"Label from which traversal starts"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","directed graphs","single-source reachability"],
+    "application":["change impact","dependency reports"],
+    "construction_role":["transform"],"abstraction":["positioned edge rows to node labels"],
+    "implementation_form":["retained C++ adapter with linked DuckDB recursive CTE operator"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_relations","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes the input and results. The helper sets one DuckDB thread and a 64MB database memory setting. Peak process memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"The row producer is finite. Each row supplies both selected fields. Selectors are below INT32_MAX and the seed is valid UTF-8.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"The tested output contained the lexically sorted labels reachable through directed paths, excluding the seed. Exchanging the edge columns followed the opposite direction.","evidence":["standalone.json","integration.json","client.cpp"]},
+    "refinements":{"status":"observed","detail":"The tested labels distinguished empty, NUL-containing and non-normalized UTF-8 text. A quoted seed with a backslash selected its exact label.","evidence":["standalone.json","client.cpp"]},
+    "effects":{"status":"observed","detail":"The emitted programs preserved destination state after tested missing-field errors. File I/O belongs to the surrounding reader and writers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Repeated edges, multiple paths, cycles and repeated input positions did not duplicate labels or return the seed on the tested graphs.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General equivalence, termination under resource limits and complexity were unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached scope records bounded executable observations.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Each valid call enumerated its input once and returned an owned vector. Out-of-range selectors failed before enumeration and tested missing fields failed within the call. Repeating each case reproduced the result or the diagnostic.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The producer and seed are borrowed during the call. The returned vector owns its labels.","evidence":["original/adapter.cpp","original/table.hpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent calls were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter materializes edges and uses recursive UNION followed by seed exclusion and lexical ordering.","evidence":["original/adapter.cpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which fields identify the source and target of an edge, and which label is the traversal seed?","evidence":["spec.json"]}
+  }
+}

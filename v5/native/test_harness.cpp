@@ -17,7 +17,8 @@ const std::map<std::string, std::string> detached_families{
     {"conditional_field", "branches"},
     {"graph_witnesses", "witnesses"},
     {"match_intervals", "pairs"},
-    {"interval_endpoints", "events"}};
+    {"interval_endpoints", "events"},
+    {"reachable_nodes", "nodes"}};
 
 bool pin(const std::string &value) {
   return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;

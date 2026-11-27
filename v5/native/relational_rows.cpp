@@ -24,8 +24,8 @@ struct RowScope {
   bool aggregates() const { return operation == "aggregate_groups"; }
   bool group_transform() const { return selects() || aggregates(); }
   bool row_kernels() const { return groups() || group_transform(); }
-  bool renders_rows() const { return !domain_kind.empty(); }
-  bool filter() const { return !report() && !renders_rows(); }
+  bool scoped_transform() const { return !domain_kind.empty(); }
+  bool filter() const { return !report() && !scoped_transform(); }
   Path origin() const {
     if (row_kernels())
       return group_history;
@@ -218,7 +218,7 @@ J verify_materials(const Path &stage, const Path &bundle, const Path &base,
       {.output = source});
   const auto source_pin = digest(source);
   check(source_pin == src["source_unit_sha256"].asString() &&
-            (!scope.renders_rows() ||
+            (!scope.scoped_transform() ||
              source_pin == provenance["headers"][unit].asString()),
         "signed relational source member differs");
   retain_adapter(stage, bundle, origin, src, row, provenance,
@@ -236,6 +236,11 @@ J verify_materials(const Path &stage, const Path &bundle, const Path &base,
   return result;
 }
 
+bool json_destination(const RowScope &scope, const J &trial) {
+  return scope.operation == "reachable_nodes" &&
+         trial["output_format"] == "application/json";
+}
+
 J goal(const RowScope &scope, const J &trial, bool tsv = false) {
   auto steps = array();
   if (scope.group_transform())
@@ -244,7 +249,7 @@ J goal(const RowScope &scope, const J &trial, bool tsv = false) {
   if (scope.filter()) {
     steps.append(object({{"outcome", "ordered_column"},
                          {"parameters", object({{"column", 0}})}}));
-  } else if (scope.renders_rows()) {
+  } else if (scope.scoped_transform() && scope.output == "rows") {
     if (scope.groups() && trial["count"].asBool())
       steps.append(
           object({{"outcome", "aggregate_groups"},
@@ -255,8 +260,10 @@ J goal(const RowScope &scope, const J &trial, bool tsv = false) {
         object({{"outcome", "report_fields"},
                 {"parameters", object({{"fields", trial["fields"]}})}}));
   }
-  return spec_for("text/tab-separated-values",
-                  tsv ? "text/tab-separated-values" : "text/plain",
+  const char *format = tsv ? "text/tab-separated-values" : "text/plain";
+  if (json_destination(scope, trial))
+    format = "application/json";
+  return spec_for("text/tab-separated-values", format,
                   object({{"operations", steps}, {"uncovered", array()}}));
 }
 
@@ -267,7 +274,7 @@ J ordinary(const Path &work, const Path &bundle, const Path &base, const J &row,
                      : array({"tab_records", "op_0_filter_records",
                               "op_1_column", "write_lines"});
   auto report = object({{"trials", array()}});
-  if (!scope.renders_rows())
+  if (!scope.scoped_transform())
     report["chain"] = chain;
   std::map<std::string, Path> arms{{"baseline", base}, {"staged", bundle}};
   auto tsv_chain = chain;
@@ -294,7 +301,11 @@ J ordinary(const Path &work, const Path &bundle, const Path &base, const J &row,
       expected = array({"tab_records", "op_0_group_rows", "op_1_" + scope.operation,
                         "op_2_report_fields", "write_lines"});
       result["chain"] = expected;
-    } else if (scope.renders_rows()) {
+    } else if (scope.operation == "reachable_nodes") {
+      expected = array({"tab_records", scope.operation,
+                        json_destination(scope, trial) ? "write_texts" : "write_lines"});
+      result["chain"] = expected;
+    } else if (scope.scoped_transform()) {
       expected = array({"tab_records", "op_0_" + scope.operation,
                         "op_1_report_fields", "write_lines"});
       result["chain"] = expected;
@@ -828,7 +839,7 @@ Path qualify_rows(const Path &package, const std::string &pin,
   check(src["approval"] == "local-pilot" &&
             src["method"] == "signed-local-package" &&
             job["source"] == scope.source_id.c_str() &&
-            job["route"] == (scope.renders_rows() ? "direct" : "api") &&
+            job["route"] == (scope.scoped_transform() ? "direct" : "api") &&
             job["stream"] == "foundational" &&
             job["tests"].asString() == "v5/fixtures/" + scope.fixture + ".json",
         "unapproved retained relational job");
@@ -889,7 +900,7 @@ Path qualify_rows(const Path &package, const std::string &pin,
                 {"bundle_sha256", tsv_manifest["files"]["bundle/SHA256SUMS"]},
                 {"writer", writer}});
     write(stage / "selection.json", qualified_selection);
-  } else if (scope.renders_rows()) {
+  } else if (scope.scoped_transform()) {
     write(stage / "selection.json", selection);
   }
   const auto source = verify_materials(stage, bundle, base, src, row, scope);
@@ -938,7 +949,7 @@ Path qualify_rows(const Path &package, const std::string &pin,
   if (!scope.filter()) {
     domain["selector_fixture_sha256"] = digest(stage / "spec.json");
     domain["selection_sha256"] = digest(stage / "selection.json");
-    if (scope.renders_rows()) {
+    if (scope.scoped_transform()) {
       domain[scope.domain_kind] = object(
           {{"arguments", scope.arguments}, {"direct_cases", spec["direct"]}});
     } else {
@@ -1139,7 +1150,15 @@ Path qualify_detached_row(const std::string &target, const Path &package,
       "Detached endpoint expansion with signed minute and half-open event ordering.",
       "Canonical minutes, departure precedence, stable ties, and original positions.",
       "events", "calls_per_interval_set", "ordered_interval_endpoints", "sequences"};
-  for (const auto *scope : {&first_matching, &conditional, &graph, &intervals, &endpoints})
+  static const RowScope reachability{
+      "reachable_nodes", "retained-reachable-nodes", "reachable-nodes",
+      "strings", "src/execution/operator/set/physical_recursive_cte.cpp",
+      array({"from_column", "to_column", "seed"}),
+      "Detached forward and reverse seed reachability with a finite edge relation.",
+      "Distinct result labels, seed exclusion, lexical order and cyclic paths.",
+      "nodes", "calls_per_graph", "seeded_reachability", "relations"};
+  for (const auto *scope :
+       {&first_matching, &conditional, &graph, &intervals, &endpoints, &reachability})
     if (target == scope->operation)
       return qualify_rows(package, pin, registry, registry_pin, *scope, work);
   throw std::runtime_error("Unknown registered detached-row qualification");

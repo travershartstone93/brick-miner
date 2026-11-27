@@ -1,0 +1,43 @@
+{
+  "binding":{"component_id":"miner_reachable_nodes","binding_id":"reachable_nodes","from":"rows","to":"strings"},
+  "direct":[
+    {"name":"forward-cycle-diamond-and-decoys","parameters":{"from_column":0,"to_column":1,"seed":"core"},"rows":[[40,["up","core"]],[40,["core","z"]],[-2,["z","b"]],[12,["core","a"]],[8,["a","b"]],[9,["core","z"]],[7,["b","a"]],[2,["core","core"]],[3,["island","leaf"]]]},
+    {"name":"reverse-cycle-and-decoy","parameters":{"from_column":1,"to_column":0,"seed":"app"},"rows":[[3,["core","app"]],[2,["tool","app"]],[1,["z","core"]],[0,["app","z"]],[-1,["app","elsewhere"]]]},
+    {"name":"shifted-fields-with-quoted-seed","parameters":{"from_column":2,"to_column":0,"seed":"o'neil\\dev"},"rows":[[7,["r","unused","o'neil\\dev"]],[6,["a","unused","r"]],[6,["b","unused","a"]],[3,["o'neil\\dev","unused","b"]]]},
+    {"name":"exact-text-order","parameters":{"from_column":0,"to_column":1,"seed":"S\u0000"},"rows":[[10,["S\u0000","é"]],[11,["S\u0000","e\u0301"]],[12,["S\u0000","Á"]],[13,["S\u0000","a"]],[14,["S\u0000","a\u0000"]],[15,["S\u0000","Z"]],[16,["S\u0000",""]],[17,["a\u0000","S\u0000"]],[18,["S","decoy"]]]},
+    {"name":"empty-seed","parameters":{"from_column":0,"to_column":1,"seed":""},"rows":[[30,["","child"]],[10,["child",""]]]},
+    {"name":"same-field-self-edges","parameters":{"from_column":0,"to_column":0,"seed":"a"},"rows":[[10,["a"]],[10,["b"]]]},
+    {"name":"absent-seed","parameters":{"from_column":0,"to_column":1,"seed":"unseen"},"rows":[[9,["a","b"]],[8,["b","a"]]]},
+    {"name":"empty","parameters":{"from_column":0,"to_column":1,"seed":"core"},"rows":[]}
+  ],
+  "errors":[
+    {"name":"invalid-source-column","parameters":{"from_column":2147483647,"to_column":1,"seed":"core"},"rows":[[1,["core","x"]]],"error":"invalid_argument"},
+    {"name":"invalid-target-column","parameters":{"from_column":0,"to_column":2147483647,"seed":"core"},"rows":[[1,["core","x"]]],"error":"invalid_argument"},
+    {"name":"short-target-on-reachable-edge","parameters":{"from_column":0,"to_column":1,"seed":"core"},"rows":[[1,["core","x"]],[2,["x"]]],"error":"missing column"},
+    {"name":"short-target-on-disconnected-edge","parameters":{"from_column":0,"to_column":1,"seed":"core"},"rows":[[1,["core","x"]],[2,["elsewhere"]]],"error":"missing column"},
+    {"name":"short-source","parameters":{"from_column":1,"to_column":0,"seed":"app"},"rows":[[1,["core","app"]],[2,["short"]]],"error":"missing column"}
+  ],
+  "controls":[
+    {"name":"one-hop-only","witness":"forward-cycle-diamond-and-decoys","alternative":"one_hop"},
+    {"name":"swapped-direction","witness":"forward-cycle-diamond-and-decoys","alternative":"swap_columns"},
+    {"name":"retain-seed","witness":"forward-cycle-diamond-and-decoys","alternative":"keep_seed"},
+    {"name":"discovery-order","witness":"forward-cycle-diamond-and-decoys","alternative":"discovery_order"}
+  ],
+  "ordinary":[
+    {"name":"forward-core-json","parameters":{"from_column":0,"to_column":1,"seed":"core"},"output_format":"application/json",
+     "cases":[
+       {"name":"cycle-diamond-and-duplicates","input":"up\tcore\ncore\tz\nz\tb\ncore\ta\na\tb\ncore\tz\nb\ta\ncore\tcore\nisland\tleaf\n","output":"[\"a\",\"b\",\"z\"]"},
+       {"name":"empty-target-label","input":"core\t\n\tz\n","output":"[\"\",\"z\"]"},
+       {"name":"unseen-seed","input":"a\tb\nb\ta\n","output":"[]"},
+       {"name":"empty","input":"","output":"[]"},
+       {"name":"short-disconnected-row","input":"core\tx\nelsewhere\n","error":true}
+     ]},
+    {"name":"reverse-app-plain","parameters":{"from_column":1,"to_column":0,"seed":"app"},"output_format":"text/plain",
+     "cases":[
+       {"name":"incoming-cycle-with-outgoing-decoy","input":"core\tapp\ntool\tapp\nz\tcore\napp\tz\napp\telsewhere\n","output":"core\ntool\nz\n"},
+       {"name":"self-loop-only","input":"app\tapp\n","output":""},
+       {"name":"empty","input":"","output":""},
+       {"name":"short-source-row","input":"core\tapp\nshort\n","error":true}
+     ]}
+  ]
+}
