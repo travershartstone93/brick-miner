@@ -306,10 +306,11 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
-  if (action == "--dispatch-active-inventory") {
+  if (action == "--dispatch-active-inventory" || action == "--discover-pending-sources") {
     check(argc == 10 && std::string_view(argv[7]) == "--source-registry",
-          "Expected --dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256");
-    const auto out = dispatch_active_inventory(fs::canonical(argv[2]), argv[3], fs::canonical(argv[4]),
+          "Expected PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256");
+    const auto operation = action == "--dispatch-active-inventory" ? dispatch_active_inventory : discover_pending_sources;
+    const auto out = operation(fs::canonical(argv[2]), argv[3], fs::canonical(argv[4]),
         fs::canonical(argv[5]), argv[6], argv[8], argv[9]);
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return load(out).isMember("stage_failure") ? 1 : 0;
@@ -474,6 +475,7 @@ int main(int argc, char **argv) try {
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
+      "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "

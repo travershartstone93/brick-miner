@@ -816,10 +816,10 @@ std::string automatic_exclusion(const J &row, const J &raw) {
 }
 } // namespace
 
-Path dispatch_active_inventory(const Path &package, const std::string &pin,
-                               const Path &regular, const Path &inventory,
-                               const std::string &inventory_pin, const Path &registry,
-                               const std::string &registry_pin) {
+J verified_active_cohort(const Path &package, const std::string &pin,
+                         const Path &regular, const Path &inventory,
+                         const std::string &inventory_pin, const Path &registry,
+                         const std::string &registry_pin) {
   const auto frozen = bytes(inventory), registry_bytes = bytes(registry);
   check(sha(frozen) == inventory_pin && sha(registry_bytes) == registry_pin, "H1b dispatch input pin mismatch");
   const auto cohort = parse(frozen);
@@ -827,6 +827,17 @@ Path dispatch_active_inventory(const Path &package, const std::string &pin,
   const auto review = load(review_file);
   check(dump(cohort) == dump(active_cohort(review)), "H1b dispatch cohort differs from the exact active review");
   check(review.isMember("qualified_projections"), "H1b dispatch requires an existing exact binding view");
+  return object({{"cohort", cohort}, {"review_sha256", digest(review_file)}});
+}
+
+Path dispatch_active_inventory(const Path &package, const std::string &pin,
+                               const Path &regular, const Path &inventory,
+                               const std::string &inventory_pin, const Path &registry,
+                               const std::string &registry_pin) {
+  const auto input = verified_active_cohort(package, pin, regular, inventory, inventory_pin, registry, registry_pin);
+  const auto &cohort = input["cohort"];
+  const auto registry_bytes = bytes(registry);
+  check(sha(registry_bytes) == registry_pin, "H1b dispatch registry changed");
   const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
   const auto definitions = load(package / "bundle/providers/contracts.json");
   std::map<std::string, J> raw_rows;
@@ -884,7 +895,7 @@ Path dispatch_active_inventory(const Path &package, const std::string &pin,
   const auto selection = "inventory-dispatch-" + inventory_pin;
   auto receipt = object({{"schema", "unllm.h1b-active-dispatch/1"}, {"inventory_sha256", inventory_pin},
       {"package_sha256", pin}, {"regular_parent_sha256", regular_pin}, {"registry_sha256", registry_pin},
-      {"review_sha256", digest(review_file)}, {"results", results}, {"reasons", reasons},
+      {"review_sha256", input["review_sha256"]}, {"results", results}, {"reasons", reasons},
       {"effort", object({{"fresh_per_binding_edits", 0},
                           {"historical_asset_authoring", "inherited, effort unmeasured"},
                           {"shared_setup", "native dispatch policy and one launch over the frozen cohort"}})},

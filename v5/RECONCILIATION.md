@@ -2371,3 +2371,25 @@ The baseline reached zero individual binding decisions. The new run reached all 
 The successor verified all 1,598 files and live exact SQLite, Tantivy and Soufflé. The active review moved from 27 to 28 projected rows. The executable bundle, previous eight opt-in records and compatibility projections matched the parent. The 26.3-second first run and 29.0-second clean repeat had identical dispositions, canonical files outside the Tantivy directory, and Tantivy segment contents after ID normalization. Rehashed cohorts with a missing row or repeated identity were refused, as was an incorrect input pin. Language, capability-gap, XML-domain and native harness regressions passed. The run performed no activation. [Stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XXk1tahQ/stage/package/manifest.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-inventory-dispatch-XXPHg3H0/receipt.json) · [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-dispatch-verify-beJ8eynz/evidence.sha256)
 
 Lack of sealed qualification evidence is the largest set-aside reason. Zero of those 28 exact IDs appear in the current registry's direct jobs or qualifier rule lists. The next increment uses full-cohort source and qualifier discovery to find reusable approved source and oracle paths, then measures how many can enter qualification without new per-binding setup. [Pending profile audit](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-dispatch-verify-beJ8eynz/pending-profile-audit.json)
+
+### H1b source and oracle discovery over the 28 missing qualifications
+
+The native discovery command reuses the full dispatch cohort check. For each pending row it verifies the effective header digest, joins to the same hashed member in existing local source archives, and checks the archive, all retained source members and the project license notice once per source. Operation declarations must match the binding ID, both ports, callable and ordered arguments before the command links an archived gallery case. The receipt carries fixture input digests and either expected values or named-test identifiers from the verified gallery. It records related declarations separately when the exact port or binding differs.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+f="$r/v5-h1b-full-inventory-baseline-JD2n3Ktj"
+p="$r/v5-queue-XXRgVqOQ/stage/package"
+sha256sum --quiet -c "$f/pins.sha256" || exit 1
+.build/v5-inventory --discover-pending-sources "$p" \
+  91639372081a6a180266b0b7ca20c0df6906a96b53676bf7776fa222ec1f7cfc \
+  "$r/v5-queue-XXH5XMi9/stage/package" "$f/inventory.json" \
+  "$(sha256sum "$f/inventory.json" | cut -d ' ' -f1)" \
+  --source-registry "$f/registry.json" "$(sha256sum "$f/registry.json" | cut -d ' ' -f1)"
+~~~
+
+Of 28 bindings, 24 match exact header bytes across four pinned project archives. The registry has no matching member record for `reconcile`, `inflate`, `gzip_intermediate` or `flatten_row_groups`. Seventeen bindings have exact declarations and archived examples. Sixteen gallery cases match the binding's file-input port. Ten of those give explicit expected values, six of them parameter-free. Six use named checks. The seventeenth case exercises `store_text_rows` with a text file that needs a reader before the writer's `strings` port. Five ZIP bindings share declarations with TAR rows, and `read_named_lists` has a related named-operation declaration. Those six retain their own identities and await exact evidence. [Discovery receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-source-discovery-XXwGpLJb/receipt.json)
+
+Zero targets are in the matching source records' callable approvals, direct jobs or exact qualifier rules. The archived examples are reusable source inputs for developing the qualification harness. Independent qualification, target execution and staged yield were zero. The 11.4-second audit and 11.3-second repeat produced identical receipts. A rehashed cohort with an omitted row was refused, and the existing full dispatch reproduced all 78 outcomes. Language, capability-gap, XML-domain and native harness regressions passed. The implementation required one shared discovery path and zero per-binding edits. Human authoring time was unmeasured. The next increment derives source-and-oracle review bundles for the entire cohort, preserving companion requirements, missing source findings and the exact scope approvals needed before execution. The fresh source-batch intake uses a separately prepared manifest from H5b. [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-source-discovery-XXk3NfbT/receipt.json) · [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-h1b-source-audit-ig5dV6pi)
