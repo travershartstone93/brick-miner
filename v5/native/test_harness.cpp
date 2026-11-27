@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <regex>
@@ -47,7 +48,7 @@ std::string bounded_file(const Path &path, std::uintmax_t limit) {
   return content;
 }
 
-enum class Runner { maintained, forbidden_cache, absent, cross_file, detached_row };
+enum class Runner { maintained, forbidden_cache, absent, cross_file, detached_row, uri_reader };
 
 struct TestCase {
   J spec;
@@ -114,19 +115,22 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
               pin(text_field(inputs, "fixture_tree_sha256")),
           "Invalid pinned cross-file fixture");
     runner = Runner::cross_file;
-  } else if (spec["runner"] == "miner.detached_row") {
-    check(spec["oracle"]["id"] == "miner.detached_row.frozen_observations",
-          "Unsupported detached-row oracle");
+  } else if (spec["runner"] == "miner.detached_row" || spec["runner"] == "miner.uri_reader") {
+    const bool uri = spec["runner"] == "miner.uri_reader";
+    check(spec["oracle"]["id"] == (uri ? "miner.uri_reader.frozen_observations"
+                                       : "miner.detached_row.frozen_observations"),
+          "Unsupported qualification oracle");
     fields_only(inputs, {"qualification", "parent", "source_registry", "fixtures"});
-    check(detached_families.contains(text_field(inputs, "qualification")),
-          "Unsupported registered detached-row worker");
+    const auto key = text_field(inputs, "qualification");
+    check(uri ? key == "gir_g_uri_list_extract_uris" : detached_families.contains(key),
+          "Unsupported registered qualification worker");
     validate_reference(inputs["parent"]);
     validate_reference(inputs["source_registry"]);
     const auto &fixtures = inputs["fixtures"];
     fields_only(fixtures, {"spec.json", "client.cpp", "annotation.json"});
     for (const auto *file : {"spec.json", "client.cpp", "annotation.json"})
       check(pin(text_field(fixtures, file)), "Invalid detached fixture pin");
-    runner = Runner::detached_row;
+    runner = uri ? Runner::uri_reader : Runner::detached_row;
   } else {
     check(spec["runner"] == "miner.language", "Unsupported miner runner");
     check(spec["oracle"]["id"] == "miner.language.audit_policy",
@@ -147,7 +151,8 @@ TestCase selected_test(const std::string &data, const std::string &test_id) {
         "Expected disposition differs from the registered case");
   const auto &budget = spec["budget"];
   fields_only(budget, {"wall_ms", "max_output_bytes"});
-  const bool lengthy = runner == Runner::cross_file || runner == Runner::detached_row;
+  const bool lengthy = runner == Runner::cross_file || runner == Runner::detached_row ||
+                       runner == Runner::uri_reader;
   return {spec, runner, positive(budget, "wall_ms", lengthy ? 600000 : 180000),
           positive(budget, "max_output_bytes", 2 * 1024 * 1024)};
 }
@@ -264,14 +269,15 @@ Path pinned_corpus_input(const J &reference, J &resolved, const std::string &key
   return file;
 }
 
-Strings detached_row_command(const TestCase &test, const Path &tool, const Path &work,
-                             J &resolved) {
+Strings qualification_command(const TestCase &test, const Path &tool, const Path &work,
+                              J &resolved) {
   const auto &inputs = test.spec["inputs"];
   const auto key = inputs["qualification"].asString();
   const auto parent = pinned_corpus_input(inputs["parent"], resolved, "parent_catalog_sha256");
   check(parent.filename() == "manifest.json", "Invalid detached-row parent manifest");
   const auto registry = pinned_corpus_input(inputs["source_registry"], resolved, "source_registry_sha256");
-  const auto fixture = root / "v5/fixtures" / replace(key, "_", "-");
+  const bool uri = test.runner == Runner::uri_reader;
+  const auto fixture = root / "v5/fixtures" / (uri ? "uri-reader" : replace(key, "_", "-"));
   const std::map<std::string, Path> named{
       {"spec.json", fixture.string() + ".json"},
       {"client.cpp", fixture.string() + "-client.cpp"},
@@ -283,12 +289,58 @@ Strings detached_row_command(const TestCase &test, const Path &tool, const Path 
   }
   resolved["active_catalog_sha256"] = sha(bytes(volume / "unllm/boilerplate/active/SHA256SUMS"));
   fs::create_directory(work / "scratch");
+  if (uri)
+    return {tool, "--qualify-uri-reader", parent.parent_path(),
+            inputs["parent"]["sha256"].asString(), "--source-registry", registry,
+            inputs["source_registry"]["sha256"].asString(), "--work-dir", work / "qualification"};
   return {tool, "--qualify-detached-row", key, parent.parent_path(),
           inputs["parent"]["sha256"].asString(), "--source-registry", registry,
           inputs["source_registry"]["sha256"].asString(), work / "qualification"};
 }
 
-void observe_detached_row(const TestCase &test, const Result &process, const Path &work,
+J verify_uri_observations(const Path &stage, const J &manifest, const J &spec,
+                          const J &direct, const J &integrated) {
+  const auto payload = load(stage / "payload.json");
+  const auto &bindings = payload["bindings"];
+  check(bindings.isArray() && bindings.size() == 1, "Missing exact URI-reader binding");
+  const auto &binding = bindings[0];
+  const auto source = load(stage / "source.json");
+  const auto &raw = source["binding"];
+  const auto &key = spec["binding"];
+  check(binding["key"] == key && binding["logical_id"] == manifest["binding_id"] &&
+            payload["qualified_logical_id"] == manifest["binding_id"] &&
+            payload["catalog_sha256"] == manifest["catalog_sha256"] &&
+            raw["id"] == key["binding_id"] && raw["from"] == key["from"] &&
+            raw["to"] == key["to"] && raw["call"] == binding["call"] &&
+            raw["brick"] == key["component_id"] && raw["effect"].isNull() &&
+            binding["effect"].isNull() && binding["binding_sha256"] == direct["raw_binding_sha256"] &&
+            source["generated"]["per-line"]["header_sha256"] == binding["header_sha256"],
+        "Sealed URI-reader identity differs from the verified binding");
+  const auto count = spec["cases"].size();
+  const auto &wrong = direct["whole_file_mismatches"];
+  const auto &runs = integrated["staged"]["cases"];
+  const auto &holes = integrated["removed"]["typed_gaps"];
+  const auto passed = [](const J &item) { return item["passed"] == true; };
+  check(count > 0 && direct["cases"].size() == count && direct["archived_client"] == "passed" &&
+            std::all_of(direct["cases"].begin(), direct["cases"].end(), passed) &&
+            std::any_of(wrong.begin(), wrong.end(), [](const J &item) {
+              return item["case"] == "comment-after-blank" && item["exit"] == 0;
+            }) &&
+            integrated["baseline"] == integrated["staged"] && runs.size() == count &&
+            std::all_of(runs.begin(), runs.end(), passed) &&
+            integrated["staged"]["bindings"] ==
+                array({key["binding_id"], "reverse_order", "write_texts"}) &&
+            holes.size() == 1 && holes[0]["from"] == key["from"],
+        "Incomplete URI-reader checks or ablation");
+  return object({{"binding_id", key["binding_id"]},
+                 {"verified_stage_files", manifest["files"].size()},
+                 {"direct_cases", count},
+                 {"whole_file_mismatches", wrong.size()},
+                 {"ordinary_executions_per_arm", runs.size()},
+                 {"removals", 1}, {"application_delivered", false}});
+}
+
+void observe_qualification(const TestCase &test, const Result &process, const Path &work,
                            const J &resolved, J &artifacts, J &observations,
                            std::string &status, std::string &failure) {
   if (process.status != 0) {
@@ -304,7 +356,9 @@ void observe_detached_row(const TestCase &test, const Result &process, const Pat
         "Worker did not report the freshly sealed stage");
   const auto manifest = parse(raw);
   auto files = manifest["files"];
-  check(manifest["schema"] == "unllm.scoped-row-evidence/1" && files.isObject() &&
+  const bool uri = test.runner == Runner::uri_reader;
+  check(manifest["schema"] == (uri ? "unllm.binding-qualification-stage/1"
+                                   : "unllm.scoped-row-evidence/1") && files.isObject() &&
             !files.empty() && manifest["catalog_sha256"] == resolved["parent_catalog_sha256"] &&
             manifest["active_manifest_sha256"] == resolved["active_catalog_sha256"] &&
             files["sources.json"] == resolved["source_registry_sha256"],
@@ -314,26 +368,40 @@ void observe_detached_row(const TestCase &test, const Result &process, const Pat
           "Detached stage file pin mismatch: " + name);
   for (const auto &name : resolved["fixtures"].getMemberNames())
     check(files[name] == resolved["fixtures"][name], "Sealed fixture differs: " + name);
-  for (const auto *name : {"spec.json", "domain.json", "selection.json", "standalone.json",
+  for (const auto *name : {"spec.json", "standalone.json",
                           "integration.json", "tested-programs.json", "environment.json"})
     check(files.isMember(name), "Missing detached stage record: " + std::string(name));
 
-  const auto key = test.spec["inputs"]["qualification"];
-  const auto domain = load(stage / "domain.json");
   const auto spec = load(stage / "spec.json");
   const auto tested = load(stage / "tested-programs.json");
   const auto direct = load(stage / "standalone.json");
   const auto integrated = load(stage / "integration.json");
-  check(domain["logical_id"] == manifest["binding_id"] &&
-            domain["binding_key"] == spec["binding"] &&
-            domain["binding_key"]["binding_id"] == key &&
-            load(stage / "selection.json")["selected"]["binding_id"] == key &&
-            tested["verdict"] == "passed" && !tested["programs_sha256"].empty() &&
+  check(tested["verdict"] == "passed" && !tested["programs_sha256"].empty() &&
             !fs::exists(work / "qualification/.test-programs") && fs::is_empty(work / "scratch"),
         "Detached receipt lacks the qualified binding or retired programs");
   for (const std::string name : {"standalone", "integration", "environment", "spec"})
     check(tested[name + "_sha256"] == files[name + ".json"],
           "Detached worker verdict does not pin " + name);
+  if (uri) {
+    for (const auto *name : {"payload.json", "source.json", "bindings.sqlite"})
+      check(files.isMember(name), "Missing URI-reader binding record: " + std::string(name));
+    observations = verify_uri_observations(stage, manifest, spec, direct, integrated);
+    check(observations["binding_id"] == test.spec["inputs"]["qualification"],
+          "URI qualification names a different binding");
+    artifacts["qualification/stage/manifest.json"] = manifest_sha;
+    status = "pass_verified";
+    failure.clear();
+    return;
+  }
+  const auto key = test.spec["inputs"]["qualification"];
+  check(files.isMember("domain.json") && files.isMember("selection.json"),
+        "Missing detached ranking or domain record");
+  const auto domain = load(stage / "domain.json");
+  check(domain["logical_id"] == manifest["binding_id"] &&
+            domain["binding_key"] == spec["binding"] &&
+            domain["binding_key"]["binding_id"] == key &&
+            load(stage / "selection.json")["selected"]["binding_id"] == key,
+        "Detached receipt lacks the qualified binding");
   const auto &trials = integrated["trials"];
   const auto &removals = integrated["removed"]["gaps"];
   const auto &family = detached_families.at(key.asString());
@@ -380,10 +448,10 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
 
     Strings argv;
     Path tool;
-    const bool worker = test.runner == Runner::detached_row;
+    const bool worker = test.runner == Runner::detached_row || test.runner == Runner::uri_reader;
     if (worker) {
       tool = bin / "v5-inventory";
-      argv = detached_row_command(test, tool, work, resolved);
+      argv = qualification_command(test, tool, work, resolved);
     } else if (test.runner == Runner::cross_file) {
       tool = bin / "project-regression";
       argv = cross_file_command(test, tool, work, resolved, failure);
@@ -438,7 +506,7 @@ J run_test(const TestCase &test, const Path &bin, const Path &work) {
       } else if (test.runner == Runner::cross_file) {
         observe_cross_file(process, work, observations, status, failure);
       } else if (worker) {
-        observe_detached_row(test, process, work, resolved, artifacts, observations, status, failure);
+        observe_qualification(test, process, work, resolved, artifacts, observations, status, failure);
       } else {
         observe_language(test, process, observations, status, failure);
       }

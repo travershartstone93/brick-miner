@@ -329,6 +329,16 @@ int main(int argc, char **argv) try {
     std::cout << stage.string() << '\n' << digest(stage) << '\n';
     return 0;
   }
+  if (argc == 9 && std::string_view(argv[1]) == "--qualify-uri-reader") {
+    check(std::string_view(argv[4]) == "--source-registry" &&
+              std::string_view(argv[6]).size() == 64 &&
+              std::string_view(argv[7]) == "--work-dir",
+          "Expected --qualify-uri-reader PACKAGE SHA256 --source-registry FILE SHA256 --work-dir NEW_DIR");
+    auto stage = qualify_uri_reader_at(fs::canonical(argv[2]), argv[3],
+                                       argv[5], argv[6], argv[8]);
+    std::cout << stage.string() << '\n' << digest(stage) << '\n';
+    return 0;
+  }
   const std::map<std::string, decltype(&qualify_uri_reader)> file_trials{
       {"--qualify-tsv-writer", qualify_tsv_writer},
       {"--qualify-recursive-files", qualify_recursive_files},

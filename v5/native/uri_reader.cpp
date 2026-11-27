@@ -144,15 +144,22 @@ J ordinary_trials(const Path &work, const Path &bundle, const J &binding,
   return result;
 }
 } // namespace
-Path qualify_uri_reader(const Path &package, const std::string &pin,
-                        const Path &registry, const std::string &registry_pin) {
+Path qualify_uri_reader_at(const Path &package, const std::string &pin,
+                           const Path &registry, const std::string &registry_pin,
+                           const Path &destination) {
   verify(package, pin);
   const auto s = sources()["retained-gir-uri-reader"];
   check(s["approval"] == "local-pilot" &&
             digest(s["archive"].asString()) == s["sha256"].asString(),
         "unapproved URI source");
-  auto work = fresh_run("v5-uri-reader"), stage = work / ".stage",
-       scratch = work / ".test-programs";
+  auto work = destination;
+  if (work.empty()) {
+    work = fresh_run("v5-uri-reader");
+  } else {
+    check_corpus(work);
+    check(fs::create_directory(work), "Use a fresh URI-reader work directory");
+  }
+  const auto stage = work / ".stage", scratch = work / ".test-programs";
   fs::create_directory(scratch);
   const auto bundle = package / "bundle";
   auto raw = load(bundle / "providers/contracts.json")["providers"];
@@ -271,5 +278,10 @@ Path qualify_uri_reader(const Path &package, const std::string &pin,
       file_contract(stage, package, record, s, stage / "sources.json");
   return seal_file_qualification(work, package, pin, array({record}), 0,
                                  contract);
+}
+
+Path qualify_uri_reader(const Path &package, const std::string &pin,
+                        const Path &registry, const std::string &registry_pin) {
+  return qualify_uri_reader_at(package, pin, registry, registry_pin, {});
 }
 } // namespace v5

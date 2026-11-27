@@ -76,6 +76,11 @@ miner::Path qualify_recursive_files(const miner::Path &package,
                                     const std::string &pin,
                                     const miner::Path &registry,
                                     const std::string &registry_pin);
+miner::Path qualify_uri_reader_at(const miner::Path &package,
+                                  const std::string &pin,
+                                  const miner::Path &registry,
+                                  const std::string &registry_pin,
+                                  const miner::Path &destination);
 miner::Path qualify_uri_reader(const miner::Path &package,
                                const std::string &pin,
                                const miner::Path &registry,
