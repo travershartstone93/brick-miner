@@ -3,6 +3,7 @@
 #include "pilot.hpp"
 #include <QStandardPaths>
 #include <QString>
+#include <charconv>
 #include <sstream>
 #include <sys/stat.h>
 namespace v5 {
@@ -62,6 +63,35 @@ J complete_file_plan(const Path &bundle, const Path &out, const J &spec,
         "unexpected emitted bindings " + dump(ids));
   return p;
 }
+void apply_probe_file_limit(Strings &argv, const std::string &fault) {
+  if (!fault.starts_with("limit-"))
+    return;
+  unsigned limit = 0;
+  const auto end = fault.data() + fault.size();
+  const auto parsed = std::from_chars(fault.data() + 6, end, limit);
+  check(parsed.ec == std::errc{} && parsed.ptr == end && limit > 0, "invalid output-file limit");
+  const auto size = std::to_string(limit);
+  argv.insert(argv.end() - 1, {"/usr/bin/env", "--ignore-signal=XFSZ",
+                               "/usr/bin/prlimit", "--fsize=" + size + ":" + size, "--"});
+}
+J observe_removed_json_sink(const Path &bundle, const Path &out, const J &spec, const J &binding) {
+  const auto emitted = plan(bundle, spec, out);
+  const auto &p = emitted["providers"][0u];
+  const auto &holes = p["typed_gaps"];
+  check(emitted["providers"].size() == 1 &&
+            emitted["interpretation_errors"].empty() && emitted["clarifications"].empty() &&
+            p["status"] == "partial" && p["uncovered"].empty() && holes.size() == 1 &&
+            holes[0u]["from"] == binding["from"] && holes[0u]["to"] == binding["to"],
+        "JSON sink removal differs from the expected typed hole: " + dump(emitted));
+  return object({{"bundle_sha256", digest(bundle / "SHA256SUMS")},
+                 {"steps", p["plan"]["steps"]}, {"typed_gaps", holes}});
+}
+void verify_signed_json_records(const J &records) {
+  check(records.isArray(), "Expected a signed 64-bit JSON sequence");
+  for (const auto &value : records)
+    check((value.type() == Json::intValue || value.type() == Json::uintValue) && value.isInt64(),
+          "JSON sequence value is outside signed 64-bit integers");
+}
 J observe_json_file(const Path &exe, const Path &dir, const J &test,
                     JsonFileProbe probe, bool existing, const std::string &input) {
   const bool writes = probe != JsonFileProbe::direct_reader;
@@ -88,9 +118,7 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
   auto argv = sandbox(exe, dir);
   if (watch_temp)
     argv.insert(argv.end() - 1, {"--setenv", "TMPDIR", "/case/tmp"});
-  if (fault == "limit-8")
-    argv.insert(argv.end() - 1, {"/usr/bin/env", "--ignore-signal=XFSZ",
-                                "/usr/bin/prlimit", "--fsize=8:8", "--"});
+  apply_probe_file_limit(argv, fault);
   argv.push_back("in");
   if (writes)
     argv.push_back(target);
@@ -98,6 +126,13 @@ J observe_json_file(const Path &exe, const Path &dir, const J &test,
   const auto name = test["name"].asString();
   const auto failed = test.isMember("error");
   check(result.status == (failed ? 1 : 0), "Unexpected JSON probe exit for " + name);
+  if (test.isMember("expected_bytes")) {
+    check(writes && test["expected_bytes"].isString() && (!failed || fault.starts_with("limit-")),
+          "Unexpected byte oracle scope for " + name);
+    const auto output = bytes(dir / target);
+    check(output == test["expected_bytes"].asString(), "JSON probe bytes changed: " + name);
+    tree[target] = sha(output);
+  }
   J value, failure;
   if (!failed) {
     const auto raw = writes ? bytes(dir / target) : result.out;

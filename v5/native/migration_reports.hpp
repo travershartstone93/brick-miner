@@ -79,6 +79,10 @@ miner::Path seal_file_qualification(const miner::Path &work,
                                     const miner::J &contract);
 miner::J file_qualification_tools();
 enum class JsonFileProbe { direct_reader, direct_writer, emitted };
+void apply_probe_file_limit(miner::Strings &argv, const std::string &fault);
+void verify_signed_json_records(const miner::J &records);
+miner::J observe_removed_json_sink(const miner::Path &bundle, const miner::Path &out,
+                                  const miner::J &spec, const miner::J &binding);
 miner::J observe_json_file(const miner::Path &exe, const miner::Path &dir,
                             const miner::J &test, JsonFileProbe probe, bool existing = false,
                             const std::string &input = {});
@@ -91,6 +95,8 @@ miner::J archive_file_value_cases(const miner::Path &archive, const miner::Path 
 std::string file_value_reader_route(const miner::J &ports, bool needs_parameters);
 miner::Path replay_file_values(const miner::Path &package, const std::string &pin,
                               const miner::Path &regular);
+miner::Path replay_integer_file_values(const miner::Path &package, const std::string &pin,
+    const miner::Path &regular, const miner::Path &writer_manifest, const std::string &writer_pin);
 miner::J pending_file_value_admission(const miner::Path &package, const std::string &pin,
     const miner::Path &regular, const miner::Path &inventory, const std::string &inventory_pin,
     const miner::Path &registry, const std::string &registry_pin, const miner::Path &review,

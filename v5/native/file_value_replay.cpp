@@ -5,6 +5,7 @@
 #include "retained_import.hpp"
 #include <QByteArray>
 #include <algorithm>
+#include <limits>
 #include <sstream>
 
 namespace v5 {
@@ -39,6 +40,7 @@ J pinned_libraries(const Path &exe, const J &environment) {
   };
   recorded("libarchive.so.13", environment["linked_libarchive_sha256"]);
   recorded("libQt6Core.so.6", environment["qt_core_sha256"]);
+  recorded("libjson-c.so.5", environment["linked_json_c_sha256"]);
   const auto &direct = environment["direct_libraries"];
   for (const auto &soname : direct.getMemberNames())
     recorded(soname, direct[soname]["sha256"]);
@@ -133,13 +135,44 @@ struct Replay {
   Path executable;
 };
 
+Strings compile_direct(const Path &ordinary, const Path &client, const Path &exe,
+                       const J &binding, const std::string &definition) {
+  const auto header = binding["header"].asString();
+  check(!header.empty() && header.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == header.npos,
+        "File value control requires a direct C++ header");
+  const auto include = project_file(ordinary / "bricks", header);
+  check(digest(include) == binding["header_sha256"].asString(),
+        "Direct client sees a different effective source header");
+  fs::create_directories(exe.parent_path());
+  Strings compile{"g++-15", "-std=c++17", "-O1", "-fPIC", "-I", ordinary / "bricks",
+                  "-DFILE_VALUE_HEADER=\"" + header + "\"", definition, client, "-o", exe};
+  const auto dependencies = ordinary_packages(ordinary);
+  append(compile, flags(dependencies));
+  run(compile);
+  return dependencies;
+}
+
+J direct_values(const Path &work, const Path &exe, const J &tests) {
+  auto direct = array();
+  for (const auto &test : tests) {
+    const auto name = test["name"].asString();
+    const auto first = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
+    check(first == observe_json_file(exe, work / "direct-repeat" / name, test, JsonFileProbe::direct_reader),
+          "Direct probe changed between processes: " + name);
+    direct.append(first);
+  }
+  return direct;
+}
+
+bool callable_name(const std::string &call) {
+  return !call.empty() && call.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:<>") == call.npos;
+}
+
 Replay replay(const Path &package, const Path &work, const Path &client,
               const J &entry, const J &raw, const J &writer) {
   const auto &binding = entry["binding"], &key = binding["key"];
-  const auto id = key["binding_id"].asString(), header = raw["header"].asString(), call = raw["call"].asString();
-  check(!header.empty() && header.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == header.npos &&
-            !call.empty() && call.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:<>") == call.npos,
-        "File value control requires the supported direct C++ ABI");
+  const auto id = key["binding_id"].asString(), call = raw["call"].asString();
+  check(callable_name(call), "File value control requires the supported direct C++ ABI");
   const auto archive = project_file(package, entry["manifest"].asString()).parent_path();
   const auto spec_record = load(archive / "spec.json");
   check(spec_record["binding"] == key, "Fixture names a different exact binding");
@@ -159,23 +192,9 @@ Replay replay(const Path &package, const Path &work, const Path &client,
   write(work / "fixtures.json", tests);
   const auto ordinary = work / "ordinary", exe = work / ".test-programs/direct";
   const auto provider = complete_file_plan(bundle, ordinary, spec, chain);
-  const auto include = project_file(ordinary / "bricks", header);
-  check(digest(include) == binding["header_sha256"].asString(), "Direct client sees a different effective source header");
-  Strings compile{"g++-15", "-std=c++17", "-O1", "-fPIC", "-I", ordinary / "bricks",
-                  "-DFILE_VALUE_HEADER=\"" + header + "\"", "-DFILE_VALUE_READ=" + call,
-                  client, "-o", exe};
-  const auto dependencies = ordinary_packages(ordinary);
-  append(compile, flags(dependencies));
-  run(compile);
+  const auto dependencies = compile_direct(ordinary, client, exe, binding, "-DFILE_VALUE_READ=" + call);
   const auto runtime = pinned_libraries(exe, load(archive / "environment.json"));
-  auto direct = array();
-  for (const auto &test : tests) {
-    const auto name = test["name"].asString();
-    const auto first = observe_json_file(exe, work / "direct" / name, test, JsonFileProbe::direct_reader);
-    check(first == observe_json_file(exe, work / "direct-repeat" / name, test, JsonFileProbe::direct_reader),
-          "Direct probe changed between processes: " + name);
-    direct.append(first);
-  }
+  const auto direct = direct_values(work, exe, tests);
   unsigned writer_scope_checks = 0;
   for (const auto &trial : direct)
     if (trial["exit"] == 0) {
@@ -221,6 +240,138 @@ J reject_sibling(const Path &work, const Replay &wanted, const Replay &peer) {
     check(false, "An incompatible sibling passed the sealed reader oracle");
   }
   return {};
+}
+
+J raw_row(const J &catalog, const J &name) {
+  J found;
+  for (const auto &row : catalog["providers"]) {
+    if (row["id"] == name) {
+      check(found.isNull(), "Ambiguous replay binding: " + name.asString());
+      found = row;
+    }
+  }
+  check(found.isObject(), "Missing replay binding: " + name.asString());
+  return found;
+}
+
+J integer_writer_proof(const Path &package, const Path &regular, const std::string &regular_pin,
+                       const Path &manifest, const std::string &pin, const J &raw) {
+  check(manifest.filename() == "manifest.json", "Expected a signed integer writer stage manifest");
+  const auto stage = project_file(runs, manifest.lexically_relative(runs).string()).parent_path();
+  const auto catalog = load(regular / "bundle/providers/contracts.json");
+  const auto identity = file_binding_identity(raw, package / "bundle");
+  check(raw["from"] == "integers" && raw["to"] == "out:application/json" &&
+            raw["destination_first"] == true && raw["effect"].isNull() && raw["args"].empty() &&
+            raw_row(catalog, raw["id"]) == raw && file_binding_identity(raw, regular / "bundle") == identity,
+        "The signed integer writer differs from the approved regular binding");
+  auto exact = identity["key"];
+  exact["binding_sha256"] = identity["binding_sha256"];
+  exact["header_sha256"] = identity["header_sha256"];
+  const auto binding = review_binding_stage(regular, regular_pin,
+      object({{"manifest", manifest.lexically_relative(runs).string()}, {"sha256", pin}}), exact);
+  const auto sealed = load(manifest);
+  const auto &files = sealed["files"];
+  auto members = tree_hashes(stage);
+  members.removeMember("manifest.json");
+  check(files == members, "Unexpected files in the signed integer writer evidence");
+  const auto registry = package / qualified_registry;
+  const auto source = load(stage / "source.json"), contract = load(stage / "contract.json");
+  const auto approved = approved_source_entry(load(registry), source["source_id"]);
+  const auto job = retained_binding_job(registry, raw["id"].asString());
+  check(source["binding"] == raw && source["job"] == job && job["source"] == approved["id"] &&
+            job["callable"] == raw["call"] && job["route"] == "direct" &&
+            !job["approval_reference"].asString().empty() &&
+            approved_source_entry(load(stage / "sources.json"), approved["id"]) == approved &&
+            source["archive_sha256"] == approved["sha256"] && source["revision"] == approved["revision"] &&
+            contract["source"]["id"] == approved["id"] &&
+            contract["source"]["source_registry_sha256"] == files["sources.json"] &&
+            files["original/headers/" + raw["header"].asString()] == identity["header_sha256"] &&
+            files["notices/project-LICENSE"] == approved["rights"]["notice_sha256"],
+        "Signed integer writer source or approval differs from the archived binding");
+  for (const auto &name : {"client.cpp", "spec.json", "annotation.json"})
+    check(job["fixture_files"][name].isString() && job["fixture_files"][name] == files[name],
+          "Signed integer writer fixture differs from its approved job");
+  const auto env = load(stage / "environment.json");
+  const auto standalone = load(stage / "standalone.json");
+  const auto abi = object({{"bits", 64}, {"min", std::numeric_limits<Json::Int64>::min()},
+                           {"max", std::numeric_limits<Json::Int64>::max()}});
+  const auto &runtime = approved["runtime"]["files"];
+  check(source["runtime"] == approved["runtime"] &&
+            files["notices/json-c-COPYING"] == runtime["usr/share/licenses/json-c/COPYING"] &&
+            dump(env["integer_abi"]) == dump(abi) && standalone["integer_abi"] == env["integer_abi"] &&
+            standalone["processes_per_case_and_state"] == 2 && !standalone["cases"].empty() &&
+            env["linked_json_c_sha256"] == runtime["usr/lib/libjson-c.so.5.5.0"] &&
+            env["target"] == run({"g++-15", "-dumpmachine"}),
+        "Signed integer writer runtime, input ABI or standalone evidence differs");
+  for (const auto &member : runtime.getMemberNames())
+    check(runtime[member] == digest(Path("/") / member), "Changed installed integer writer dependency: " + member);
+  return object({{"binding", binding}, {"manifest_sha256", pin}, {"environment_sha256", files["environment.json"]},
+                 {"fixture_sha256", files["spec.json"]}, {"integration_sha256", files["integration.json"]},
+                 {"standalone_sha256", files["standalone.json"]}, {"integer_abi", abi},
+                 {"linked_json_c_sha256", env["linked_json_c_sha256"]}, {"claim_scope", contract["qualification"]["scope"]}});
+}
+
+Replay replay_integer_control(const Path &work, const Path &bundle, const Path &reduced, const Path &client,
+                              const J &reader, const J &binding, const J &writer, const J &scope,
+                              const J &trial, const J &frozen) {
+  const auto &id = binding["key"]["binding_id"];
+  const auto chain = array({reader["id"], id, writer["id"]});
+  const auto spec = spec_for(reader["from"].asString().substr(3), "application/json",
+      object({{"outcome", binding["effect"]}, {"parameters", object()}, {"uncovered", array()}}));
+  const auto &prior = trial["staged"];
+  check(trial["spec"] == spec && trial["bindings"] == chain && prior == trial["baseline"] &&
+            frozen.isArray() && !frozen.empty() && reader["header"] == binding["header"] &&
+            callable_name(reader["call"].asString()) && callable_name(binding["call"].asString()),
+        "Signed integer writer control differs from its frozen input path");
+  auto direct_tests = array(), tests = array();
+  for (const auto &fixture : frozen) {
+    const auto &name = fixture["name"];
+    const auto fault = fixture["fault"].asString();
+    auto direct = object({{"name", name}, {"input", fixture["input"]}, {"expected", fixture["values"]}});
+    verify_signed_json_records(direct["expected"]);
+    direct_tests.append(direct);
+    if (fixture.isMember("expected_bytes"))
+      direct["expected_bytes"] = fixture["expected_bytes"];
+    if (!fault.empty()) {
+      direct["error"] = fault;
+      direct["fault"] = fault;
+      direct["both_destinations"] = fault.starts_with("limit-");
+    }
+    tests.append(direct);
+  }
+  const auto ordinary = work / "ordinary", exe = work / ".test-programs/direct";
+  const auto provider = complete_file_plan(bundle, ordinary, spec, chain);
+  compile_direct(ordinary, client, exe, binding,
+      "-DFILE_VALUE_READ(path)=" + binding["call"].asString() + "(" + reader["call"].asString() + "(path))");
+  const auto direct = direct_values(work, exe, direct_tests);
+  for (const auto &observed : direct)
+    verify_signed_json_records(observed["value"]);
+  const auto writer_header = project_file(ordinary / "bricks", writer["header"].asString());
+  check(scope["binding"]["header_sha256"] == digest(writer_header), "Emission uses a different integer writer header");
+  const auto program = work / ".test-programs/ordinary";
+  const auto emitted = run_planned_json_file_suite(ordinary, program, provider, chain, tests);
+  check(prior["program_sha256"] == emitted["program_sha256"] && prior["emission_sha256"] == emitted["emission_sha256"] &&
+            prior["input_headers"] == tree_hashes(ordinary / "bricks") && prior["cases"].size() == emitted["cases"].size(),
+        "Signed integer writer ordinary program differs from sealed evidence");
+  for (Json::ArrayIndex i = 0; i < emitted["cases"].size(); ++i) {
+    const auto &previous = prior["cases"][i], &current = emitted["cases"][i];
+    check(previous["case"] == current["case"] && previous["exit"] == current["exit"] &&
+              current["destination_before"] == (previous["destination_before"] == "regular" ? J("existing") : previous["destination_before"]),
+          "Signed integer writer case changed from sealed evidence");
+    if (previous.isMember("output_hex")) {
+      const auto hex = QByteArray::fromStdString(previous["output_hex"].asString());
+      const auto content = QByteArray::fromHex(hex);
+      check(content.toHex() == hex && current["destination_after_sha256"] == sha(content.toStdString()),
+            "Signed integer writer output bytes changed from sealed evidence");
+    }
+  }
+  const auto removal = observe_removed_json_sink(reduced, work / "removed", spec, writer);
+  check(removal["steps"] == trial["removed"]["steps"] && removal["typed_gaps"] == trial["removed"]["typed_gaps"],
+        "Integer writer removal changed the reader, measure or typed hole");
+  write(work / "fixtures.json", tests);
+  return {object({{"binding", binding}, {"direct", direct}, {"direct_executable_sha256", digest(exe)},
+      {"direct_processes_per_case", 2}, {"fixtures_sha256", digest(work / "fixtures.json")}, {"ordinary", emitted},
+      {"runtime_files", pinned_libraries(program, scope)}, {"exact_removal", removal}}), direct_tests, exe};
 }
 } // namespace
 
@@ -281,6 +432,84 @@ Path replay_file_values(const Path &package, const std::string &pin, const Path 
   run({"sync", "-f", work / ".receipt.json"});
   for (const auto &item : finished)
     fs::remove_all(item.executable.parent_path());
+  fs::rename(work / ".receipt.json", out);
+  return out;
+}
+
+Path replay_integer_file_values(const Path &package, const std::string &pin, const Path &regular,
+                                const Path &writer_manifest, const std::string &writer_pin) {
+  verify(package, pin);
+  check(load(package / "manifest.json")["interfaces"]["qualified_bindings"] == qualified_binding_interface(),
+        "Integer file value replay requires the exact qualified-binding view");
+  const auto regular_pin = load(package / retained_import_record)["parent_sha256"].asString();
+  verify(regular, regular_pin);
+  const auto bundle = package / "bundle";
+  const auto catalog = load(bundle / "providers/contracts.json");
+  const auto writer = raw_row(catalog, "write_numbers");
+  const auto scope = integer_writer_proof(package, regular, regular_pin, writer_manifest, writer_pin, writer);
+  const auto archive = writer_manifest.parent_path();
+  const auto integration = load(archive / "integration.json"), fixtures = load(archive / "spec.json");
+  check(fixtures["binding"] == scope["binding"]["key"], "Numeric writer fixture has a different binding");
+  const auto prior_catalog = load(regular / "bundle/providers/contracts.json");
+  const auto contracts = load(regular / "contracts.json");
+  const auto tools = file_qualification_tools();
+  const auto work = fresh_run("v5-file-value-integer-replay"), client = work / "client.cpp", reduced = work / ".control-bundle";
+  fs::copy_file(v5_root() / "fixtures/file-value-client.cpp", client);
+  write_tree(reduced, remove_binding(read_tree(bundle), writer));
+  const auto survivors = load(reduced / "providers/contracts.json")["providers"];
+  auto expected = array();
+  for (const auto &row : catalog["providers"])
+    if (row != writer)
+      expected.append(row);
+  check(survivors == expected, "Exact integer sink removal changed a sibling raw row");
+
+  std::vector<Replay> finished;
+  auto results = array(), substitutions = array();
+  for (const auto &name : integration.getMemberNames()) {
+    const auto &trial = integration[name], &chain = trial["bindings"];
+    if (!trial.isMember("removed"))
+      continue;
+    check(chain.isArray() && chain.size() == 3 && chain[1u] == name && chain[2u] == writer["id"],
+          "Unexpected sealed integer writer control chain");
+    const auto reader = raw_row(catalog, chain[0u]), measure = raw_row(catalog, name);
+    const auto binding = file_binding_identity(measure, bundle);
+    check(reader["from"].asString().starts_with("in:") && reader["to"] == measure["from"] &&
+              measure["to"] == writer["from"] && measure["args"].empty() && !measure.isMember("when") &&
+              reader["args"].empty() && !reader.isMember("when") &&
+              reader == raw_row(prior_catalog, reader["id"]) && measure == raw_row(prior_catalog, name) &&
+              file_binding_identity(reader, bundle) == file_binding_identity(reader, regular / "bundle") &&
+              binding == file_binding_identity(measure, regular / "bundle"),
+          "Integer writer replay requires unchanged controls from its regular parent");
+    check(std::count_if(contracts.begin(), contracts.end(), [&](const J &contract) {
+      const auto &iface = contract["interface"];
+      return contract["provider_id"] == measure["brick"] && contract["capability_id"] == measure["effect"] &&
+             iface["structural_input"] == measure["from"] && iface["structural_output"] == measure["to"] &&
+             iface["callable"] == measure["call"] && iface["parameters"].empty() &&
+             contract["source"]["implementation_sha256"] == binding["header_sha256"] &&
+             contract["qualification"]["level"] == "ordinary-emission-tested";
+    }) == 1, "Integer writer control lacks an exact approved measurement contract");
+    auto result = replay_integer_control(work / name, bundle, reduced, client, reader, binding, writer, scope, trial, fixtures[name]);
+    for (const auto &peer : finished) {
+      auto control = reject_sibling(work / name / "substitution", result, peer);
+      if (control.isObject())
+        substitutions.append(control);
+    }
+    results.append(result.record);
+    finished.push_back(std::move(result));
+  }
+  check(!results.empty() && !substitutions.empty() && tools == file_qualification_tools(),
+        "Integer writer replay lacks measured controls or the toolchain changed");
+  const auto out = work / "receipt.json";
+  write(work / ".receipt.json", object({{"schema", "unllm.file-value-integer-writer-replay/1"},
+      {"catalog_sha256", pin}, {"regular_parent_sha256", regular_pin}, {"writer_scope", scope},
+      {"toolchain", tools}, {"direct_client_sha256", digest(client)}, {"results", results},
+      {"substitution_controls", substitutions}, {"retained_raw_rows", survivors.size()},
+      {"input_route", "existing approved measured-output controls with the legacy file reader"},
+      {"distinct_capabilities_acquired", 0}, {"catalog_stage_performed", false}}));
+  run({"sync", "-f", work / ".receipt.json"});
+  for (const auto &item : finished)
+    fs::remove_all(item.executable.parent_path());
+  fs::remove_all(reduced);
   fs::rename(work / ".receipt.json", out);
   return out;
 }

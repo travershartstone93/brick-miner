@@ -307,8 +307,11 @@ int main(int argc, char **argv) try {
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
   if (action == "--replay-file-values") {
-    check(argc == 5, "Expected --replay-file-values PACKAGE SHA256 REGULAR");
-    const auto out = replay_file_values(fs::canonical(argv[2]), argv[3], fs::canonical(argv[4]));
+    check(argc == 5 || (argc == 8 && std::string_view(argv[5]) == "--integer-writer"),
+          "Expected --replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256]");
+    const auto package = fs::canonical(argv[2]), regular = fs::canonical(argv[4]);
+    const auto out = argc == 5 ? replay_file_values(package, argv[3], regular)
+        : replay_integer_file_values(package, argv[3], regular, fs::canonical(argv[6]), argv[7]);
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
@@ -500,7 +503,7 @@ int main(int argc, char **argv) try {
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
-      "--replay-file-values PACKAGE SHA256 REGULAR, "
+      "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--review-file-value-admission PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 INPUT SHA256 "
       "[--git-leads-sha256 SHA256], "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "

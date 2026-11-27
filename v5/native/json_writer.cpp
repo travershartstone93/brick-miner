@@ -4,7 +4,6 @@
 #include <QByteArray>
 #include <QString>
 #include <algorithm>
-#include <charconv>
 #include <limits>
 #include <sstream>
 
@@ -26,27 +25,15 @@ J observe(const Path &exe, const Path &dir, const J &c, bool ordinary,
   else if (existing)
     save(dir / target, "old");
   auto cmd = sandbox(exe, dir);
-  if (fault.starts_with("limit-")) {
-    unsigned limit = 0;
-    const auto end = fault.data() + fault.size();
-    const auto parsed = std::from_chars(fault.data() + 6, end, limit);
-    check(parsed.ec == std::errc{} && parsed.ptr == end && limit > 0,
-          "invalid output-file limit");
-    const auto size = std::to_string(limit);
-    cmd.insert(cmd.end() - 1, {"/usr/bin/env", "--ignore-signal=XFSZ",
-                               "/usr/bin/prlimit", "--fsize=" + size + ":" + size, "--"});
-  }
+  apply_probe_file_limit(cmd, fault);
   J expected_records = array();
   Strings records;
   const bool numbers = c.isMember("values");
   if (numbers) {
     expected_records = c["values"];
-    check(expected_records.isArray(), "numeric oracle must be an array");
-    for (const auto &value : expected_records) {
-      check((value.type() == Json::intValue || value.type() == Json::uintValue) && value.isInt64(),
-            "numeric oracle value is outside signed 64-bit integers");
+    verify_signed_json_records(expected_records);
+    for (const auto &value : expected_records)
       records.push_back(std::to_string(value.asInt64()));
-    }
   } else {
     for (const auto &r : c["records"]) {
       records.push_back(raw(r).toStdString());
@@ -138,20 +125,6 @@ J run_writer(const Path &work, const Path &bundle, const std::string &name,
                  {"input_headers", tree_hashes(dir / "bricks")}, {"cases", suite(exe, dir, cases, true)}});
 }
 
-J removed_sink(const Path &reduced, const Path &out, const J &spec, const J &binding) {
-  const auto emitted = plan(reduced, spec, out);
-  const auto &p = emitted["providers"][0u];
-  const auto &holes = p["typed_gaps"];
-  check(emitted["providers"].size() == 1 &&
-            emitted["interpretation_errors"].empty() &&
-            emitted["clarifications"].empty() && p["status"] == "partial" &&
-            p["uncovered"].empty() && holes.size() == 1 &&
-            holes[0u]["from"] == binding["from"] && holes[0u]["to"] == binding["to"],
-        "JSON sink removal differs from the expected typed hole: " + dump(emitted));
-  return object({{"bundle_sha256", digest(reduced / "SHA256SUMS")},
-                 {"steps", p["plan"]["steps"]}, {"typed_gaps", holes}});
-}
-
 J trials(const Path &work, const Path &bundle, const J &binding,
          const J &cases) {
   auto spec = writer_goal("reverse_order");
@@ -161,7 +134,7 @@ J trials(const Path &work, const Path &bundle, const J &binding,
   receipt["staged"] = run_writer(work, bundle, "staged", spec, chain, cases);
   auto reduced = work / "control-bundle";
   write_tree(reduced, remove_binding(read_tree(bundle), binding));
-  receipt["removed"] = removed_sink(reduced, work / "removed", spec, binding);
+  receipt["removed"] = observe_removed_json_sink(reduced, work / "removed", spec, binding);
   auto dir = work / "integer-sibling",
        exe = work / ".test-programs/remaining-integer-writer";
   auto ids = array({"read_lines", "byte_lengths", "write_numbers"});
@@ -217,7 +190,7 @@ J numeric_trials(const Path &work, const Path &bundle, const J &binding,
               provider["status"] == "complete" && provider["typed_gaps"].empty() &&
               baseline["emission_sha256"] == sha(provider["source"].asString()),
           "Numeric writer does not reproduce the pinned ordinary route: " + operation);
-    const auto removal = removed_sink(reduced, work / ("removed-" + operation), spec, binding);
+    const auto removal = observe_removed_json_sink(reduced, work / ("removed-" + operation), spec, binding);
     auto remaining = array();
     for (const auto &step : removal["steps"])
       if (step.isMember("provider"))
