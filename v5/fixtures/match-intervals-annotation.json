@@ -1,0 +1,32 @@
+{
+  "description":"Emit pairs of keyed half-open intervals that overlap, touch in order, or exhibit proper containment.",
+  "primary_family":"algorithms",
+  "interface":{
+    "semantic_input":"Finite positioned rows containing keys, row identifiers and signed decimal interval endpoints.",
+    "semantic_output":"Pair rows with the left input position and two original identifier strings, sorted by pair and encounter ordinal.",
+    "parameters":{"key":"Zero-based key field","id":"Zero-based identifier field","start":"Zero-based inclusive start field","stop":"Zero-based exclusive stop field","relation":"overlap, touches or contains"}
+  },
+  "facets":{
+    "technical_hierarchy":["algorithms","intervals","pair relations"],
+    "application":["scheduling","handover reports","maintenance windows"],
+    "construction_role":["transform"],"abstraction":["positioned interval rows to positioned pair rows"],
+    "implementation_form":["retained C++ adapter with linked DuckDB hash join"],
+    "platform":["tested Linux x86_64"],"dependencies":["brick_shared_analytics","DuckDB 1.5.6-1","C++17"],
+    "resources":["Materializes input and results. Pair count can grow with key-group size. The helper configures one DuckDB thread and a 64MB database memory setting. Peak process memory and throughput are unmeasured."]
+  },
+  "claims":{
+    "preconditions":{"status":"declared","detail":"Supply existing selected fields, identifiers that identify rows within their key, and signed decimal int64 endpoints with start less than stop.","evidence":["original/adapter.cpp","original/table.hpp","spec.json"]},
+    "postconditions":{"status":"observed","detail":"The tested pair rows matched an independent C++ reference for pair ordering, orientation, and left input position. Overlap used positive intersection; touching used left stop equal to right start.","evidence":["standalone.json","integration.json","client.cpp"]},
+    "refinements":{"status":"observed","detail":"Proper containment accepted a shared start or shared stop when the other endpoint was strictly interior, and excluded identical intervals. The tested operations handled the signed endpoint limits without an arithmetic difference calculation.","evidence":["standalone.json","integration.json"]},
+    "effects":{"status":"observed","detail":"The emitted file programs preserved destination state on tested missing fields, malformed decimal values, overflow and nonpositive intervals. File I/O belongs to the surrounding providers.","evidence":["integration.json"]},
+    "invariants":{"status":"observed","detail":"Tested pairs stayed within each key, and matching labels in different keys retained separate occurrences and their left input positions. Repeated visits reproduced the result.","evidence":["standalone.json","integration.json"]},
+    "mathematical_properties":{"status":"unknown","detail":"General equivalence and runtime complexity bounds are unproved.","evidence":[]},
+    "formal_predicates":{"status":"unknown","detail":"The detached scope records bounded executable observations.","evidence":[]},
+    "state_protocol":{"status":"observed","detail":"Invalid selectors failed before source enumeration. Tested invalid endpoints failed during visitation before any pair was emitted.","evidence":["standalone.json","client.cpp"]},
+    "ownership":{"status":"declared","detail":"The returned producer captures the source producer by value. Its source captures must remain valid during visitation.","evidence":["original/adapter.cpp","client.cpp"]},
+    "concurrency":{"status":"unknown","detail":"Concurrent construction and visitation were untested.","evidence":[]},
+    "thread_affinity":{"status":"unknown","detail":"Thread affinity was untested.","evidence":[]},
+    "upstream_usage":{"status":"declared","detail":"The adapter validates endpoints, joins materialized intervals on their keys, and applies the named relation before ordering and projection.","evidence":["original/adapter.cpp","source.json","legacy-source.json"]},
+    "specification_question":{"status":"declared","detail":"Which columns identify intervals and their endpoints, and which interval relation should pairs satisfy?","evidence":["spec.json"]}
+  }
+}

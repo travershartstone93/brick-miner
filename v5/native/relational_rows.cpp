@@ -1125,12 +1125,21 @@ Path qualify_detached_row(const std::string &target, const Path &package,
       "Detached bounded fixtures for exact-length directed walks and positive closure.",
       "Distinct source, first hop and destination, direct-edge flags, and lexical ranks.",
       "witnesses", "calls_per_graph", "directed_walk_witnesses", "decisions"};
+  static const RowScope intervals{
+      "match_intervals", "retained-match-intervals", "match-intervals",
+      "rows", "src/execution/operator/join/physical_hash_join.cpp",
+      array({"key", "id", "start", "stop", "relation"}),
+      "Detached half-open overlap, directional touches and proper containment fixtures.",
+      "Key isolation, pair orientation and order, signed endpoints, and left source positions.",
+      "pairs", "calls_per_interval_set", "interval_pair_relations", "analytics"};
   if (target == first_matching.operation)
     return qualify_rows(package, pin, registry, registry_pin, first_matching, work);
   if (target == conditional.operation)
     return qualify_rows(package, pin, registry, registry_pin, conditional, work);
-  check(target == graph.operation, "Unknown registered detached-row qualification");
-  return qualify_rows(package, pin, registry, registry_pin, graph, work);
+  if (target == graph.operation)
+    return qualify_rows(package, pin, registry, registry_pin, graph, work);
+  check(target == intervals.operation, "Unknown registered detached-row qualification");
+  return qualify_rows(package, pin, registry, registry_pin, intervals, work);
 }
 
 Path qualify_first_matching_field(const Path &package, const std::string &pin,

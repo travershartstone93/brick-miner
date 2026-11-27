@@ -1,0 +1,58 @@
+{
+  "binding":{"component_id":"miner_match_intervals","binding_id":"match_intervals","from":"rows","to":"rows"},
+  "direct":[
+    {"name":"saved-overlap","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]],[19,["A","k","0","5","active"]],[-3,["B","k","5","10","active"]],[19,["C","k","2","4","active"]],[0,["D","k","0","10","active"]],[17,["X","q","0","5","active"]],[4,["Y","q","5","10","active"]],[-9,["R","r","-5","0","active"]]]},
+    {"name":"saved-touches","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"rows":[[41,["Z","k","0","10","active"]],[19,["A","k","0","5","active"]],[-3,["B","k","5","10","active"]],[19,["C","k","2","4","active"]],[0,["D","k","0","10","active"]],[17,["X","q","0","5","active"]],[4,["Y","q","5","10","active"]],[-9,["R","r","-5","0","active"]]]},
+    {"name":"saved-proper-containment","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[[41,["Z","k","0","10","active"]],[19,["A","k","0","5","active"]],[-3,["B","k","5","10","active"]],[19,["C","k","2","4","active"]],[0,["D","k","0","10","active"]],[17,["X","q","0","5","active"]],[4,["Y","q","5","10","active"]],[-9,["R","r","-5","0","active"]]]},
+    {"name":"signed-bounds-overlap","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["lo","k","-9223372036854775808","0"]],[19,["hi","k","0","9223372036854775807"]],[-3,["all","k","-9223372036854775808","9223372036854775807"]]]},
+    {"name":"signed-bounds-touches","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"rows":[[41,["lo","k","-9223372036854775808","0"]],[19,["hi","k","0","9223372036854775807"]],[-3,["all","k","-9223372036854775808","9223372036854775807"]]]},
+    {"name":"signed-bounds-containment","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[[41,["lo","k","-9223372036854775808","0"]],[19,["hi","k","0","9223372036854775807"]],[-3,["all","k","-9223372036854775808","9223372036854775807"]]]},
+    {"name":"touch-direction-and-lexical-order","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"rows":[[41,["Z","k","-2","0"]],[19,["A","k","0","2"]],[-3,["z","k","2","3"]]]},
+    {"name":"same-visible-pair-across-keys","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["B","k","5","8"]],[19,["A","q","2","8"]],[-3,["A","k","0","8"]],[19,["B","q","3","4"]]]},
+    {"name":"utf8-and-nul-identity","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[[41,["é","k\u0000","-5","9"]],[19,["a","k\u0000","-2","4"]],[-3,["a\u0000","k\u0000","-1","3"]],[19,["q","k","0","4"]],[0,["r","k","3","9"]]]},
+    {"name":"signed-text-spellings","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"rows":[[41,["A","s","+000","005"]],[19,["B","s","+5","0008"]],[-3,["C","s","-5","-0"]]]},
+    {"name":"shifted-endpoint-selectors","parameters":{"key":0,"id":3,"start":2,"stop":4,"relation":"overlap"},"rows":[[41,["group","ignore","-2","B","3"]],[19,["group","ignore","1","A","6"]],[-3,["other","ignore","1","C","2"]]]},
+    {"name":"empty-input","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[]}
+  ],
+  "errors":[
+    {"name":"unknown-relation","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlaps"},"rows":[[41,["Z","k","0","10","active"]]],"error":"out_of_range"},
+    {"name":"selector-int32-limit","parameters":{"key":1,"id":0,"start":2,"stop":2147483647,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]]],"error":"invalid_argument"},
+    {"name":"zero-duration","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]],[19,["A","k","0","5","active"]],[-3,["zero","q","5","5"]]],"error":"nonpositive interval"},
+    {"name":"inverted-duration","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[[41,["Z","k","0","10","active"]],[19,["A","k","0","5","active"]],[-3,["inverted","k","8","2"]]],"error":"nonpositive interval"},
+    {"name":"missing-stop","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"rows":[[41,["A","k","0","5","active"]],[19,["short","k","5"]]],"error":"missing column"},
+    {"name":"decimal-fraction","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]],[19,["decimal","k","1.5","5"]]],"error":"invalid integer"},
+    {"name":"overflow-positive","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]],[19,["large","k","0","9223372036854775808"]]],"error":"Could not convert"},
+    {"name":"overflow-negative","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"rows":[[41,["Z","k","0","10","active"]],[19,["small","k","-9223372036854775809","1"]]],"error":"Could not convert"},
+    {"name":"endpoint-whitespace","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"rows":[[41,["Z","k","0","10","active"]],[19,["space","k"," 0","5"]]],"error":"invalid integer"}
+  ],
+  "controls":[
+    {"name":"touches-instead-of-overlap","witness":"saved-overlap","field":"relation","value":"touches"},
+    {"name":"overlap-instead-of-containment","witness":"saved-proper-containment","field":"relation","value":"overlap"},
+    {"name":"collapse-key-partitions","witness":"saved-touches","field":"key","value":4},
+    {"name":"overlap-instead-of-directed-touch","witness":"touch-direction-and-lexical-order","field":"relation","value":"overlap"}
+  ],
+  "ordinary":[
+    {"name":"saved-overlap","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"overlap"},"fields":"pos,0,1",
+     "cases":[
+       {"name":"positive-overlap-versus-adjacency","input":"Z\tk\t0\t10\tactive\nA\tk\t0\t5\tactive\nB\tk\t5\t10\tactive\nC\tk\t2\t4\tactive\nD\tk\t0\t10\tactive\nX\tq\t0\t5\tactive\nY\tq\t5\t10\tactive\nR\tr\t-5\t0\tactive\n","output":"2\tA\tC\n2\tA\tD\n2\tA\tZ\n3\tB\tD\n3\tB\tZ\n4\tC\tD\n4\tC\tZ\n5\tD\tZ\n"},
+       {"name":"signed-bounds-with-shared-and-touching-endpoints","input":"lo\tk\t-9223372036854775808\t0\nhi\tk\t0\t9223372036854775807\nall\tk\t-9223372036854775808\t9223372036854775807\n","output":"3\tall\thi\n3\tall\tlo\n"},
+       {"name":"zero-length-across-key","input":"Z\tk\t0\t10\tactive\nA\tk\t0\t5\tactive\nzero\tq\t5\t5\n","error":true},
+       {"name":"malformed-stop","input":"Z\tk\t0\t10\tactive\ndecimal\tk\t1\t5.0\n","error":true}
+     ]},
+    {"name":"saved-touches","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"touches"},"fields":"pos,0,1",
+     "cases":[
+       {"name":"touch-within-key","input":"Z\tk\t0\t10\tactive\nA\tk\t0\t5\tactive\nB\tk\t5\t10\tactive\nC\tk\t2\t4\tactive\nD\tk\t0\t10\tactive\nX\tq\t0\t5\tactive\nY\tq\t5\t10\tactive\nR\tr\t-5\t0\tactive\n","output":"2\tA\tB\n6\tX\tY\n"},
+       {"name":"directed-output-order","input":"Z\tk\t-2\t0\nA\tk\t0\t2\nz\tk\t2\t3\n","output":"2\tA\tz\n1\tZ\tA\n"},
+       {"name":"touch-at-zero-with-signed-bounds","input":"lo\tk\t-9223372036854775808\t0\nhi\tk\t0\t9223372036854775807\nall\tk\t-9223372036854775808\t9223372036854775807\n","output":"1\tlo\thi\n"},
+       {"name":"missing-endpoint","input":"A\tk\t0\t5\tactive\nshort\tk\t5\n","error":true}
+     ]},
+    {"name":"saved-proper-containment","parameters":{"key":1,"id":0,"start":2,"stop":3,"relation":"contains"},"fields":"pos,0,1",
+     "cases":[
+       {"name":"one-shared-endpoint-and-identical-intervals","input":"Z\tk\t0\t10\tactive\nA\tk\t0\t5\tactive\nB\tk\t5\t10\tactive\nC\tk\t2\t4\tactive\nD\tk\t0\t10\tactive\nX\tq\t0\t5\tactive\nY\tq\t5\t10\tactive\nR\tr\t-5\t0\tactive\n","output":"2\tA\tC\n5\tD\tA\n5\tD\tB\n5\tD\tC\n1\tZ\tA\n1\tZ\tB\n1\tZ\tC\n"},
+       {"name":"signed-bounds-containment","input":"lo\tk\t-9223372036854775808\t0\nhi\tk\t0\t9223372036854775807\nall\tk\t-9223372036854775808\t9223372036854775807\n","output":"3\tall\thi\n3\tall\tlo\n"},
+       {"name":"empty-input","input":"","output":""},
+       {"name":"inverted-range","input":"Z\tk\t0\t10\tactive\nwrong\tk\t9\t1\n","error":true},
+       {"name":"overflowing-endpoint","input":"Z\tk\t0\t10\tactive\nhuge\tk\t0\t9223372036854775808\n","error":true}
+     ]}
+  ]
+}

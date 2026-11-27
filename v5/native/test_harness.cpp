@@ -14,7 +14,8 @@ constexpr int config_limit = 1024 * 1024;
 const std::map<std::string, std::string> detached_families{
     {"first_matching_field", "windows"},
     {"conditional_field", "branches"},
-    {"graph_witnesses", "witnesses"}};
+    {"graph_witnesses", "witnesses"},
+    {"match_intervals", "pairs"}};
 
 bool pin(const std::string &value) {
   return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;
