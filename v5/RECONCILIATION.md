@@ -2590,3 +2590,34 @@ r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
 ~~~
 
 The successor accounted for 43 B16 cards, 82 payload files and 68 verified donor-file references, 11 B19 roles with seven headers, and 32 B15 alias occurrences. The existing picker and template joins matched the previous ledger. Independent readback recomputed all 43 B16 revisions and verified B19's ordered rows and header pins, plus every B15 alias target. Clean and upgraded frozen replays yielded identical SQLite digest `a1a4025c98cad4c9682db25e3a414248e2fd6cc9031d03b74297dd3c04f3c6e2`. Isolated controls rejected a repinned B15 catalog that differed from its target, a changed B16 payload and a reordered B19 role input. SQLite integrity, foreign-key and language checks passed. New entries remain legacy-only pending review. Activations were zero. Main's next track is independent readback of this candidate-bound ledger and H1b exit reassessment on the supported scope. [Ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXCBRone/snapshot/ledger.sqlite) · [Summary](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXCBRone/snapshot/summary.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-supported-legacy-migration-YH5ERKpT/evidence.sha256)
+
+### H1b category coverage across both admitted views
+
+The shared archive and batch generator derives primary-family coverage from all admitted contracts. It counts each canonical row capability once and records the number of exact bindings separately. The versioned manifest field `interfaces.category_coverage` advertises `unllm.qualified-category-coverage/1`. In `contracts.sqlite`, `binding_category` joins the logical ID, raw binding hash and contract hash to the original component, binding and ports. Join `binding_facet` on `(view, logical_id)` to read the contract's declared memberships. The inherited component-keyed tables remain available to legacy consumers. The original coverage bytes are pinned at `evidence/qualified-category-parent.json`. Existing program and application evidence in the matrix retains its inherited scope. The `u84` class is counted separately.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+w="$r/v5-qualified-category-verify-lMX4aQx2"
+parent="$r/v5-queue-XXk1tahQ/stage/package"
+base="$r/v5-queue-XXH5XMi9/stage/package"
+p="$r/v5-qualified-category-stage-XXiIZ8M2/stage/package"
+pin=39e3064d147e7bc1f9f2def107b4ac055f963f602692d922b3cc8aea027cbb28
+.build/v5-inventory --stage-qualified-categories "$parent" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6
+.build/v5-inventory --review-staged-bindings "$p" "$pin" \
+  --source-registry "$r/v5-h1b-full-inventory-baseline-JD2n3Ktj/registry.json" \
+  cba301c77a5a51e01b7ba30edcb4c48cc6d4fb16a223dd0fe80209d676bd2d48 --parent "$base"
+.build/v5-inventory "$p" "$pin" \
+  --frozen "$r/v5-migration-XXCBRone/snapshot" \
+  a1a4025c98cad4c9682db25e3a414248e2fd6cc9031d03b74297dd3c04f3c6e2 \
+  --picker-library "$w/picker.json" 9f27de6d9ffd2b4a48d4966019d9518c90efa8093ff917b89fd88c6668d853b0 \
+  --template-packages "$w/template.json" d1019917f5fadfdf83ec26e6454ca90bc5aaa864020f8698144c0eb7eec55f32 \
+  --legacy-formats "$r/v5-supported-legacy-migration-YH5ERKpT/scope.json" \
+  c03aef38d3a3d46215c4c8fbe1d7909561f1a261fdeebe4311997b0f0155f059
+~~~
+
+Family coverage rose from 22 to 28 distinct qualified row capabilities. The 31 exact bindings comprise 22 compatibility and nine opt-in rows with 430 declared facet memberships. `x01/named_lists` has its `files_storage` category and application memberships. `x41` and `x42` each retain separate ZIP and TAR bindings under one capability. `d82/schedule` counts under `algorithms` as `parallel_layers`. The two `x10` bindings retain their separate ports and facets. All 28 pending and 49 detached active bindings are absent from both category tables. The active and compiled-bundle pins match the prior review. Acquisition, qualification promotion and activation counts are zero. [Sealed candidate](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXiIZ8M2/stage/package/manifest.json) · [Coverage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXiIZ8M2/stage/package/coverage.json) · [Exact readback](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-verify-lMX4aQx2/binding-categories.tsv)
+
+Fresh staging reproduced the manifest, coverage and SQLite bytes. Live SQLite, Tantivy and Soufflé checks reproduced the combined review at `4f8e40c75c6ec76e54594ad5694d33cb1124bf8a198237929f589270f1019ab0`. A separate JSON-to-SQL readback matched all 430 memberships to the original contracts. Three rehashed copies refused an omitted coverage member, missing exact facets and an undeclared index. The supported inventory rows match the prior ledger. Frozen replay reproduced the successor SQLite ledger at `07b79007d0e2f4d587974d9aa73dce074fff03aae0f2d0cfc590c85fc1c13a59`. The C++ language, gap and harness checks passed. The proposed next step is independent main-side coverage reconstruction on this manifest and protected-delivery rollback replay before the H1b exit decision. [Combined review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXI0fVdf/receipt.json) · [Ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXF4AWw1/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-verify-lMX4aQx2/evidence.sha256)

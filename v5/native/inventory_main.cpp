@@ -2,6 +2,7 @@
 #include "migration_assets.hpp"
 #include "migration_reports.hpp"
 #include "picker_inventory.hpp"
+#include "qualified_bindings.hpp"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -619,6 +620,12 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--stage-qualified-categories") {
+    check(argc == 4, "Expected --stage-qualified-categories PACKAGE SHA256");
+    const auto out = stage_qualified_categories(fs::canonical(argv[2]), argv[3]);
+    std::cout << out.string() << '\n' << digest(out) << '\n';
+    return 0;
+  }
   if (action == "--qualify-retained-file-values") {
     check(argc == 8 || (argc == 11 && std::string_view(argv[8]) == "--resume"),
           "Expected PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256]");
@@ -836,6 +843,7 @@ int main(int argc, char **argv) try {
       "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-qualified-archives PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
+      "--stage-qualified-categories PACKAGE SHA256, "
       "--stage-qualified-batch BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--prepare-qualified-batch BATCH PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--review-ranked-stages TARGET PACKAGE SHA256 MANIFEST SHA256 [MANIFEST SHA256 ...] or "

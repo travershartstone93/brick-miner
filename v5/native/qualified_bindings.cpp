@@ -69,14 +69,16 @@ std::string sql_identifier(const std::string &name) {
   return "\"" + name + "\"";
 }
 
-void check_compatibility_db(const Path &package, const J &parent) {
+void check_compatibility_db(const Path &package, const J &parent, bool categories) {
   const auto prior_file = package / qualified_prior_db;
   check(digest(prior_file) == parent["files"][database.generic_string()].asString(),
         "Compatibility database does not match the pinned parent");
   Database prior(prior_file, true), current(package / database, true);
   prior.script("PRAGMA trusted_schema=OFF");
   current.script("PRAGMA trusted_schema=OFF");
-  const auto schema = "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name!='binding' ORDER BY 1,2,3";
+  const auto schema = categories
+      ? "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name NOT IN ('binding','binding_category','binding_facet') ORDER BY 1,2,3"
+      : "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name!='binding' ORDER BY 1,2,3";
   check(prior.query(schema) == current.query(schema), "Qualified view changed compatibility SQL schema");
   for (const auto &row : prior.query("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")) {
     const auto table = sql_identifier(row[0]);
@@ -340,6 +342,7 @@ J build_qualified_projections(const Path &package, const Path &scratch, const J 
   run({souffle, "-F", package / facts, "-D", package / facts, package / rules});
   proof["tantivy_indexer_sha256"] = indexer_pin;
   proof["souffle_launcher_sha256"] = digest(souffle);
+  build_qualified_categories(package, records);
   return proof;
 }
 
@@ -369,26 +372,32 @@ J review_qualified_projections(const Path &package, const Path &scratch) {
 
 J verify_qualified_bindings(const Path &package, const J &manifest) {
   const auto &view = manifest["interfaces"]["qualified_bindings"], &files = manifest["files"];
+  const auto &category = manifest["interfaces"]["category_coverage"];
+  const bool categories = !category.isNull();
   if (view.isNull()) {
+    check(!categories && !files.isMember(qualified_coverage_parent), "Category coverage requires exact qualified bindings");
     for (const auto &path : files.getMemberNames())
       check(!qualified_member(path), "Qualified projection files require an opt-in interface");
     Database db(package / database, true);
-    check(db.query("SELECT name FROM sqlite_schema WHERE name='binding'").empty(),
+    check(db.query("SELECT name FROM sqlite_schema WHERE name IN ('binding','binding_category','binding_facet')").empty(),
           "Qualified binding table requires an opt-in interface");
     return manifest;
   }
   check(view == qualified_binding_interface(), "Unknown qualified binding interface");
+  check(categories ? category == qualified_category_interface() : !files.isMember(qualified_coverage_parent),
+        "Unknown or undeclared qualified category interface");
   const auto parent = load(package / qualified_parent);
   auto parent_header = parent, header = manifest;
   const auto prior_files = parent["files"];
   parent_header.removeMember("files");
   header.removeMember("files");
   header["interfaces"].removeMember("qualified_bindings");
+  header["interfaces"].removeMember("category_coverage");
   check(header == parent_header, "Qualified view changed inherited manifest metadata");
   for (const auto &member : prior_files.getMemberNames())
-    if (member != database.generic_string())
+    if (member != database.generic_string() && !(categories && member == "coverage.json"))
       check(files[member] == prior_files[member], "Qualified view changed inherited file: " + member);
-  check_compatibility_db(package, parent);
+  check_compatibility_db(package, parent, categories);
 
   const auto record = load(package / qualified_records);
   const auto &entries = record["records"];
@@ -420,6 +429,7 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
   }
   for (const auto &member : files.getMemberNames())
     check(prior_files.isMember(member) || qualified_member(member) ||
+              (categories && member == qualified_coverage_parent) ||
               std::any_of(archives.begin(), archives.end(), [&](const auto &prefix) {
                 return member.starts_with(prefix);
               }),
@@ -430,6 +440,8 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
   for (const auto &[name, lines] : relations(entries))
     check(lines == lines_of(package / facts / name),
           "Qualified binding logical projection differs from its contract: " + name);
+  if (categories)
+    verify_qualified_categories(package, parent, entries);
   return parent;
 }
 } // namespace v5

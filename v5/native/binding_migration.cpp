@@ -704,6 +704,7 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
       object({{"schema", qualified_binding_interface()["version"]}, {"records", records}}));
   auto manifest = parent_manifest;
   manifest["interfaces"]["qualified_bindings"] = qualified_binding_interface();
+  manifest["interfaces"]["category_coverage"] = qualified_category_interface();
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);
@@ -759,6 +760,7 @@ Path stage_qualified_batch(const Path &parent, const std::string &pin,
   }
   build_qualified_projections(package, work, document);
   auto manifest = load(parent / "manifest.json");
+  manifest["interfaces"]["category_coverage"] = qualified_category_interface();
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);
