@@ -1,0 +1,19 @@
+.decl BindingKey(view:symbol, binding:symbol, raw:symbol, contract:symbol)
+.input BindingKey
+.decl DirectCategory(category:symbol, view:symbol, binding:symbol)
+.input DirectCategory
+.decl ParentCategory(child:symbol, parent:symbol)
+.input ParentCategory
+
+.decl CategoryAncestor(child:symbol, ancestor:symbol)
+CategoryAncestor(c,p) :- ParentCategory(c,p).
+CategoryAncestor(c,a) :- ParentCategory(c,p), CategoryAncestor(p,a).
+.output CategoryAncestor
+
+.decl CategoryMember(category:symbol, view:symbol, binding:symbol)
+CategoryMember(c,v,b) :- DirectCategory(c,v,b).
+CategoryMember(a,v,b) :- DirectCategory(c,v,b), CategoryAncestor(c,a).
+
+.decl CategoryMembership(category:symbol, view:symbol, binding:symbol, raw:symbol, contract:symbol)
+CategoryMembership(c,v,b,r,h) :- CategoryMember(c,v,b), BindingKey(v,b,r,h).
+.output CategoryMembership

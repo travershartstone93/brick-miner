@@ -3,6 +3,7 @@
 #include "pilot.hpp"
 #include "retained_import.hpp"
 #include "qualified_bindings.hpp"
+#include "category_discovery.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -705,6 +706,7 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
   auto manifest = parent_manifest;
   manifest["interfaces"]["qualified_bindings"] = qualified_binding_interface();
   manifest["interfaces"]["category_coverage"] = qualified_category_interface();
+  manifest["interfaces"]["category_discovery"] = category_discovery_interface();
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);
@@ -715,6 +717,7 @@ Path stage_qualified_archives(const Path &parent, const std::string &pin,
                 {"package_sha256", candidate_pin}, {"compatibility_parent_sha256", pin},
                 {"regular_parent_sha256", regular_pin}, {"projections", projections},
                 {"records_sha256", digest(package / qualified_records)}, {"records", records},
+                {"category_discovery", review_category_discovery(package, work)},
                 {"production_activation", false}}));
   run({"sync", "-f", package});
   fs::rename(package, stage / "package");
@@ -745,6 +748,9 @@ Path stage_qualified_batch(const Path &parent, const std::string &pin,
   const auto view = qualified_binding_interface();
   for (const auto *field : {"lexical_pack", "facts", "rules"})
     fs::remove_all(project_file(package, view[field].asString()));
+  const auto categories = category_discovery_interface();
+  for (const auto *field : {"lexical_pack", "facts", "rules"})
+    fs::remove_all(package / categories[field].asString());
   save(package / qualified_registry, registry_bytes);
   for (const auto &candidate : review["candidates"]) {
     const auto &binding = candidate["binding"], &evidence = candidate["evidence"];
@@ -761,6 +767,7 @@ Path stage_qualified_batch(const Path &parent, const std::string &pin,
   build_qualified_projections(package, work, document);
   auto manifest = load(parent / "manifest.json");
   manifest["interfaces"]["category_coverage"] = qualified_category_interface();
+  manifest["interfaces"]["category_discovery"] = categories;
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);

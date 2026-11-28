@@ -2621,3 +2621,46 @@ pin=39e3064d147e7bc1f9f2def107b4ac055f963f602692d922b3cc8aea027cbb28
 Family coverage rose from 22 to 28 distinct qualified row capabilities. The 31 exact bindings comprise 22 compatibility and nine opt-in rows with 430 declared facet memberships. `x01/named_lists` has its `files_storage` category and application memberships. `x41` and `x42` each retain separate ZIP and TAR bindings under one capability. `d82/schedule` counts under `algorithms` as `parallel_layers`. The two `x10` bindings retain their separate ports and facets. All 28 pending and 49 detached active bindings are absent from both category tables. The active and compiled-bundle pins match the prior review. Acquisition, qualification promotion and activation counts are zero. [Sealed candidate](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXiIZ8M2/stage/package/manifest.json) · [Coverage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXiIZ8M2/stage/package/coverage.json) · [Exact readback](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-verify-lMX4aQx2/binding-categories.tsv)
 
 Fresh staging reproduced the manifest, coverage and SQLite bytes. Live SQLite, Tantivy and Soufflé checks reproduced the combined review at `4f8e40c75c6ec76e54594ad5694d33cb1124bf8a198237929f589270f1019ab0`. A separate JSON-to-SQL readback matched all 430 memberships to the original contracts. Three rehashed copies refused an omitted coverage member, missing exact facets and an undeclared index. The supported inventory rows match the prior ledger. Frozen replay reproduced the successor SQLite ledger at `07b79007d0e2f4d587974d9aa73dce074fff03aae0f2d0cfc590c85fc1c13a59`. The C++ language, gap and harness checks passed. The proposed next step is independent main-side coverage reconstruction on this manifest and protected-delivery rollback replay before the H1b exit decision. [Combined review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXI0fVdf/receipt.json) · [Ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXF4AWw1/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-verify-lMX4aQx2/evidence.sha256)
+
+### H1b category discovery in Tantivy, SQLite and Soufflé
+
+The shared category generator builds `unllm.qualified-category-discovery/1` from the admitted compatibility and opt-in contracts. Technical labels use the contract's declared primary family when deriving child paths. An explicitly named secondary family remains a separate root. Application labels have their own namespace and flat membership. Aliases retain declared spellings and a normalized display form. Unsupported labels and conflicting normalized IDs require reviewed vocabulary mappings. Each discovery row carries its view, logical binding ID, raw hash and contract hash. The existing `category_coverage` interface and the legacy lexical and effect lookup remain available. Category discovery establishes membership for browsing.
+
+The manifest advertises the `category_node`, `category_parent`, `category_alias`, and `category_direct` tables and the recursive `category_membership` view in `contracts.sqlite`. Soufflé produces `CategoryAncestor` and `CategoryMembership` from the pinned `category-facts` and `category-rules.dl`. Tantivy's `packs/qualified-categories` uses role `category/<canonical path>` for exact membership and indexes paths and aliases as text. The query reader returns `pid<TAB>doc_id`. Join both values to the shard's passage and document rows. The document URL is `unllm:category-binding:<view>/<logical_id>/<raw_sha256>/<contract_sha256>`.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-qualified-category-stage-XXKgLKJD/stage/package"
+pin=88848f72d5d797f7bd92a0a8a99b0184122832f7e704d28f6d55a3dfc25c0cef
+.build/v5-inventory --stage-qualified-categories \
+  "$r/v5-qualified-category-stage-XXiIZ8M2/stage/package" \
+  39e3064d147e7bc1f9f2def107b4ac055f963f602692d922b3cc8aea027cbb28
+.build/v5-inventory --review-staged-bindings "$p" "$pin" \
+  --source-registry "$r/v5-h1b-full-inventory-baseline-JD2n3Ktj/registry.json" \
+  cba301c77a5a51e01b7ba30edcb4c48cc6d4fb16a223dd0fe80209d676bd2d48 \
+  --parent "$r/v5-queue-XXH5XMi9/stage/package"
+
+w=$(mktemp -d "$r/v5-category-query-XXXXXXXX")
+ref=${UNLLM_TANTIVY_REFERENCE_DIR:-../unllm-upgrade/search/target/release}
+c++ -std=c++17 v5/fixtures/tantivy-category-query.cpp "$ref/libunllm_search.a" \
+  -ldl -lpthread -lm -o "$w/query"
+category=technical/files_storage/archive_inventory
+pack="$p/packs/qualified-categories"
+sqlite3 -tabs "$p/contracts.sqlite" \
+  "SELECT * FROM category_membership WHERE category='$category' ORDER BY 1,2,3"
+../unllm-upgrade/.deps/bin/souffle -F "$p/category-facts" -D "$w" "$p/category-rules.dl"
+awk -F '\t' -v category="$category" '$1==category' "$w/CategoryMembership.csv" | LC_ALL=C sort
+"$w/query" "$pack/tantivy" "category/$category" 'archive inventory' 32 |
+while IFS=$'\t' read -r pid doc; do
+  sqlite3 -list "$pack/shard-000.sqlite" \
+    "SELECT p.section||char(9)||replace(substr(d.url,24),'/',char(9)) FROM passages p JOIN docs d USING(doc_id) WHERE p.pid=$pid AND p.doc_id=$doc"
+done | LC_ALL=C sort
+sha256sum "$w/query" > "$w/query.sha256"
+rm "$w/query"
+~~~
+
+Live review compared all 44 paths and 59 declared or normalized aliases across 115 exact membership pairs. The 17 `files_storage` hits include `x01/named_lists` through its child category. Both archive operations retain separate ZIP and TAR rows under the same archive category. The category coverage remains 28 capabilities across 31 bindings. `u84` retains its separate class projection, and all 77 pending or detached active rows are outside category discovery. Three count-preserving swaps were rejected in the SQL rows, the Soufflé inputs, and the live Tantivy index. The index control retained the verified source shard. [Stage receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXKgLKJD/receipt.json) · [Live review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXTeRLff/receipt.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-category-discovery-verify-CZu6qG6H/evidence.sha256)
+
+The clean repeat sealed `905cdd6a12d2c443359f25cdd35af57db5683c60f528c6116475124fe763ae46`. Every file outside the new Tantivy index matched byte for byte. Its segment payloads and metadata matched after normalizing the generated segment ID. The C++ language, gap, and harness checks passed. The candidate-bound supported inventory at `48cce604176502dbfa0dcfacd33e8798b386ebda1dd9e64a4770204ad52c8f39` reproduced the prior picker, template, alias, and role joins. No production activation occurred. Proposed next track is independent main-side category readback and protected rollback replay on the exact successor for the H1b exit review. [Sealed candidate](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXKgLKJD/stage/package/manifest.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXyNoWo6/stage/package/manifest.json) · [Supported inventory](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXuRcjpF/snapshot/ledger.sqlite)

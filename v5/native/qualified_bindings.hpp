@@ -19,7 +19,7 @@ J build_qualified_projections(const Path &package, const Path &scratch, const J 
 J review_qualified_projections(const Path &package, const Path &scratch);
 J verify_qualified_bindings(const Path &package, const J &manifest);
 J qualified_category_interface();
-void build_qualified_categories(const Path &package, const J &records);
-void verify_qualified_categories(const Path &package, const J &parent, const J &records);
+void build_qualified_categories(const Path &package, const J &records, bool coverage_exists = false);
+void verify_qualified_categories(const Path &package, const J &parent, const J &records, bool discovery);
 Path stage_qualified_categories(const Path &parent, const std::string &pin);
 } // namespace v5

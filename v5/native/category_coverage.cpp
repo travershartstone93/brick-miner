@@ -1,4 +1,5 @@
 #include "qualified_bindings.hpp"
+#include "category_discovery.hpp"
 #include "database.hpp"
 #include "migration_reports.hpp"
 #include <algorithm>
@@ -103,21 +104,24 @@ J qualified_category_interface() {
                  {"categories", "binding_category"}, {"facets", "binding_facet"}});
 }
 
-void build_qualified_categories(const Path &package, const J &records) {
+void build_qualified_categories(const Path &package, const J &records, bool coverage_exists) {
   if (!fs::exists(package / qualified_coverage_parent))
     fs::copy_file(package / "coverage.json", package / qualified_coverage_parent);
   const auto projection = categories(package, records);
-  Database db(package / "contracts.sqlite");
-  db.script("PRAGMA foreign_keys=ON; BEGIN; " + std::string(category_table) + "; " + facet_table + ";");
-  for (const auto &row : projection.bindings)
-    db.insert("INSERT INTO binding_category VALUES(?,?,?,?,?,?,?,?,?,?)", row);
-  for (const auto &facet : projection.facets)
-    db.insert("INSERT INTO binding_facet VALUES(?,?,?,?)", facet);
-  db.script("COMMIT;");
-  write(package / "coverage.json", projection.coverage);
+  if (!coverage_exists) {
+    Database db(package / "contracts.sqlite");
+    db.script("PRAGMA foreign_keys=ON; BEGIN; " + std::string(category_table) + "; " + facet_table + ";");
+    for (const auto &row : projection.bindings)
+      db.insert("INSERT INTO binding_category VALUES(?,?,?,?,?,?,?,?,?,?)", row);
+    for (const auto &facet : projection.facets)
+      db.insert("INSERT INTO binding_facet VALUES(?,?,?,?)", facet);
+    db.script("COMMIT;");
+    write(package / "coverage.json", projection.coverage);
+  }
+  build_category_discovery(package, projection.bindings, projection.facets);
 }
 
-void verify_qualified_categories(const Path &package, const J &parent, const J &records) {
+void verify_qualified_categories(const Path &package, const J &parent, const J &records, bool discovery) {
   check(parent["files"]["coverage.json"] == digest(package / qualified_coverage_parent),
         "Category projection differs from the pinned compatibility coverage");
   auto expected = categories(package, records);
@@ -133,28 +137,33 @@ void verify_qualified_categories(const Path &package, const J &parent, const J &
             db.query("SELECT * FROM binding_facet ORDER BY view,logical_id,name,value") == expected.facets &&
             db.query("PRAGMA foreign_key_check(binding_facet)").empty(),
         "Exact category or facet projection differs from the admitted contracts");
+  if (discovery)
+    verify_category_discovery(package, expected.bindings, expected.facets);
 }
 
 Path stage_qualified_categories(const Path &parent, const std::string &pin) {
   verify(parent, pin);
   auto manifest = load(parent / "manifest.json");
   check(manifest["interfaces"]["qualified_bindings"] == qualified_binding_interface() &&
-            manifest["interfaces"]["category_coverage"].isNull(),
-        "Category backfill requires a pre-category exact qualified stage");
+            manifest["interfaces"]["category_discovery"].isNull(),
+        "Category backfill requires an exact qualified stage without category discovery");
   const auto work = fresh_run("v5-qualified-category-stage"), stage = work / "stage", package = stage / ".package";
   fs::create_directory(stage);
   fs::copy(parent, package, fs::copy_options::recursive);
   const auto document = load(package / qualified_records);
-  build_qualified_categories(package, document["records"]);
+  build_qualified_categories(package, document["records"], !manifest["interfaces"]["category_coverage"].isNull());
   manifest["interfaces"]["category_coverage"] = qualified_category_interface();
+  manifest["interfaces"]["category_discovery"] = category_discovery_interface();
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);
   const auto candidate_pin = digest(package / "manifest.json");
   verify(package, candidate_pin);
+  const auto discovery = review_category_discovery(package, work);
   write(work / "receipt.json", object({{"schema", "unllm.qualified-category-stage/1"}, {"parent_sha256", pin},
       {"package_sha256", candidate_pin}, {"coverage_sha256", digest(package / "coverage.json")},
       {"contracts_sqlite_sha256", digest(package / "contracts.sqlite")},
+      {"category_discovery", discovery},
       {"production_activation", false}}));
   run({"sync", "-f", work});
   fs::rename(package, stage / "package");
