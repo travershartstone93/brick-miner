@@ -10,7 +10,7 @@ constexpr auto category_table = "CREATE TABLE binding_category(view TEXT NOT NUL
 constexpr auto facet_table = "CREATE TABLE binding_facet(view TEXT NOT NULL, logical_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(view,logical_id,name,value), FOREIGN KEY(view,logical_id) REFERENCES binding_category(view,logical_id))";
 using Rows = std::vector<Strings>;
 struct CategoryProjection {
-  J coverage;
+  J coverage, classes;
   Rows bindings, facets;
 };
 
@@ -94,7 +94,7 @@ CategoryProjection categories(const Path &package, const J &records) {
       {"library_class_providers", classes.size()},
       {"counting", "Distinct canonical row capability IDs by declared primary family. Library classes are counted separately."},
       {"tested_typed_programs_scope", "Inherited compatibility-stage evidence."}});
-  return {coverage, rows, Rows(declared_facets.begin(), declared_facets.end())};
+  return {coverage, class_contracts, rows, Rows(declared_facets.begin(), declared_facets.end())};
 }
 } // namespace
 
@@ -104,11 +104,11 @@ J qualified_category_interface() {
                  {"categories", "binding_category"}, {"facets", "binding_facet"}});
 }
 
-void build_qualified_categories(const Path &package, const J &records, bool coverage_exists) {
+void build_qualified_categories(const Path &package, const J &records) {
   if (!fs::exists(package / qualified_coverage_parent))
     fs::copy_file(package / "coverage.json", package / qualified_coverage_parent);
   const auto projection = categories(package, records);
-  if (!coverage_exists) {
+  {
     Database db(package / "contracts.sqlite");
     db.script("PRAGMA foreign_keys=ON; BEGIN; " + std::string(category_table) + "; " + facet_table + ";");
     for (const auto &row : projection.bindings)
@@ -116,12 +116,12 @@ void build_qualified_categories(const Path &package, const J &records, bool cove
     for (const auto &facet : projection.facets)
       db.insert("INSERT INTO binding_facet VALUES(?,?,?,?)", facet);
     db.script("COMMIT;");
-    write(package / "coverage.json", projection.coverage);
   }
-  build_category_discovery(package, projection.bindings, projection.facets);
+  write(package / "coverage.json", projection.coverage);
+  build_category_discovery(package, projection.bindings, projection.facets, projection.classes);
 }
 
-void verify_qualified_categories(const Path &package, const J &parent, const J &records, bool discovery) {
+void verify_qualified_categories(const Path &package, const J &parent, const J &records, const J &discovery) {
   check(parent["files"]["coverage.json"] == digest(package / qualified_coverage_parent),
         "Category projection differs from the pinned compatibility coverage");
   auto expected = categories(package, records);
@@ -137,23 +137,34 @@ void verify_qualified_categories(const Path &package, const J &parent, const J &
             db.query("SELECT * FROM binding_facet ORDER BY view,logical_id,name,value") == expected.facets &&
             db.query("PRAGMA foreign_key_check(binding_facet)").empty(),
         "Exact category or facet projection differs from the admitted contracts");
-  if (discovery)
-    verify_category_discovery(package, expected.bindings, expected.facets);
+  if (!discovery.isNull())
+    verify_category_discovery(package, expected.bindings, expected.facets, expected.classes,
+                              discovery == category_discovery_interface());
 }
 
 Path stage_qualified_categories(const Path &parent, const std::string &pin) {
   verify(parent, pin);
   auto manifest = load(parent / "manifest.json");
+  const auto previous = manifest["interfaces"]["category_discovery"];
+  const auto discovery_view = category_discovery_interface();
   check(manifest["interfaces"]["qualified_bindings"] == qualified_binding_interface() &&
-            manifest["interfaces"]["category_discovery"].isNull(),
-        "Category backfill requires an exact qualified stage without category discovery");
+            (previous.isNull() || previous == category_discovery_interface(false)),
+        "Category backfill requires an exact qualified stage preceding class discovery");
   const auto work = fresh_run("v5-qualified-category-stage"), stage = work / "stage", package = stage / ".package";
   fs::create_directory(stage);
   fs::copy(parent, package, fs::copy_options::recursive);
   const auto document = load(package / qualified_records);
-  build_qualified_categories(package, document["records"], !manifest["interfaces"]["category_coverage"].isNull());
+  for (const auto *field : {"lexical_pack", "facts", "rules"})
+    fs::remove_all(package / discovery_view[field].asString());
+  const auto database = package / "contracts.sqlite";
+  fs::copy_file(package / qualified_prior_db, database, fs::copy_options::overwrite_existing);
+  auto bindings = array();
+  for (const auto &record : document["records"])
+    bindings.append(record["binding"]);
+  add_exact_binding_table(database, bindings);
+  build_qualified_categories(package, document["records"]);
   manifest["interfaces"]["category_coverage"] = qualified_category_interface();
-  manifest["interfaces"]["category_discovery"] = category_discovery_interface();
+  manifest["interfaces"]["category_discovery"] = discovery_view;
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json", manifest);

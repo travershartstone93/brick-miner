@@ -2664,3 +2664,46 @@ rm "$w/query"
 Live review compared all 44 paths and 59 declared or normalized aliases across 115 exact membership pairs. The 17 `files_storage` hits include `x01/named_lists` through its child category. Both archive operations retain separate ZIP and TAR rows under the same archive category. The category coverage remains 28 capabilities across 31 bindings. `u84` retains its separate class projection, and all 77 pending or detached active rows are outside category discovery. Three count-preserving swaps were rejected in the SQL rows, the Soufflé inputs, and the live Tantivy index. The index control retained the verified source shard. [Stage receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXKgLKJD/receipt.json) · [Live review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXTeRLff/receipt.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-category-discovery-verify-CZu6qG6H/evidence.sha256)
 
 The clean repeat sealed `905cdd6a12d2c443359f25cdd35af57db5683c60f528c6116475124fe763ae46`. Every file outside the new Tantivy index matched byte for byte. Its segment payloads and metadata matched after normalizing the generated segment ID. The C++ language, gap, and harness checks passed. The candidate-bound supported inventory at `48cce604176502dbfa0dcfacd33e8798b386ebda1dd9e64a4770204ad52c8f39` reproduced the prior picker, template, alias, and role joins. No production activation occurred. Proposed next track is independent main-side category readback and protected rollback replay on the exact successor for the H1b exit review. [Sealed candidate](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXKgLKJD/stage/package/manifest.json) · [Clean repeat](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXyNoWo6/stage/package/manifest.json) · [Supported inventory](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXuRcjpF/snapshot/ledger.sqlite)
+
+### H1b category discovery for qualified classes
+
+The shared generator now advertises `unllm.qualified-category-discovery/2`. It uses the admitted `class-contracts.json` to derive class category memberships and verifies the source header and exact contract hash. SQLite's `category_class_identity` exposes provider, C++ type, header, implementation hash, and contract hash. Its `category_class_membership` view resolves ancestors over the same graph as row categories. Soufflé exposes the equivalent `ClassCategoryMembership` and expands aliases in `ClassCategoryAlias`. Tantivy's category pack uses the same category roles and a class document URL of `unllm:category-class:<provider>/<implementation_sha256>/<contract_sha256>`. The version 1 package and row readback are still accepted.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+p="$r/v5-qualified-category-stage-XXA2RjPW/stage/package"
+pin=1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff
+.build/v5-inventory --stage-qualified-categories \
+  "$r/v5-qualified-category-stage-XXKgLKJD/stage/package" \
+  88848f72d5d797f7bd92a0a8a99b0184122832f7e704d28f6d55a3dfc25c0cef
+.build/v5-inventory --stage-qualified-categories \
+  "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6
+.build/v5-inventory --review-staged-bindings "$p" "$pin" \
+  --source-registry "$r/v5-h1b-full-inventory-baseline-JD2n3Ktj/registry.json" \
+  cba301c77a5a51e01b7ba30edcb4c48cc6d4fb16a223dd0fe80209d676bd2d48 \
+  --parent "$r/v5-queue-XXH5XMi9/stage/package"
+
+w=$(mktemp -d "$r/v5-class-category-query-XXXXXXXX")
+ref=${UNLLM_TANTIVY_REFERENCE_DIR:-../unllm-upgrade/search/target/release}
+c++ -std=c++17 v5/fixtures/tantivy-category-query.cpp "$ref/libunllm_search.a" \
+  -ldl -lpthread -lm -o "$w/query"
+pack="$p/packs/qualified-categories"
+sqlite3 -list -separator $'\t' "$p/contracts.sqlite" \
+  "SELECT a.alias,c.* FROM category_class_membership c JOIN category_alias a USING(category) WHERE a.alias='scheduling'"
+../unllm-upgrade/.deps/bin/souffle -F "$p/category-facts" -D "$w" "$p/category-rules.dl"
+awk -F '\t' '$1=="scheduling"' "$w/ClassCategoryAlias.csv"
+"$w/query" "$pack/tantivy" category/application/scheduling scheduling 33 |
+while IFS=$'\t' read -r pid doc; do
+  sqlite3 -list -separator $'\t' "$pack/shard-000.sqlite" \
+    "ATTACH DATABASE '$p/contracts.sqlite' AS contracts; SELECT 'scheduling',t.section,c.* FROM passages t JOIN docs d USING(doc_id) JOIN contracts.category_class_identity c ON d.url='unllm:category-class:'||c.provider||'/'||c.implementation_sha256||'/'||c.contract_sha256 WHERE t.pid=$pid AND t.doc_id=$doc"
+done
+sha256sum "$w/query" > "$w/query.sha256"
+rm "$w/query"
+~~~
+
+All three engines returned four exact class memberships and five alias matches for `u84`. The queue declaration inherits `technical/application_state`. The class also has direct memberships for scheduling and desktop applications. The 115 row memberships remain byte-identical, and 77 pending or detached rows remained excluded. The stage retains 28 distinct row capabilities across 31 row bindings and one separately counted class. Verification refused changed implementation, type, category or alias evidence, a live Tantivy class-to-row substitution with the same passage counts, and an unordered managed-file list.
+
+The generator sorts Tantivy's managed-file inventory before sealing. The clean and incremental builds match after normalizing generated segment IDs alone. The supported legacy inventory joins matched the prior ledger. The language, gap, and harness checks passed. The candidate is staged for review. [Candidate manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXA2RjPW/stage/package/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXV15O6M/stage/package/manifest.json) · [Live review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXOQehUo/receipt.json) · [Candidate-bound ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXM4W9yw/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-class-category-final-1YHpDQoG/evidence.sha256)

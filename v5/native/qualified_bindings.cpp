@@ -382,7 +382,8 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
   const bool categories = !category.isNull();
   const auto &discovery_view = manifest["interfaces"]["category_discovery"];
   const bool discovery = !discovery_view.isNull();
-  check(!discovery || (categories && discovery_view == category_discovery_interface()),
+  check(!discovery || (categories && (discovery_view == category_discovery_interface() ||
+                                      discovery_view == category_discovery_interface(false))),
         "Category discovery requires the versioned qualified coverage interface");
   if (view.isNull()) {
     check(!categories && !files.isMember(qualified_coverage_parent), "Category coverage requires exact qualified bindings");
@@ -454,7 +455,7 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
     check(lines == lines_of(package / facts / name),
           "Qualified binding logical projection differs from its contract: " + name);
   if (categories)
-    verify_qualified_categories(package, parent, entries, discovery);
+    verify_qualified_categories(package, parent, entries, discovery_view);
   return parent;
 }
 } // namespace v5

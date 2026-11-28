@@ -1,0 +1,19 @@
+
+.decl ClassKey(provider:symbol, cpp_type:symbol, header:symbol, implementation:symbol, contract:symbol)
+.input ClassKey
+.decl DirectClassCategory(category:symbol, provider:symbol)
+.input DirectClassCategory
+.decl CategoryAlias(alias:symbol, category:symbol)
+.input CategoryAlias
+
+.decl ClassCategoryMember(category:symbol, provider:symbol)
+ClassCategoryMember(c,p) :- DirectClassCategory(c,p).
+ClassCategoryMember(a,p) :- DirectClassCategory(c,p), CategoryAncestor(c,a).
+
+.decl ClassCategoryMembership(category:symbol, provider:symbol, cpp_type:symbol, header:symbol, implementation:symbol, contract:symbol)
+ClassCategoryMembership(c,p,t,h,i,r) :- ClassCategoryMember(c,p), ClassKey(p,t,h,i,r).
+.output ClassCategoryMembership
+
+.decl ClassCategoryAlias(alias:symbol, category:symbol, provider:symbol, cpp_type:symbol, header:symbol, implementation:symbol, contract:symbol)
+ClassCategoryAlias(n,c,p,t,h,i,r) :- CategoryAlias(n,c), ClassCategoryMembership(c,p,t,h,i,r).
+.output ClassCategoryAlias
