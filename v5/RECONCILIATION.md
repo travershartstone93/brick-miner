@@ -2548,3 +2548,23 @@ w="$r/v5-picker-migration-verify-wu7odxAC"
 ~~~
 
 The ledger accounts for 32 cards, 82 payload files and 64 donor references across 57 distinct donor paths. Independent readback reproduced every new revision and preserved all 32 original card row hashes. Clean and upgraded frozen replays produced the same SQLite digest `dd611b6694994f5422f7d752c187ed69c03a8fd4271d00cb6c969019847df492`. A changed payload, missing provenance document and changed donor file all refused in isolated copies. SQLite integrity, foreign-key and language checks passed. The six prior detached reader receipts remain available. There were zero activations. Proposed next track is main's independent candidate-bound inventory readback before another H1b exit decision. Historic compressed and nonstandard inventory remains outside this check. [Recomputed revisions](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-picker-migration-verify-wu7odxAC/recomputed-revisions.tsv) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-picker-migration-verify-wu7odxAC/evidence.sha256)
+
+### H1b template-package inventory on candidate 6f61746d
+
+The legacy template-package importer binds each schema-version-1 catalog row to its declared upstream repository, revision, archive digest and derivation, plus the verified local template and license paths and digests. The `template_inventory` view exposes exact revisions and pending dispositions. The `template_file` table records asset hashes by occurrence. Frozen replay rechecks the live catalog and all recorded asset pins. Template rendering, dependency and rights review, and construction qualification remain pending for the C++ package. The historical Python template is recorded as archival data outside the verified C++ route. [Successor ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXSHCr0T/snapshot/ledger.sqlite)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6 \
+  --frozen "$r/v5-migration-XXwdrETU/snapshot" \
+  dd611b6694994f5422f7d752c187ed69c03a8fd4271d00cb6c969019847df492 \
+  --picker-library "$r/v5-picker-migration-verify-wu7odxAC/inputs.json" \
+  474db5c1b6f2aa1fe7acd56e1a5f51f89d0594243292ad8433ba1d74ee3f29d5 \
+  --template-packages "$r/v5-template-migration-verify-yn1vvD0o/inputs.json" \
+  616b3e8a18c77766990ae466ba641ca866ca08006e8c3531b45fbe0d3c35227e
+~~~
+
+Two catalogs in the pinned picker ledger account for all three template-package occurrences and eight file references. Independent readback recomputed two distinct exact revisions. Installed and historical `cpp-namespace-file-pair` share one revision covering `header.h.j2`, `source.cpp.j2` and `LICENSE`. Initial and clean imports from the picker ledger and replay from the upgraded frozen snapshot produced SQLite digest `1f0280484b74cf061f84059ec5d6960247af13286503ecdab5ad79f9bd545e0b`. The three source row digests and picker rows matched the previous ledger. A changed template, missing license and changed license were refused in isolated controls. Both package IDs returned zero hits in the candidate's qualified provider, ordinary and opt-in binding, and class lookups. SQLite integrity, foreign-key and C++ language checks passed. No templates were rendered, staged or activated. Main's next track is independent readback for the H1b exit reassessment. Historical formats beyond the frozen unpacked inventory remain unverified. [Summary](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXSHCr0T/snapshot/summary.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-template-migration-verify-yn1vvD0o/evidence.sha256)

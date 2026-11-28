@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "migration_assets.hpp"
 #include "migration_reports.hpp"
 #include "picker_inventory.hpp"
 #include <algorithm>
@@ -62,10 +63,73 @@ PickerInput picker_input(const Path &file, const std::string &pin, const std::st
   return {project_file(volume / "unllm", input["library_path"].asString()), docs};
 }
 
+using TemplateScope = std::map<Path, J>;
+TemplateScope template_input(const Path &file, const std::string &pin, const std::string &candidate_pin) {
+  check_corpus(file);
+  const auto raw = bytes(file);
+  check(sha(raw) == pin, "Template inventory input manifest pin mismatch");
+  const auto input = parse(raw);
+  const auto &catalogs = input["catalogs"];
+  check(input["schema"] == "unllm.template-inventory-input/1" && input["candidate_sha256"] == candidate_pin &&
+            catalogs.isObject() && !catalogs.empty(), "Template inventory input does not belong to the candidate");
+  TemplateScope scope;
+  for (const auto &name : catalogs.getMemberNames()) {
+    check_inventory_relative(name);
+    const auto dir = project_file(volume / "unllm", name);
+    const auto &pins = catalogs[name];
+    check(inventory_hex_pin(pins["catalog_sha256"], 64) && pins["files"].isObject() && !pins["files"].empty(),
+          "Missing template catalog or asset pins: " + name);
+    for (const auto &asset : pins["files"].getMemberNames()) {
+      check_inventory_relative(asset);
+      check(inventory_hex_pin(pins["files"][asset], 64), "Invalid template input asset pin: " + asset);
+    }
+    check(scope.emplace(dir, pins).second, "Repeated template catalog location: " + name);
+  }
+  return scope;
+}
+
+struct TemplateFiles {
+  J origin, templates;
+  std::string license_path, license_pin;
+  std::string identity() const {
+    return compact_hash(object({{"schema", "unllm.template-package-implementation/1"}, {"origin", origin},
+        {"templates", templates}, {"license", object({{"path", license_path}, {"sha256", license_pin}})}}));
+  }
+  std::vector<Strings> rows() const {
+    std::vector<Strings> rows{{"license", license_path, license_pin}};
+    for (const auto &path : templates.getMemberNames())
+      rows.push_back({"template", path, templates[path].asString()});
+    return rows;
+  }
+};
+
+TemplateFiles template_files(const Path &dir, const J &entry) {
+  const auto id = entry["id"].asString();
+  check_inventory_relative(id);
+  check(Path(id).filename() == id && fs::is_directory(fs::symlink_status(dir / id)) &&
+            entry["files"].isArray() && !entry["files"].empty() && entry["license_file"].isString() &&
+            entry["repository"].isString() && !entry["repository"].asString().empty() &&
+            inventory_hex_pin(entry["revision"], 40) && inventory_hex_pin(entry["source_archive_sha256"], 64),
+        "Missing template package directory or declared origin: " + (dir / id).string());
+  auto assets = object();
+  for (const auto &file : entry["files"]) {
+    const auto name = file.asString(), relative = id + "/" + name;
+    check(file.isString() && !assets.isMember(relative), "Invalid or repeated template file for " + id);
+    check_inventory_relative(name);
+    assets[relative] = digest(inventory_asset(dir / id, name, "template asset"));
+  }
+  const auto license = entry["license_file"].asString();
+  check(!assets.isMember(license), "Template and license declare the same path: " + license);
+  return {object({{"repository", entry["repository"]}, {"revision", entry["revision"]},
+                  {"source_archive_sha256", entry["source_archive_sha256"]}, {"derived_from", entry["derived_from"]}}),
+          assets, license, digest(inventory_asset(dir, license, "template license"))};
+}
+
 struct Frozen {
   Path directory;
   std::string pin;
   Database db;
+  bool template_assets;
   static Path checked(const Path &dir, const std::string &pin) {
     check_corpus(dir);
     auto path = project_file(dir, "ledger.sqlite");
@@ -75,6 +139,7 @@ struct Frozen {
   Frozen(const Path &dir, const std::string &hash)
       : directory(dir), pin(hash), db(checked(dir, hash), true) {
     db.script("PRAGMA trusted_schema=OFF; BEGIN");
+    template_assets = !db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='template_file'").empty();
   }
   Locations locations_for(const Path &stage, const Path &base) {
     auto active = db.query("SELECT path,legacy_manifest_sha256 FROM generation "
@@ -163,12 +228,13 @@ struct Snapshot {
   const Path base, pack, out;
   const std::vector<Qualified> qualified;
   Frozen *prior;
+  const TemplateScope &template_scope;
   size_t frozen_headers = 0;
   const J evidence = load(pack / "evidence/integration.json");
   const J registry = load(pack / "sources.json");
   void record(const std::string &file, unsigned ordinal, const Path &dir,
               const std::string &kind, const J &row,
-              const std::string &header, const std::string &picker_implementation = {}) {
+              const std::string &header, const std::string &asset_identity = {}) {
     const auto field = [&](const std::string &name) {
       return row.isObject() && row[name].isString() ? row[name].asString()
                                                     : std::string{};
@@ -176,9 +242,10 @@ struct Snapshot {
     auto id = kind == "class" ? field("brick") : field("id"),
          brick = field("brick");
     const auto bytes = dump(row), row_pin = sha(bytes);
-    const auto version = picker_implementation.empty()
+    const auto version = asset_identity.empty()
         ? sha(dump(array({kind, row_pin, header})))
-        : compact_hash(array({"unllm.picker-card-revision/1", row_pin, picker_implementation}));
+        : compact_hash(array({kind == "template-package" ? "unllm.template-package-revision/1" :
+                                                           "unllm.picker-card-revision/1", row_pin, asset_identity}));
     db.insert("INSERT OR IGNORE INTO revision VALUES(?,?,?,?,?,?,?,?,?,?)",
               {version, kind, id, brick, field("effect"), field("from"),
                field("to"), row_pin, header, bytes});
@@ -186,7 +253,11 @@ struct Snapshot {
     std::string status = "legacy-only pending review", contract,
                 contract_version,
                 reason = "Legacy occurrence has not passed V5 qualification";
-    if (!picker_implementation.empty())
+    if (kind == "template-package")
+      reason = asset_identity.empty() ? "Unsupported template package catalog. Exact asset identity and review pending."
+               : row["language"] == "cpp" ? "Template and license bytes inventoried. Rendering, dependencies, rights scope and independent construction qualification pending."
+                                          : "Historical non-C++ template retained for inventory. Language outside the verified C++ route.";
+    else if (!asset_identity.empty())
       reason = "Picker payload and retained donor files verified. Rendering, dependency and rights scope, "
                "and independent construction qualification pending.";
     if (id.empty()) {
@@ -335,6 +406,14 @@ struct Snapshot {
       issue = e.what();
     }
     auto count = issue.empty() ? rows.size() : 0;
+    const auto scope = template_scope.find(dir);
+    const bool is_template = kind == "template-package" && doc["schema_version"] == 1;
+    if (name == "catalog.json" && scope != template_scope.end())
+      check(is_template && scope->second["catalog_sha256"] == hash,
+            "Template catalog differs from its input pin or supported schema: " + file.string());
+    if (kind == "template-package" && !cached.empty())
+      check(hash == digest(inventory_asset(dir, name, "template catalog")),
+            "Changed frozen template catalog: " + file.string());
     std::string version = "unversioned legacy metadata";
     if (doc.isObject())
       for (const auto *field : {"schema", "schema_version"})
@@ -346,6 +425,7 @@ struct Snapshot {
               {file, dir, hash, kind, std::to_string(count), issue, version});
     check(cached.empty() || observations.size() == count,
           "frozen row count mismatch");
+    std::set<std::string> template_paths, template_ids;
     for (unsigned i = 0; i < count; ++i) {
       std::string header;
       if (!cached.empty()) {
@@ -360,8 +440,34 @@ struct Snapshot {
           ++frozen_headers;
       } else
         header = implementation(dir, rows[i], kind);
-      record(file.string(), i, dir, kind, rows[i], header);
+      if (!is_template) {
+        record(file.string(), i, dir, kind, rows[i], header);
+        continue;
+      }
+      const auto &entry = rows[i];
+      check(entry["id"].isString() && template_ids.insert(entry["id"].asString()).second,
+            "Absent or repeated template ID in " + file.string());
+      const auto assets = template_files(dir, entry);
+      const auto files = assets.rows();
+      const auto ordinal = std::to_string(i), identity = assets.identity();
+      for (const auto &asset : files) {
+        template_paths.insert(asset[1]);
+        if (scope != template_scope.end())
+          check(scope->second["files"][asset[1]] == asset[2],
+                "Changed template " + asset[0] + " or absent asset pin: " + (dir / asset[1]).string());
+      }
+      if (!cached.empty() && prior->template_assets) {
+        check(prior->db.query("SELECT role,relative_path,sha256 FROM template_file WHERE catalog_input=? AND ordinal=? "
+                              "ORDER BY role,relative_path", {file, ordinal}) == files,
+              "Changed frozen template assets for " + entry["id"].asString() + " in " + file.string());
+      }
+      record(file, i, dir, kind, entry, header, identity);
+      db.insert("INSERT INTO template_join VALUES(?,?,?,?)", {file, ordinal, identity, dump(assets.origin, false)});
+      for (const auto &asset : files)
+        db.insert("INSERT INTO template_file VALUES(?,?,?,?,?)", {file, ordinal, asset[0], asset[1], asset[2]});
     }
+    if (name == "catalog.json" && scope != template_scope.end())
+      check(template_paths.size() == scope->second["files"].size(), "Unaccounted pins in template input: " + file.string());
   }
 };
 J count_by(Database &db, const std::string &sql) {
@@ -581,9 +687,10 @@ int main(int argc, char **argv) try {
     return 0;
   }
   check(
-      argc >= 3 && argc <= 9 && (argc - 3) % 3 == 0,
+      argc >= 3 && argc <= 12 && (argc - 3) % 3 == 0,
       "usage: v5-inventory STAGED_PACKAGE EXPECTED_MANIFEST_SHA256 [--frozen "
-      "SNAPSHOT LEDGER_SHA256] [--picker-library MANIFEST SHA256], --replay-usage SNAPSHOT LEDGER_SHA256, "
+      "SNAPSHOT LEDGER_SHA256] [--picker-library MANIFEST SHA256] [--template-packages MANIFEST SHA256], "
+      "--replay-usage SNAPSHOT LEDGER_SHA256, "
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
@@ -623,18 +730,23 @@ int main(int argc, char **argv) try {
   auto ids = verify(pack, argv[2]);
   std::unique_ptr<Frozen> prior;
   PickerInput picker;
-  std::string picker_pin;
+  TemplateScope templates;
+  std::string picker_pin, template_pin;
   for (int i = 3; i < argc; i += 3) {
     const auto flag = std::string_view(argv[i]);
     if (flag == "--frozen") {
       check(!prior, "Repeated frozen inventory option");
       prior = std::make_unique<Frozen>(fs::canonical(argv[i + 1]), argv[i + 2]);
-    } else {
-      check(flag == "--picker-library" && picker.library.empty(), "Unknown or repeated inventory option");
+    } else if (flag == "--picker-library") {
+      check(picker.library.empty(), "Repeated picker inventory option");
       picker_pin = argv[i + 2];
       picker = picker_input(fs::canonical(argv[i + 1]), picker_pin, argv[2]);
       check(under(picker.library, volume / "unllm/boilerplate") || under(picker.library, runs),
             "Picker library lies outside installed or isolated corpus paths");
+    } else {
+      check(flag == "--template-packages" && templates.empty(), "Unknown or repeated inventory option");
+      template_pin = argv[i + 2];
+      templates = template_input(fs::canonical(argv[i + 1]), template_pin, argv[2]);
     }
   }
   auto dir = fresh_run("v5-migration"), out = dir / ".snapshot";
@@ -645,6 +757,8 @@ int main(int argc, char **argv) try {
     dirs.try_emplace(installed_picker);
   if (!picker.library.empty())
     dirs.try_emplace(picker.library);
+  for (const auto &[d, pins] : templates)
+    dirs[d].insert("catalog.json");
   check(dirs.contains(pack / "bundle") && dirs.contains(base),
         "missing selected package or active generation in inventory");
   J summary;
@@ -661,6 +775,10 @@ int main(int argc, char **argv) try {
         PRIMARY KEY(catalog_input,ordinal),FOREIGN KEY(catalog_input,ordinal) REFERENCES occurrence(input,ordinal));
       CREATE TABLE picker_file(catalog_input TEXT,ordinal INTEGER,role TEXT,relative_path TEXT,sha256 TEXT,
         PRIMARY KEY(catalog_input,ordinal,role,relative_path),FOREIGN KEY(catalog_input,ordinal) REFERENCES picker_join(catalog_input,ordinal));
+      CREATE TABLE template_join(catalog_input TEXT,ordinal INTEGER,implementation_sha256 TEXT,origin_json TEXT,
+        PRIMARY KEY(catalog_input,ordinal),FOREIGN KEY(catalog_input,ordinal) REFERENCES occurrence(input,ordinal));
+      CREATE TABLE template_file(catalog_input TEXT,ordinal INTEGER,role TEXT,relative_path TEXT,sha256 TEXT,
+        PRIMARY KEY(catalog_input,ordinal,role,relative_path),FOREIGN KEY(catalog_input,ordinal) REFERENCES template_join(catalog_input,ordinal));
       CREATE INDEX by_version ON occurrence(revision);
       CREATE INDEX by_binding ON revision(kind,id,brick,effect,inport,outport);
       CREATE VIEW inventory AS SELECT g.role,i.generation,i.path,i.bytes_sha256 AS legacy_document_sha256,i.legacy_version,o.*,r.kind,r.id,r.brick,r.effect,r.inport,r.outport,r.header_sha256,
@@ -673,6 +791,10 @@ int main(int argc, char **argv) try {
         i.disposition,i.reason,i.activated,j.*
         FROM picker_join j JOIN inventory i ON i.input=j.catalog_input AND i.ordinal=j.ordinal
         JOIN revision r ON r.key=i.revision;
+      CREATE VIEW template_inventory AS SELECT i.role,i.generation,i.id AS package_id,i.revision,r.row_sha256,
+        i.disposition,i.reason,i.activated,t.*
+        FROM template_join t JOIN inventory i ON i.input=t.catalog_input AND i.ordinal=t.ordinal
+        JOIN revision r ON r.key=i.revision;
     )sql");
     if (load(pack / "manifest.json")["interfaces"].isMember("semantic_ports"))
       for (const auto &p : load(pack / "semantic-ports.json"))
@@ -680,7 +802,7 @@ int main(int argc, char **argv) try {
                   {p["contract_hash"].asString(), p["direction"].asString(),
                    p["role_status"].asString(), p["unit_status"].asString(),
                    p["cardinality_status"].asString(), sha(dump(p))});
-    Snapshot snap{db, base, pack, out, admitted(pack), prior.get()};
+    Snapshot snap{db, base, pack, out, admitted(pack), prior.get(), templates};
     for (const auto &[d, files] : dirs) {
       const bool is_picker = d == installed_picker || d == picker.library ||
                              files.contains("payloads.json") || files.contains("provenance.json");
@@ -695,7 +817,7 @@ int main(int argc, char **argv) try {
       if (prior && d != base && d != pack / "bundle") {
         auto receipt = prior->db.query(
             "SELECT legacy_manifest_sha256 FROM generation WHERE path=?", {d});
-        check(receipt.size() == 1 || (receipt.empty() && is_picker), "missing frozen generation identity");
+        check(receipt.size() == 1 || (receipt.empty() && (is_picker || templates.contains(d))), "missing frozen generation identity");
         if (!receipt.empty())
           manifest_pin = receipt.front()[0];
       } else if (fs::is_regular_file(manifest))
@@ -756,13 +878,20 @@ int main(int argc, char **argv) try {
              {"files_by_role", count_by(db, "SELECT role,COUNT(*) FROM picker_file GROUP BY role")},
              {"dispositions", count_by(db, "SELECT disposition,COUNT(*) FROM picker_inventory GROUP BY disposition")},
              {"input_manifest_sha256", picker_pin.empty() ? J() : J(picker_pin)}})},
+         {"template_package_inventory", object({
+             {"occurrences", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM template_join")[0][0]))},
+             {"exact_revisions", Json::UInt64(std::stoull(db.query("SELECT COUNT(DISTINCT revision) FROM template_inventory")[0][0]))},
+             {"files_by_role", count_by(db, "SELECT role,COUNT(*) FROM template_file GROUP BY role")},
+             {"dispositions", count_by(db, "SELECT disposition,COUNT(*) FROM template_inventory GROUP BY disposition")},
+             {"input_manifest_sha256", template_pin.empty() ? J() : J(template_pin)}})},
          {"scope",
           "Unpacked catalog.json, components.json, providers/library.json and "
           "providers/contracts.json "
           "under the corpus unllm directory and sibling "
           "experiments/boilerplate; sealed V5 evaluation directories and "
           "symlinked trees are excluded. Installed picker catalog, payload and provenance "
-          "documents are joined by card ID with verified payload and retained donor bytes. Raw "
+          "documents are joined by card ID with verified payload and retained donor bytes. "
+          "Supported template package catalogs include exact template and license hashes. Raw "
           "documents frozen by hash. Compressed archives and nonstandard "
           "formats require separate review. Revision identity covers the full "
           "row and resolved header where available. Identical bytes in other "
