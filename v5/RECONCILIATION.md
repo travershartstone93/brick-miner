@@ -2707,3 +2707,24 @@ rm "$w/query"
 All three engines returned four exact class memberships and five alias matches for `u84`. The queue declaration inherits `technical/application_state`. The class also has direct memberships for scheduling and desktop applications. The 115 row memberships remain byte-identical, and 77 pending or detached rows remained excluded. The stage retains 28 distinct row capabilities across 31 row bindings and one separately counted class. Verification refused changed implementation, type, category or alias evidence, a live Tantivy class-to-row substitution with the same passage counts, and an unordered managed-file list.
 
 The generator sorts Tantivy's managed-file inventory before sealing. The clean and incremental builds match after normalizing generated segment IDs alone. The supported legacy inventory joins matched the prior ledger. The language, gap, and harness checks passed. The candidate is staged for review. [Candidate manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXA2RjPW/stage/package/manifest.json) · [Clean replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-qualified-category-stage-XXV15O6M/stage/package/manifest.json) · [Live review](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-staged-binding-preflight-XXOQehUo/receipt.json) · [Candidate-bound ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXM4W9yw/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-class-category-final-1YHpDQoG/evidence.sha256)
+
+### H1b migration ledger for exact opt-in bindings
+
+The inventory importer uses the sealed `qualified_bindings` view after package validation. It resolves the component, binding ID, and both ports to one raw row and checks the full binding identity, header and original contract-file SHA-256. The reviewed-stage occurrence receives the contract's claim statuses and qualification scope. Its `qualification.provenance` records the opt-in view, candidate pin, exact binding identity, record-set pin, and retained contract, qualification manifest, and source registry references. This evidence applies to the occurrence in the reviewed package. The summary exposes its nine exact binding identities in `stage_opt_in_bindings`.
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+inputs="$r/v5-class-category-final-1YHpDQoG"
+.build/v5-inventory "$r/v5-qualified-category-stage-XXA2RjPW/stage/package" \
+  1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff \
+  --frozen "$r/v5-migration-XXM4W9yw/snapshot" \
+  ca94550c26d46ec1718e33696d231b8a0104a1cfd92b2b0f8e7e03c15cf0eeb9 \
+  --picker-library "$inputs/picker.json" 8167a1ab4786903e55c276fa38e91820a3ead2010046eb065380de2e2ed37afa \
+  --template-packages "$inputs/template.json" c4112344a2a513bc3cdfe7e963033c972e0dce738a608d6e8f31dacb3a8f535d \
+  --legacy-formats "$r/v5-supported-legacy-migration-YH5ERKpT/scope.json" \
+  c03aef38d3a3d46215c4c8fbe1d7909561f1a261fdeebe4311997b0f0155f059
+~~~
+
+The ledger matched all 31 rows against main's frozen exact-identity join and `u84` against the typed class projection. Only the nine reviewed-stage opt-in occurrences changed. The 77 excluded raw bindings, all legacy and active dispositions, and the supported picker, template, and ordered-role joins matched the previous ledger. The importer refused a repinned candidate that substituted the TAR contract for the ZIP alias. C++ language and SQLite integrity checks passed. A frozen replay reproduced ledger SHA-256 `f2eea6e36ba7408627bb334c9bd606246e114bac3fec1c5c9e54dee4734a476e`. [Candidate-bound ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXNIWkCy/snapshot/ledger.sqlite) · [Frozen replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXMJI6IB/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-opt-in-ledger-verify-JCpUU3ez/evidence.sha256)

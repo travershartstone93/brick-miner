@@ -249,9 +249,13 @@ std::string implementation(const Path &dir, const J &row,
 }
 struct Qualified {
   J binding, contract;
+  std::string contract_hash;
+  J provenance;
 };
-std::vector<Qualified> admitted(const Path &pack) {
-  auto rows = load(pack / "bundle/providers/contracts.json")["providers"];
+std::vector<Qualified> admitted(const Path &pack, const std::string &pin) {
+  const auto bundle = pack / "bundle";
+  const auto rows = load(bundle / "providers/contracts.json")["providers"];
+  const auto manifest = load(pack / "manifest.json");
   std::vector<Qualified> entries;
   for (const auto &c : load(pack / "contracts.json")) {
     auto iface = c["interface"];
@@ -259,14 +263,53 @@ std::vector<Qualified> admitted(const Path &pack) {
                                       c["provider_id"].asString(),
                                       iface["structural_input"].asString(),
                                       iface["structural_output"].asString()),
-                       c});
+                       c, sha(dump(c)), {}});
   }
-  if (load(pack / "manifest.json")["interfaces"].isMember("library_class")) {
-    auto lib = load(pack / "bundle/providers/library.json");
+  if (manifest["interfaces"].isMember("library_class")) {
+    auto lib = load(bundle / "providers/library.json");
     for (const auto &c : load(pack / "class-contracts.json"))
       for (const auto &cl : lib["classes"])
         if (cl["brick"] == c["provider_id"])
-          entries.push_back({cl, c});
+          entries.push_back({cl, c, sha(dump(c)), {}});
+  }
+  // verify() has already checked the sealed opt-in view and its source evidence.
+  // Join its exact key to the raw occurrence instead of selecting by effect.
+  const auto &view = manifest["interfaces"]["qualified_bindings"];
+  if (!view.isNull()) {
+    const auto records_path = view["records"].asString();
+    const auto payload = bytes(project_file(pack, records_path));
+    const auto records_hash = sha(payload);
+    check(manifest["files"][records_path] == records_hash,
+          "Opt-in records changed during ledger import");
+    const auto records = parse(payload)["records"];
+    for (const auto &entry : records) {
+      const auto &binding = entry["binding"], &key = binding["key"];
+      const auto name = key["binding_id"].asString();
+      const auto matches = [&](const J &row) {
+        return row["brick"] == key["component_id"] && row["id"] == key["binding_id"] &&
+               row["from"] == key["from"] && row["to"] == key["to"];
+      };
+      const auto raw = std::find_if(rows.begin(), rows.end(), matches);
+      check(raw != rows.end() && std::count_if(rows.begin(), rows.end(), matches) == 1,
+            "Opt-in ledger binding has no unique raw row: " + name);
+      const auto contract_bytes = bytes(project_file(pack, entry["contract"].asString()));
+      const auto contract_hash = sha(contract_bytes);
+      const auto contract = parse(contract_bytes);
+      auto exact = file_binding_identity(*raw, bundle);
+      exact["contract_sha256"] = contract_hash;
+      exact["qualification"] = contract["qualification"]["level"];
+      check(exact == binding &&
+                contract["source"]["implementation_sha256"] == exact["header_sha256"],
+            "Opt-in ledger binding, header or contract digest differs: " + name);
+      auto provenance = entry;
+      provenance["schema"] = "unllm.migration-opt-in-provenance/1";
+      provenance["view"] = "opt-in";
+      provenance["package_sha256"] = pin;
+      provenance["records"] = records_path;
+      provenance["records_sha256"] = records_hash;
+      provenance["source_registry_sha256"] = contract["source"]["source_registry_sha256"];
+      entries.push_back({*raw, contract, contract_hash, std::move(provenance)});
+    }
   }
   return entries;
 }
@@ -323,7 +366,8 @@ struct Snapshot {
       if (dir == pack / "bundle" || dir == base)
         for (const auto &q : qualified) {
           const auto &c = q.contract;
-          if (q.binding != row ||
+          const bool opt_in = !q.provenance.isNull();
+          if ((opt_in && dir != pack / "bundle") || q.binding != row ||
               header != c["source"]["implementation_sha256"].asString())
             continue;
           // Baseline receipts and unchanged dependency members are required to
@@ -353,12 +397,16 @@ struct Snapshot {
           }
           check(contract.empty(),
                 "multiple staged proofs for one legacy binding");
-          contract = sha(dump(c));
+          contract = q.contract_hash;
           contract_version = c["schema"].asString();
           status = "qualified in isolated stage";
           reason = "Independent and emitted-program evidence for this binding "
                    "in pinned review package";
           proof = c["qualification"];
+          if (opt_in) {
+            reason = "Exact opt-in qualification for this binding in pinned review package";
+            proof["provenance"] = q.provenance;
+          }
           for (const auto &k : c["claims"].getMemberNames())
             claims[k] = c["claims"][k]["status"];
         }
@@ -868,6 +916,12 @@ int main(int argc, char **argv) try {
       "or --qualify-uri-reader STAGED_PACKAGE EXPECTED_MANIFEST_SHA256");
   auto pack = fs::canonical(argv[1]), base = verified_base();
   auto ids = verify(pack, argv[2]);
+  auto qualified = admitted(pack, argv[2]);
+  auto opt_in = array();
+  for (const auto &entry : qualified)
+    if (!entry.provenance.isNull())
+      opt_in.append(entry.provenance["binding"]);
+  check(qualified.size() == ids.size() + opt_in.size(), "Incomplete verified admissions");
   std::unique_ptr<Frozen> prior;
   PickerInput picker;
   TemplateScope templates;
@@ -961,7 +1015,7 @@ int main(int argc, char **argv) try {
                   {p["contract_hash"].asString(), p["direction"].asString(),
                    p["role_status"].asString(), p["unit_status"].asString(),
                    p["cardinality_status"].asString(), sha(dump(p))});
-    Snapshot snap{db, base, pack, out, admitted(pack), prior.get(), templates};
+    Snapshot snap{db, base, pack, out, std::move(qualified), prior.get(), templates};
     for (const auto &[d, files] : dirs) {
       const auto extra = legacy.find(d);
       const bool is_picker = extra == legacy.end() && (d == installed_picker || d == picker.library ||
@@ -1018,7 +1072,7 @@ int main(int argc, char **argv) try {
             "legacy document round trip failed");
     check(db.query("SELECT COUNT(*) FROM inventory WHERE role='reviewed stage "
                    "input' AND contract_hash!=''")[0][0] ==
-              std::to_string(ids.size()),
+              std::to_string(snap.qualified.size()),
           "incomplete staged qualifications");
     db.script("COMMIT");
     summary = object(
@@ -1085,6 +1139,8 @@ int main(int argc, char **argv) try {
           "formats require separate review. Revision identity covers the full "
           "row and resolved header where available. Identical bytes in other "
           "directories carry no qualification automatically."}});
+    if (!opt_in.empty())
+      summary["stage_opt_in_bindings"] = opt_in;
     if (prior)
       summary["frozen_inputs"] = object(
           {{"snapshot", prior->directory.string()},
