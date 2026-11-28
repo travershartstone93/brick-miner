@@ -2728,3 +2728,23 @@ inputs="$r/v5-class-category-final-1YHpDQoG"
 ~~~
 
 The ledger matched all 31 rows against main's frozen exact-identity join and `u84` against the typed class projection. Only the nine reviewed-stage opt-in occurrences changed. The 77 excluded raw bindings, all legacy and active dispositions, and the supported picker, template, and ordered-role joins matched the previous ledger. The importer refused a repinned candidate that substituted the TAR contract for the ZIP alias. C++ language and SQLite integrity checks passed. A frozen replay reproduced ledger SHA-256 `f2eea6e36ba7408627bb334c9bd606246e114bac3fec1c5c9e54dee4734a476e`. [Candidate-bound ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXNIWkCy/snapshot/ledger.sqlite) · [Frozen replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXMJI6IB/snapshot/ledger.sqlite) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-opt-in-ledger-verify-JCpUU3ez/evidence.sha256)
+
+### H1b shared enrichment for the ordinary XXH32 pilot
+
+The standard queue uses `unllm.pilot-api-qualification/2` for the two reviewed public APIs. The worker joins standalone evidence to the exact planner binding and header before ordinary checks on that binding. Before staging, the shared enrichment gate checks source identity, direct evidence, ordinary results, exact removal, and the queue's compiled-program receipts. It derives the contract fingerprint from observed direct and ordinary outcomes. The probe profiles retain their own checks. The XXH32 profile checks both passes of the frozen client, the wrong-seed and NUL-truncation controls, the signed runtime, and the seven ordinary fixture results. Older sealed manifests replay through their original verification paths.
+
+~~~sh
+make .build/v5-miner check-language
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+.build/v5-miner pilot
+make check-v5-queue
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-miner verify "$r/v5-queue-XX0fkQBq/stage/package" \
+  1a1b95566d7e3f87bf52fb6cdb7017cfe9e6dba2cb18c96d1e3a8873b2c81c55
+~~~
+
+The queue reproduced the historical `line_xxh32` adapter bytes and admitted both API bindings through the shared gate. The XXH32 contract fingerprint uses the original oracle pin and observations digest `30d921980fb6c337275e3fa456911390aa6a7c87f8b96772a7ea406553693c1a`. Live Tantivy returned `line_xxh32` for `checksum`. SQLite resolved its exact seed-zero output role and Soufflé confirmed the tested strings-to-integers transform. The baseline and exact-removal arms produced no complete program. [Candidate manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XX0fkQBq/stage/package/manifest.json) · [Direct results](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XX0fkQBq/test-xxhash/standalone.json) · [Ordinary results](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XX0fkQBq/integration/integration.json)
+
+The recovery regression removes only `line_xxh32.shared_direct` from a disposable copy of the committed materials and repins the checkpoint. The normal queue accepts the checkpoint envelope, then refuses the binding at integration with “Missing or inconsistent shared API direct evidence.” The stage job has zero attempts. The regression recorded and released the nine programs compiled for earlier bindings in that attempted integration. The full queue regression passed. Its successful repeat reproduced both API contracts, semantic ports, ordinary receipts, and the executable bundle pin. Verification also passed on the historical XXH32 stage, the original shared reverse stage, and isolated candidate `1822836c`. [Withheld evidence receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recovery-XXHDvfA5/missing-api-evidence.json) · [Queue regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recovery-XXHDvfA5/recovery.json)
+
+Authoring covered the common evidence checks, queue wiring, XXH32 receipt and regression control. The existing adapter, source registry, client and oracle required zero edits. Human time was unmeasured. The full pilot took 132.14 seconds wall time. XXH32 extraction and direct testing took 1.28 combined worker wall seconds. The queue used cached sources and downloaded zero bytes. One known API gained shared qualification coverage, with zero new distinct capabilities or production activations. [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-api-gate-verify-DYv6EGsU/evidence.sha256)

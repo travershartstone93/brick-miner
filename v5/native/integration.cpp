@@ -151,6 +151,7 @@ void integrate(const Path &extracted, const Path &dest) {
   auto draft = dest / ".bundle";
   write_tree(draft, stage);
   auto requirements = load(v5_root() / "fixtures/requirements.json");
+  const auto standalone = load(extracted.parent_path() / "standalone/standalone.json");
   auto sequence_cases = load(v5_root() / "fixtures/sequence-probes.json");
   for (const auto &key : sequence_keys)
     requirements[key] = sequence_requirements(sequence_cases, key);
@@ -189,10 +190,13 @@ void integrate(const Path &extracted, const Path &dest) {
       result["argument_controls"] =
           prefix_argument_controls(draft, dest / key / "arguments");
     } else {
+      const auto api_join = reviewed_pilot_api(registry[t["source_id"].asString()])
+          ? pilot_api_join(draft, row, standalone[key]) : J{};
       report[key] = trial(requirements[key], dest / key);
+      if (!api_join.isNull())
+        report[key]["shared_api"] = api_join;
       if (key == api)
-        report[key]["sequence"] = integrate_pilot_api(
-            dest, draft, row, load(extracted.parent_path() / "standalone/standalone.json")[key]);
+        report[key]["sequence"] = integrate_pilot_api(dest, draft, row, standalone[key]);
     }
   }
   write(dest / "integration.json", report);

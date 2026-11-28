@@ -218,6 +218,8 @@ J direct_sequence(const Path &exe, const Path &client, const Path &header,
                  {"binary_sha256", digest(exe)}, {"fresh_processes", processes}});
 }
 
+} // namespace
+
 void check_api_input(const J &src, const J &inputs, const J &extraction,
                      const J &rule, const J &implementation) {
   const auto id = src["id"].asString();
@@ -237,6 +239,7 @@ void check_api_input(const J &src, const J &inputs, const J &extraction,
         "Acquisition symbol is outside source approval");
 }
 
+namespace {
 J batch_ordinary(const Path &out, const Path &bundle, const J &row,
                  const J &cases, bool acquired) {
   const auto id = row["id"].asString();
@@ -420,7 +423,7 @@ J integrate_pilot_api(const Path &out, const Path &bundle, const J &row,
   return results;
 }
 
-J apply_pilot_api_evidence(J contract, const Path &package, const J &row) {
+J apply_legacy_pilot_api_evidence(J contract, const Path &package, const J &row) {
   const auto evidence = package / "evidence";
   const auto registry = load(package / "sources.json");
   const auto profile = registry["qualification_batches"][api_profile_id];

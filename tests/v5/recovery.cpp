@@ -25,6 +25,57 @@ void negative(const Strings &cmd, const std::string &expected,
         "expected rejection containing " + expected + ", saw " + result.out +
             result.err);
 }
+J missing_api_evidence(const Path &queue, const Path &evidence) {
+  const auto withheld = fresh_run("v5-missing-api-evidence");
+  for (const auto &entry : fs::directory_iterator(queue)) {
+    auto name = entry.path().filename();
+    if (name != "integration" && name != "stage" && name != "attempts")
+      fs::copy(entry.path(), withheld / name, fs::copy_options::recursive);
+  }
+  fs::create_directory(withheld / "attempts");
+  const auto materials = withheld / "materials", receipt = materials / "checkpoint.json";
+  const auto path = materials / "standalone/standalone.json";
+  auto observations = load(path);
+  check(observations["line_xxh32"].isMember("shared_direct"), "Missing positive XXH32 trial");
+  const auto original = digest(path);
+  observations["line_xxh32"].removeMember("shared_direct");
+  write(path, observations);
+  auto checkpoint = load(receipt);
+  auto hashes = tree_hashes(materials);
+  hashes.removeMember("checkpoint.json");
+  checkpoint["tree_sha256"] = sha(dump(hashes));
+  Json::UInt64 payload = 0;
+  for (const auto &member : hashes.getMemberNames())
+    payload += fs::file_size(materials / member);
+  checkpoint["payload_bytes"] = payload;
+  write(receipt, checkpoint);
+  {
+    Database db(withheld / "queue.sqlite");
+    db.script("BEGIN; DELETE FROM attempt WHERE job IN ('integration','stage');"
+              "UPDATE job SET state='ready',attempts=0,receipt='' WHERE name IN ('integration','stage');");
+    db.insert("UPDATE job SET receipt=? WHERE name='materials'", {digest(receipt)});
+    db.script("COMMIT");
+  }
+  negative({tool(), "resume", withheld},
+           "Missing or inconsistent shared API direct evidence: line_xxh32", {.seconds = 180});
+  Database db(withheld / "queue.sqlite", true);
+  const auto states = db.query("SELECT name,state FROM job WHERE name IN ('integration','stage') ORDER BY name");
+  const auto failure = db.query("SELECT outcome,detail FROM attempt WHERE job='integration' AND n=1");
+  check(states == std::vector<Strings>{{"integration", "failed"}, {"stage", "ready"}} &&
+            failure.size() == 1 && failure[0][0] == "qualification failure" &&
+            !fs::exists(withheld / "stage") && !fs::exists(withheld / "attempts/stage.1"),
+        "Incomplete API evidence reached staging");
+  const auto scratch = withheld / "attempts/integration.1/.test-programs";
+  const auto result = object({{"queue", withheld.string()}, {"removed", "line_xxh32.shared_direct"},
+      {"original_standalone_sha256", original}, {"changed_standalone_sha256", digest(path)},
+      {"materials_checkpoint_sha256", digest(receipt)}, {"failed_job", "integration"},
+      {"failure", failure[0][1]}, {"stage_attempted", false},
+      {"released_program_sha256", fs::exists(scratch) ? tree_hashes(scratch) : object()}});
+  write(evidence / "missing-api-evidence.json", result);
+  if (fs::exists(scratch))
+    fs::remove_all(scratch);
+  return result;
+}
 void stop_worker(const Path &q, unsigned attempt, bool concurrency) {
   auto child = fork();
   check(child >= 0, "cannot spawn recovery-test client");
@@ -331,6 +382,19 @@ int main() try {
       {"mutant_rejected", true}, {"rehash_control_rejected", true},
       {"raw_file_cases", integrated_api["staged"]["probes"].size()},
       {"json_file_cases", integrated_api["sequence"]["staged"]["cases"].size()}});
+  const auto hash_direct = load(pack / "evidence/standalone.json")["line_xxh32"]["shared_direct"];
+  const auto hash_ordinary = load(pack / "evidence/integration.json")["line_xxh32"];
+  const auto hash_programs = load(q / "test-xxhash/tested-programs.json");
+  check(load(pack / "manifest.json")["interfaces"]["shared_api_qualification"] == shared_pilot_api &&
+            integrated_api["shared_api"]["schema"] == shared_pilot_api &&
+            hash_ordinary["shared_api"]["schema"] == shared_pilot_api &&
+            hash_direct["observed"] == array({0, 0}) &&
+            hash_direct["binary_sha256"] == hash_programs["program_sha256"]["client"] &&
+            hash_ordinary["staged"]["probes"].size() == 7 &&
+            hash_programs["input_checkpoints"]["inventory"] == digest(q / "inventory/checkpoint.json") &&
+            pins["tantivy"]["checksum"] == "line_xxh32",
+        "XXH32 missed the ordinary shared qualification route");
+  report["missing_api_evidence"] = missing_api_evidence(q, evidence);
   for (const auto &contract : contract_rows) {
     if (contract["capability_id"] != "prefixed_lines")
       continue;

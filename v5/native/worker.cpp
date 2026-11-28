@@ -126,7 +126,7 @@ std::vector<Job> pilot_jobs(const J &registry) {
       jobs.push_back(
           {"extract-" + unit, id, route, stream, score, {"inventory"}});
       Strings test_inputs{"extract-" + unit};
-      if (unit == "api")
+      if (route == "api")
         test_inputs.push_back("inventory");
       jobs.push_back(
           {"test-" + unit, id, route, stream, score, test_inputs});
@@ -240,7 +240,7 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
   else if (name == "extract-xxhash")
     extract_xxhash(out);
   else if (name == "test-xxhash")
-    qualify_xxhash(work / "extract-xxhash", out);
+    qualify_xxhash(work, out);
   else if (name == "extract-latch")
     extract_latch(out);
   else if (name == "test-latch")

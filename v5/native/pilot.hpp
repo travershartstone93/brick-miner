@@ -44,7 +44,7 @@ J retained_source(const Path &dest, const std::string &id,
                   const std::string &notice);
 void extract_fifo(const Path &dest);
 void extract_xxhash(const Path &dest);
-void qualify_xxhash(const Path &extracted, const Path &dest);
+void qualify_xxhash(const Path &work, const Path &out);
 void check_xxhash_witness(const Path &package, const J &port, const J &contract,
                           const J &binding);
 void extract_measures(const Path &dest);
@@ -63,6 +63,14 @@ void qualify_pilot_api(const Path &work, const Path &out);
 J integrate_pilot_api(const Path &out, const Path &bundle, const J &row,
                       const J &direct);
 J apply_pilot_api_evidence(J contract, const Path &package, const J &row);
+J apply_legacy_pilot_api_evidence(J contract, const Path &package, const J &row);
+void check_api_input(const J &src, const J &inputs, const J &extraction,
+                     const J &rule, const J &implementation);
+void check_xxhash_pilot_evidence(const Path &package, const J &source, const J &direct,
+                               const J &standalone, const J &integration);
+J pilot_api_join(const Path &bundle, const J &row, const J &standalone);
+bool reviewed_pilot_api(const J &source);
+inline constexpr auto shared_pilot_api = "unllm.pilot-api-qualification/2";
 void integrate(const Path &extract, const Path &dest);
 void assemble(const Path &work, const Path &dest);
 void validate(const J &c, const J &schema);

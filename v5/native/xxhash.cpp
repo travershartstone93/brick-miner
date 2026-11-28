@@ -46,7 +46,10 @@ void extract_xxhash(const Path &out) {
   fs::copy_file("/usr/share/licenses/xxhash/LICENSE",
                 out / "notices/xxhash-LICENSE");
   write(out / "xxhash-source.json",
-        object({{"source_id", "xxhash"},
+        object({{"schema", "unllm.api-extraction/1"},
+                {"source", "xxhash"}, {"symbol", found["symbol"]},
+                {"implementation_sha256", sha(adapter)},
+                {"source_id", "xxhash"},
                 {"revision", source["revision"]},
                 {"archive_sha256", source["sha256"]},
                 {"members", source["files"]},
@@ -57,7 +60,9 @@ void extract_xxhash(const Path &out) {
                 {"flags", string_array(flags({"libxxhash"}))}}));
 }
 
-void qualify_xxhash(const Path &extracted, const Path &out) {
+void qualify_xxhash(const Path &work, const Path &out) {
+  const auto extracted = work / "extract-xxhash";
+  const auto inventory = work / "inventory/inputs.json", extraction = extracted / "xxhash-source.json";
   const auto source = sources()["xxhash"];
   check(
       digest(xxhash_client()) == source["tests"]["client_sha256"].asString() &&
@@ -67,6 +72,8 @@ void qualify_xxhash(const Path &extracted, const Path &out) {
       load(v5_root() / "fixtures/requirements.json")[capability],
       load(xxhash_tasks())[capability]);
   auto original = bytes(extracted / (capability + ".hpp"));
+  check_api_input(source, load(inventory), load(extraction),
+                  object({{"symbol", "XXH32"}}), sha(original));
   auto compile = [&](const Path &header) {
     auto exe = probe_program(header.parent_path() / "client");
     Strings args = {"g++-15",
@@ -103,8 +110,12 @@ void qualify_xxhash(const Path &extracted, const Path &out) {
         "unexpected runtime xxHash library");
   RunOptions options{.seconds = 8, .probe_limits = true};
   auto argv = sandbox(exe);
-  run(argv, options);
-  run(argv, options);
+  auto observed = array();
+  for (unsigned repeat = 0; repeat != 2; ++repeat) {
+    const auto result = execute(argv, options);
+    check(result.status == 0, "Frozen XXH32 client failed: " + result.err);
+    observed.append(result.status);
+  }
   auto binary = digest(exe);
   J rejected = array();
   for (const auto &[wrong, reason] : std::map<std::string, std::string>{
@@ -119,6 +130,12 @@ void qualify_xxhash(const Path &extracted, const Path &out) {
           "XXH32 mutant escaped: " + reason);
     rejected.append(reason);
   }
+  const auto direct = object({
+      {"schema", "unllm.pilot-api-direct/1"}, {"callable", "brick_miner::line_xxh32"},
+      {"implementation_sha256", sha(original)}, {"inventory_sha256", digest(inventory)},
+      {"extraction_sha256", digest(extraction)}, {"client_sha256", digest(xxhash_client())},
+      {"probe_sha256", digest(xxhash_tasks())}, {"binary_sha256", binary},
+      {"fresh_processes", 2}, {"observed", observed}, {"expected", array({0, 0})}});
   write(out / "standalone.json",
         object({{capability,
                  object({{"outcome",
@@ -128,7 +145,34 @@ void qualify_xxhash(const Path &extracted, const Path &out) {
                          {"original_tasks_sha256", digest(xxhash_tasks())},
                          {"binary_sha256", binary},
                          {"runtime_library_sha256", digest(resolved)},
-                         {"mutants_rejected", rejected}})}}));
+                         {"mutants_rejected", rejected}, {"shared_direct", direct}})}}));
+}
+
+void check_xxhash_pilot_evidence(const Path &package, const J &source, const J &direct,
+                               const J &standalone, const J &integration) {
+  const auto evidence = package / "evidence";
+  const auto source_file = evidence / "xxhash-source.json", oracle = evidence / "xxhash-tasks.json";
+  const auto extraction = load(source_file);
+  check_api_input(source, load(evidence / "inputs.json"), extraction,
+                  object({{"symbol", "XXH32"}}), direct["implementation_sha256"]);
+  const auto task = load(oracle)[capability];
+  check_original_oracle(load(evidence / "requirements.json")[capability], task);
+  auto expected = array();
+  for (const auto &test : task["cases"])
+    if (test.isMember("output"))
+      expected.append(compact_hash(test["output"]));
+    else
+      expected.append(test["error"] == "missing" ? J("missing-input") : test["error"]);
+  check(direct["schema"] == "unllm.pilot-api-direct/1" &&
+            direct["observed"] == array({0, 0}) && direct["binary_sha256"] == standalone["binary_sha256"] &&
+            direct["extraction_sha256"] == digest(source_file) &&
+            direct["probe_sha256"] == digest(oracle) && direct["probe_sha256"] == source["tests"]["oracle_sha256"] &&
+            direct["client_sha256"] == digest(evidence / "xxhash-client.cpp") &&
+            direct["client_sha256"] == source["tests"]["client_sha256"] &&
+            standalone["runtime_library_sha256"] == source["files"]["/usr/lib/libxxhash.so.0.8.4"] &&
+            standalone["mutants_rejected"] == array({"wrong seed", "truncated embedded NUL"}) &&
+            integration["staged"]["probes"] == expected,
+        "XXH32 shared qualification differs from its frozen client, oracle or signed runtime");
 }
 
 void check_xxhash_witness(const Path &package, const J &port, const J &c,

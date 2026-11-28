@@ -93,7 +93,7 @@ J contract(const J &a, const Path &work, const J &registry, const J &bindings) {
        end = "evidence/integration.json#" + key;
   auto standalone = load(work / "materials/standalone/standalone.json")[key];
   auto integration = load(work / "integration/integration.json")[key];
-  check(!row.isNull() && (key == api || !standalone["outcome"].asString().empty()) &&
+  check(!row.isNull() && (reviewed_pilot_api(src) || !standalone["outcome"].asString().empty()) &&
             integration["staged"]["result"] == "passed",
         "missing qualification for " + key);
   auto facets = a["facets"];
@@ -498,6 +498,8 @@ void assemble(const Path &work, const Path &dest) {
                 {"checkpoints", checkpoints},
                 {"human_time", "not measured for this replay"}}));
   fs::copy_file(work / "extract-api/api.json", e / "api.json");
+  for (const auto *phase : {"test-api", "test-xxhash", "integration"})
+    fs::copy_file(work / phase / "tested-programs.json", e / (std::string(phase) + "-programs.json"));
   for (auto [stage, f] : std::vector<std::pair<std::string, std::string>>{
            {"inventory", "inputs.json"},
            {"extract", "extraction.json"},
@@ -549,7 +551,7 @@ void assemble(const Path &work, const Path &dest) {
         bindings["providers"], c["capability_id"].asString(),
         c["provider_id"].asString(), iface["structural_input"].asString(),
         iface["structural_output"].asString());
-    if (c["capability_id"] == api)
+    if (reviewed_pilot_api(registry[a["source_id"].asString()]))
       c = apply_pilot_api_evidence(c, package, binding);
     validate(c, schema);
     contracts.append(c);
@@ -615,7 +617,7 @@ void assemble(const Path &work, const Path &dest) {
                         object({{"version", "unllm.semantic-ports/1"},
                                 {"contracts", "semantic-ports.json"},
                                 {"vocabulary", "semantic-vocabulary.json"}})},
-                       {"shared_api_qualification", "unllm.sequence-direct/1"},
+                       {"shared_api_qualification", shared_pilot_api},
                        {"library_class",
                         object({{"version", "unllm.library-class/1"},
                                 {"contracts", "class-contracts.json"},
@@ -631,7 +633,7 @@ void assemble(const Path &work, const Path &dest) {
 J verify(const Path &package, const std::string &expected) {
   check(digest(package / "manifest.json") == expected,
         "handoff manifest digest mismatch");
-  auto m = load(package / "manifest.json");
+  const auto m = load(package / "manifest.json");
   check(m["schema"] == "unllm.staged-acquisition/1", "unknown package schema");
   auto actual = tree_hashes(package);
   actual.removeMember("manifest.json");
@@ -641,6 +643,12 @@ J verify(const Path &package, const std::string &expected) {
         "bundle digest mismatch");
   auto schema = load(package / "contract.schema.json"),
        contracts = load(package / "contracts.json"), ids = array();
+  const auto &api_interface = m["interfaces"]["shared_api_qualification"];
+  const auto registry = load(package / "sources.json")["sources"];
+  check((api_interface.isNull() || api_interface == "unllm.sequence-direct/1" ||
+             api_interface == shared_pilot_api) &&
+            (api_interface == shared_pilot_api || !m["files"].isMember("evidence/test-xxhash-programs.json")),
+        "Unknown or missing shared pilot API interface");
   verify_retained_import(package, verify_qualified_bindings(package, m), contracts);
   Database db(package / "contracts.sqlite", true);
   const auto bindings =
@@ -670,12 +678,17 @@ J verify(const Path &package, const std::string &expected) {
       check_sequence_evidence(package, c, binding);
     if (c["capability_id"] == "prefixed_lines")
       check_prefix_evidence(package, c, binding);
-    if (c["capability_id"] == api) {
-      const auto view = m["interfaces"]["shared_api_qualification"];
+    if (api_interface == shared_pilot_api) {
+      const auto source = std::find_if(registry.begin(), registry.end(),
+          [&](const J &entry) { return entry["id"] == c["source"]["id"]; });
+      if (source != registry.end() && reviewed_pilot_api(*source))
+        check(apply_pilot_api_evidence(c, package, binding) == c,
+              "Package API contract differs from shared qualification");
+    } else if (c["capability_id"] == api) {
       const auto direct = load(package / "evidence/standalone.json")[api];
-      if (!view.isNull() || direct.isMember("profile"))
-        check(view == "unllm.sequence-direct/1" &&
-                  apply_pilot_api_evidence(c, package, binding) == c,
+      if (!api_interface.isNull() || direct.isMember("profile"))
+        check(api_interface == "unllm.sequence-direct/1" &&
+                  apply_legacy_pilot_api_evidence(c, package, binding) == c,
               "Package API contract differs from shared qualification");
     }
     ids.append(c["capability_id"]);
