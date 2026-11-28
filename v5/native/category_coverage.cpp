@@ -10,7 +10,7 @@ constexpr auto category_table = "CREATE TABLE binding_category(view TEXT NOT NUL
 constexpr auto facet_table = "CREATE TABLE binding_facet(view TEXT NOT NULL, logical_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(view,logical_id,name,value), FOREIGN KEY(view,logical_id) REFERENCES binding_category(view,logical_id))";
 using Rows = std::vector<Strings>;
 struct CategoryProjection {
-  J coverage, classes;
+  J coverage, compatibility, classes;
   Rows bindings, facets;
 };
 
@@ -71,13 +71,6 @@ CategoryProjection categories(const Path &package, const J &records) {
     binding["qualification"] = contract["qualification"]["level"];
     add("compatibility", binding, contract);
   }
-  for (const auto &entry : records) {
-    const auto file = project_file(package, entry["contract"].asString());
-    const auto &binding = entry["binding"];
-    const auto content = bytes(file);
-    check(binding["contract_sha256"] == sha(content), "Opt-in category contract digest differs");
-    add("opt-in", binding, parse(content));
-  }
   auto classes = array();
   const auto class_file = package / "class-contracts.json";
   const auto class_contracts = fs::is_regular_file(class_file) ? load(class_file) : array();
@@ -88,20 +81,33 @@ CategoryProjection categories(const Path &package, const J &records) {
     classes.append(contract["provider_id"]);
   }
   coverage["retained_class_providers"] = classes;
+  auto compatibility = coverage;
+  compatibility["scope"] = "Current compatibility family membership derived from admitted contracts. "
+                           "Development evidence and test counts retain their historical scope.";
+  for (const auto &entry : records) {
+    const auto file = project_file(package, entry["contract"].asString());
+    const auto &binding = entry["binding"];
+    const auto content = bytes(file);
+    check(binding["contract_sha256"] == sha(content), "Opt-in category contract digest differs");
+    add("opt-in", binding, parse(content));
+  }
   coverage["exact_binding_scope"] = object({
       {"schema", qualified_category_interface()["version"]}, {"distinct_row_capabilities", Json::UInt64(primary_by_capability.size())},
       {"compatibility_row_bindings", contracts.size()}, {"opt_in_row_bindings", records.size()},
       {"library_class_providers", classes.size()},
       {"counting", "Distinct canonical row capability IDs by declared primary family. Library classes are counted separately."},
       {"tested_typed_programs_scope", "Inherited compatibility-stage evidence."}});
-  return {coverage, class_contracts, rows, Rows(declared_facets.begin(), declared_facets.end())};
+  return {coverage, compatibility, class_contracts, rows, Rows(declared_facets.begin(), declared_facets.end())};
 }
 } // namespace
 
-J qualified_category_interface() {
-  return object({{"version", "unllm.qualified-category-coverage/1"}, {"coverage", "coverage.json"},
-                 {"compatibility_coverage", qualified_coverage_parent}, {"database", "contracts.sqlite"},
-                 {"categories", "binding_category"}, {"facets", "binding_facet"}});
+J qualified_category_interface(bool historical) {
+  auto view = object({{"version", "unllm.qualified-category-coverage/1"}, {"coverage", "coverage.json"},
+      {"compatibility_coverage", historical ? qualified_coverage_parent : qualified_compatibility_coverage},
+      {"database", "contracts.sqlite"}, {"categories", "binding_category"}, {"facets", "binding_facet"}});
+  if (!historical)
+    view["historical_compatibility_coverage"] = qualified_coverage_parent;
+  return view;
 }
 
 void build_qualified_categories(const Path &package, const J &records) {
@@ -118,13 +124,22 @@ void build_qualified_categories(const Path &package, const J &records) {
     db.script("COMMIT;");
   }
   write(package / "coverage.json", projection.coverage);
+  write(package / qualified_compatibility_coverage, projection.compatibility);
   build_category_discovery(package, projection.bindings, projection.facets, projection.classes);
 }
 
-void verify_qualified_categories(const Path &package, const J &parent, const J &records, const J &discovery) {
+void verify_qualified_categories(const Path &package, const J &parent, const J &records,
+                                 const J &category, const J &discovery) {
+  const bool current = category == qualified_category_interface();
+  check(current || category == qualified_category_interface(true), "Unknown qualified category coverage interface");
   check(parent["files"]["coverage.json"] == digest(package / qualified_coverage_parent),
-        "Category projection differs from the pinned compatibility coverage");
+        "Category projection differs from the pinned historical coverage");
   auto expected = categories(package, records);
+  if (current)
+    check(dump(load(package / qualified_compatibility_coverage)) == dump(expected.compatibility),
+          "Compatibility family coverage differs from the admitted contracts");
+  else
+    check(!fs::exists(package / qualified_compatibility_coverage), "Undeclared current compatibility coverage");
   check(dump(load(package / "coverage.json")) == dump(expected.coverage),
         "Qualified family coverage differs from the admitted contracts");
   Database db(package / "contracts.sqlite", true);

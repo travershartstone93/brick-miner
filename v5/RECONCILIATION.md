@@ -2876,3 +2876,11 @@ done
 ~~~
 
 The staging command prints the new package path and manifest pin. Pass them before `PARENT QUALIFICATION SELECTION SHA256` to `--verify-reviewed-local-batch` for readback.
+
+### Current compatibility family reporting
+
+The shared category generator publishes `coverage-compatibility.json` from the admitted compatibility row and class contracts. The combined report also includes the opt-in contracts. The manifest's `compatibility_coverage` points at the current report and `historical_compatibility_coverage` cites the preserved snapshot. The snapshot remains bound to its original compatibility-parent manifest. Historical development evidence and test counts retain their original scope.
+
+The existing main `v5-h1b-category-check` passed all comparisons on both rebuilt selections. Its `retained_family_capabilities` reported exactly 23 for the reader-only stage and 24 for the pair, with the reader under `files_storage` and the counter under `algorithms` in the pair. The original 22-entry snapshot and its parent manifest matched byte for byte in each package. The miner refused a repinned stale report and a repinned swap of the two capabilities between families. Main's checker also refused the swap with both family counts and the overall count held constant. [Reader stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXXWCWK2/package/manifest.json) · [Pair stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXfALVsI/package/manifest.json) · [Membership checks](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-compatibility-family-review-6yppfeVi/SHA256SUMS)
+
+Rebuild either selection with the preceding batch command. Check the printed package and pin with `../unllm-upgrade/build/native/v5-h1b-category-check PACKAGE SHA256 NEW_DIR`. Both repaired packages remain local staged review.

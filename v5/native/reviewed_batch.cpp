@@ -29,6 +29,7 @@ struct Batch {
 
 bool rebuilt(const std::string &path) {
   return path == "contracts.sqlite" || path == "coverage.json" || path == "cross-check.json" ||
+         path == qualified_compatibility_coverage ||
          path == "bundle/SHA256SUMS" || path == "bundle/verification.json" ||
          path.starts_with("packs/brickcontracts/") || path.starts_with("facts/") ||
          path.starts_with("deduced/") || category_discovery_member(path);
@@ -44,7 +45,8 @@ void require_views(const Path &package, const J &manifest) {
       missing.emplace_back(path);
   check(missing.empty(), "Additive preflight missing inherited qualified views: " + join(missing, ", "));
   check(view["qualified_bindings"] == qualified_binding_interface() &&
-            view["category_coverage"] == qualified_category_interface() &&
+            (view["category_coverage"] == qualified_category_interface() ||
+             view["category_coverage"] == qualified_category_interface(true)) &&
             view["category_discovery"] == category_discovery_interface(),
         "Additive preflight changed an inherited qualified view");
 }
@@ -214,12 +216,14 @@ Batch prepare(const Path &parent, const Path &trial, const std::string &selectio
   return batch;
 }
 
-J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool historical) {
+J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool historical,
+                    bool historical_coverage = false) {
   auto manifest = batch.baseline;
   manifest.removeMember("files");
   manifest["bundle_sha256"] = bundle_pin;
   manifest["status"] = "local additive staged review";
   auto &views = manifest["interfaces"];
+  views["category_coverage"] = qualified_category_interface(historical_coverage);
   if (historical) {
     views["numeric_demand"] = batch.trial["interfaces"]["numeric_demand"];
     views["numeric_demand_additive"] = object({{"version", "unllm.numeric-demand-additive/1"},
@@ -310,12 +314,16 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
   check(digest(package / "manifest.json") == pin, "Reviewed batch manifest pin differs");
   auto manifest = load(package / "manifest.json");
   require_views(package, manifest);
+  const auto category = manifest["interfaces"]["category_coverage"];
+  const bool historical_coverage = historical && category == qualified_category_interface(true);
+  check(historical_coverage || category == qualified_category_interface(),
+        "Reviewed batch requires current compatibility coverage");
   const auto files = manifest["files"];
   manifest.removeMember("files");
   auto actual = tree_hashes(package);
   actual.removeMember("manifest.json");
   const auto bundle_pin = digest(package / "bundle/SHA256SUMS");
-  check(actual == files && manifest == expected_manifest(batch, bundle_pin, historical),
+  check(actual == files && manifest == expected_manifest(batch, bundle_pin, historical, historical_coverage),
         "Reviewed batch inventory or inherited release metadata differs");
   if (historical) {
     batch.overlay.erase(selection_member);
@@ -341,7 +349,8 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
   verify_exact_binding_table(package / "contracts.sqlite", exact);
   Database db(package / "contracts.sqlite", true);
   verify_semantic_index(db, load(package / "semantic-ports.json"));
-  verify_qualified_categories(package, load(parent / qualified_parent), entries, category_discovery_interface());
+  verify_qualified_categories(package, load(parent / qualified_parent), entries,
+                              category, category_discovery_interface());
   auto membership_proof = memberships(parent, package, batch);
   if (historical) {
     membership_proof["new_uncounted_connector"] = membership_proof["new_uncounted_connectors"];

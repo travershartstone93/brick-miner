@@ -386,7 +386,8 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
                                       discovery_view == category_discovery_interface(false))),
         "Category discovery requires the versioned qualified coverage interface");
   if (view.isNull()) {
-    check(!categories && !files.isMember(qualified_coverage_parent), "Category coverage requires exact qualified bindings");
+    check(!categories && !files.isMember(qualified_coverage_parent) &&
+              !files.isMember(qualified_compatibility_coverage), "Category coverage requires exact qualified bindings");
     for (const auto &path : files.getMemberNames())
       check(!qualified_member(path) && !category_discovery_member(path),
             "Qualified projection files require an opt-in interface");
@@ -396,7 +397,9 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
     return manifest;
   }
   check(view == qualified_binding_interface(), "Unknown qualified binding interface");
-  check(categories ? category == qualified_category_interface() : !files.isMember(qualified_coverage_parent),
+  const bool current_coverage = category == qualified_category_interface();
+  check(categories ? current_coverage || category == qualified_category_interface(true) :
+                     !files.isMember(qualified_coverage_parent) && !files.isMember(qualified_compatibility_coverage),
         "Unknown or undeclared qualified category interface");
   const auto parent = load(package / qualified_parent);
   auto parent_header = parent, header = manifest;
@@ -443,6 +446,7 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
   for (const auto &member : files.getMemberNames())
     check(prior_files.isMember(member) || qualified_member(member) ||
               (categories && member == qualified_coverage_parent) ||
+              (current_coverage && member == qualified_compatibility_coverage) ||
               (discovery && category_discovery_member(member)) ||
               std::any_of(archives.begin(), archives.end(), [&](const auto &prefix) {
                 return member.starts_with(prefix);
@@ -455,7 +459,7 @@ J verify_qualified_bindings(const Path &package, const J &manifest) {
     check(lines == lines_of(package / facts / name),
           "Qualified binding logical projection differs from its contract: " + name);
   if (categories)
-    verify_qualified_categories(package, parent, entries, discovery_view);
+    verify_qualified_categories(package, parent, entries, category, discovery_view);
   return parent;
 }
 } // namespace v5
