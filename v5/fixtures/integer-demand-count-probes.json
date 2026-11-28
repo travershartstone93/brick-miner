@@ -1,0 +1,8 @@
+[
+  {"name":"empty","records":[],"integer_sequence_count":[0]},
+  {"name":"one-zero","records":[0],"integer_sequence_count":[1]},
+  {"name":"same-values","records":[-12,-12,-12,-12],"integer_sequence_count":[4]},
+  {"name":"signed-limits","records":[-9223372036854775808,0,9223372036854775807],"integer_sequence_count":[3]},
+  {"name":"beyond-binary64","records":[-9007199254740993,9007199254740993],"integer_sequence_count":[2]},
+  {"name":"count-rather-than-sum","records":[-5,-1,4,2,0,0],"integer_sequence_count":[6]}
+]

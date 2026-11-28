@@ -2800,3 +2800,29 @@ Each approved measure matched seven independent value fixtures in two separate p
 The signed-64 transport control preserved the exact signed limits and values beyond binary64 precision. It refused six invalid input forms before invoking a callable. A separate replay of the approved number writer passed twelve direct cases twice and twenty ordinary file checks in 24.781 seconds. Its only receipt delta was the rebuilt planner digest. The shared measures job took 8.674 seconds, including its existing nonnumeric checks. Neither measure required a provider or oracle edit. Shared implementation and a synthetic transport control were authored for this trial. Per-binding elapsed and human effort were not measured. Distinct acquisition yield was zero. [Transport checks](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-profile-check-u9yxWxnZ/transport-verdicts.tsv) · [Signed-64 writer replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-file-value-integer-replay-XXCF5xBk/receipt.json)
 
 The read-only H5b screening manifest remains outside these jobs. The JsonCpp reader and `std::size` acquisition require a current admitted construction gap and a separate exact-source, callable and job approval before execution. [Screened source batch](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/v5-h1b-source-batch-PBXhWkvX/manifest.json)
+
+### H6 matched GCC 15 integer-array demand trial
+
+The scoped local approval covers the JsonCpp `Json::parseFromStream` reader and GCC 15 `std::size` counter for the frozen ballast-reading goal. The trial verifies the signed source packages, installed headers and selected runtime libraries. JsonCpp validates the document structure and integer value types. A lexical check enforces JSON integer spelling, and the adapter checks the signed 64-bit range. The counter checks the conversion from the library's unsigned size to the signed output ABI. Both adapters and their independent oracle tables were hand-authored.
+
+The reader passed 22 direct cases twice and 44 ordinary file checks. The counter passed six direct cases twice. The combined reader, counter and retained number writer passed 44 ordinary file checks, testing both absent and existing destinations. Removing either required binding prevented delivery. Withholding the counter's direct evidence was refused before staging. The reader and counter took 3.31 and 6.68 seconds in their direct phases. The ordinary and removal phase took 12.33 seconds, with 26.12 seconds for the qualification run after intake. Human effort was unmeasured. This was a bounded local batch with two newly qualified capabilities and no scheduler jobs or activations. The reader's effectless connector is a second binding to the same capability.
+
+The private stage preserves all 108 inherited raw rows and rebuilds the compatibility projections used by the public typed builder. Opt-in and retained-import views stay with the parent. The first public attempt refused nested evidence references. The final stage indexes the same tested receipts as fragments in immediate evidence members and the matched main scorer passed all 13 frozen public cases. This result covers the dedicated typed entry point and the public development oracle. [Stage manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-demand-XXPP3Ge2/package/manifest.json) · [Miner receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-demand-XXPP3Ge2/receipt.json) · [Public score](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-demand-XXPP3Ge2/public-gcc15/receipt.json)
+
+A clean run reproduced the bundle, contracts, semantic ports and direct and ordinary evidence byte for byte. Only Tantivy's segment files differed. Readback also rejected a repinned stage that substituted `std::reverse` for the approved counter callable. The prior numeric stage verified and the signed writer replay reproduced its receipt byte for byte. [Readback and repeat checksums](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-demand-XXPP3Ge2/final-checks/SHA256SUMS)
+
+~~~sh
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+make .build/v5-inventory check-language
+demand_root=/run/media/whisper/UNLLM_CORPUS/unllm
+demand_parent="$demand_root/experiments/brick-miner/v5-qualified-category-stage-XXA2RjPW/stage/package"
+demand_live=1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff
+.build/v5-inventory --qualify-numeric-demand "$demand_parent" "$demand_live" \
+  "$demand_root/experiments/v5-h6-integer-array-demand-2p8AXElF/public-handoff" \
+  "$demand_root/experiments/v5-h1b-source-batch-PBXhWkvX/manifest.json"
+demand_trial="$demand_root/experiments/brick-miner/v5-numeric-demand-XXPP3Ge2"
+demand_pin=d957f036a1b8cff849a85b6b5818b70174fcf47a6ffef5045cc1fe34f174a272
+.build/v5-inventory --verify-numeric-demand "$demand_trial/package" "$demand_pin"
+bash "$demand_root/experiments/v5-h6-gcc15-comparison-zouvvdO0/replay-gcc15.sh" \
+  ../unllm-upgrade "$demand_trial/package" "$demand_pin" "$demand_trial/NEW_PUBLIC_REPLAY"
+~~~

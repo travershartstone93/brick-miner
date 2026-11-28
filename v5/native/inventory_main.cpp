@@ -1,6 +1,7 @@
 #include "queue.hpp"
 #include "migration_assets.hpp"
 #include "migration_reports.hpp"
+#include "numeric_demand.hpp"
 #include "picker_inventory.hpp"
 #include "qualified_bindings.hpp"
 #include <algorithm>
@@ -683,6 +684,18 @@ int main(int argc, char **argv) try {
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return load(out)["disposition"] == "completed" ? 0 : 1;
   }
+  if (action == "--qualify-numeric-demand") {
+    check(argc == 6, "Expected PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN");
+    const auto out = qualify_numeric_demand(fs::canonical(argv[2]), argv[3],
+        fs::canonical(argv[4]), fs::canonical(argv[5]));
+    std::cout << out.string() << '\n' << digest(out / "manifest.json") << '\n';
+    return 0;
+  }
+  if (action == "--verify-numeric-demand") {
+    check(argc == 4, "Expected PACKAGE SHA256");
+    std::cout << dump(verify_numeric_demand(fs::canonical(argv[2]), argv[3]));
+    return 0;
+  }
   if (action == "--replay-file-values") {
     check(argc == 5 || (argc == 8 && std::string_view(argv[5]) == "--integer-writer"),
           "Expected --replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256]");
@@ -884,6 +897,8 @@ int main(int argc, char **argv) try {
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
+      "--qualify-numeric-demand PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN, "
+      "--verify-numeric-demand PACKAGE SHA256, "
       "--review-file-value-admission PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 INPUT SHA256 "
       "[--git-leads-sha256 SHA256], "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "

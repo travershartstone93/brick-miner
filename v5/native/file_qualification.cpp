@@ -32,11 +32,13 @@ std::string archive_member(const J &s, const std::string &file) {
 std::string verified_runtime_package(const Path &work, const J &s) {
   Path arc = s["archive"].asString(), sig = arc.string() + ".sig",
        ring = work / "runtime-keyring.gpg";
+  const auto keyring = s.get("keyring", "cachyos").asString();
+  check(keyring == "archlinux" || keyring == "cachyos", "Unexpected package keyring");
   check(digest(arc) == s["sha256"].asString() &&
             digest(sig) == s["signature_sha256"].asString(),
         "changed installed runtime archive or signature");
   run({"gpg", "--batch", "--dearmor", "--output", ring,
-       "/usr/share/pacman/keyrings/cachyos.gpg"});
+       "/usr/share/pacman/keyrings/" + keyring + ".gpg"});
   auto status = run({"gpgv", "--keyring", ring, "--status-fd", "1", sig, arc});
   check(status.find("[GNUPG:] VALIDSIG " + s["signer"].asString() + " ") !=
             std::string::npos,

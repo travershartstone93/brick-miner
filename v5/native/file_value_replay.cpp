@@ -138,7 +138,8 @@ struct Replay {
 };
 
 Strings compile_direct(const Path &ordinary, const Path &client, const Path &exe,
-                       const J &binding, const std::string &definition) {
+                       const J &binding, const std::string &definition,
+                       const Path &dependencies_file = {}) {
   const auto header = binding["header"].asString();
   check(!header.empty() && header.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == header.npos,
         "File value control requires a direct C++ header");
@@ -150,6 +151,8 @@ Strings compile_direct(const Path &ordinary, const Path &client, const Path &exe
                   "-DFILE_VALUE_HEADER=\"" + header + "\"", definition, client, "-o", exe};
   const auto dependencies = ordinary_packages(ordinary);
   append(compile, flags(dependencies));
+  if (!dependencies_file.empty())
+    append(compile, {"-MD", "-MF", dependencies_file});
   run(compile);
   return dependencies;
 }
@@ -489,6 +492,18 @@ std::uintmax_t scratch_bytes(const Path &work) {
   return bytes;
 }
 } // namespace
+
+J qualify_json_file_reader(const Path &work, const Path &exe, const Path &client,
+                           const J &binding, const J &cases, const Path &dependencies) {
+  const auto call = binding["call"].asString();
+  check(callable_name(call), "Expected an exact direct JSON reader name");
+  compile_direct(work, client, exe, binding, "-DFILE_VALUE_READ=" + call, dependencies);
+  return direct_values(work, exe, cases);
+}
+
+J verify_linked_library(const Path &exe, const Path &library, const J &pin) {
+  return verified_elf_dependency(exe, library, pin);
+}
 
 std::string file_value_reader_route(const J &ports, bool needs_parameters) {
   if (!ports["from"].asString().starts_with("in:"))

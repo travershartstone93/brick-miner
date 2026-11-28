@@ -1,5 +1,6 @@
 #include "database.hpp"
 #include "migration_reports.hpp"
+#include "numeric_demand.hpp"
 #include "pilot.hpp"
 #include <algorithm>
 #include <regex>
@@ -58,15 +59,14 @@ bool reviewed_numeric_pilot(const J &entry, const J &row) {
 }
 
 namespace {
-J qualify_numeric_sequence(const Path &bundle, const Path &out,
+J qualify_numeric_sequence(const Path &bundle, const Path &program,
                            const Path &client, const J &row,
-                           const NumericProbes &probes) {
+                           const NumericProbes &probes, const Path &dependencies) {
   const auto id = row["id"].asString(), callable = row["call"].asString();
   const auto header = binding_header(bundle, row["header"].asString());
   check(std::regex_match(callable, std::regex(R"([a-zA-Z_]\w*(::[a-zA-Z_]\w*)+)")),
         "Unsupported numeric callable: " + id);
   const auto identity = file_binding_identity(row, bundle);
-  const auto program = probe_program(out / "numeric" / id);
   Strings build = {"g++-15", "-std=c++17", "-O1", "-fPIC",
                    "-I", header.parent_path(), "-I", bundle / "providers",
                    "-DBRICK_HEADER=\"" + header.filename().string() + "\"",
@@ -76,6 +76,8 @@ J qualify_numeric_sequence(const Path &bundle, const Path &out,
                    client, "-o", program};
   const auto flags = run({"pkg-config", "--cflags", "--libs", "Qt6Core", "jsoncpp"});
   append(build, command_args(object({{"command", flags}})));
+  if (!dependencies.empty())
+    append(build, {"-MD", "-MF", dependencies});
   run(build);
   const auto argv = sandbox(program);
   const RunOptions opts{.input = dump(probes.inputs), .seconds = 8, .probe_limits = true};
@@ -93,6 +95,12 @@ J qualify_numeric_sequence(const Path &bundle, const Path &out,
                  {"binary_sha256", digest(program)}});
 }
 } // namespace
+J observe_numeric_sequence(const Path &bundle, const Path &program,
+                           const Path &client, const Path &oracle, const J &row,
+                           const Path &dependencies) {
+  return qualify_numeric_sequence(bundle, program, client, row,
+                                  numeric_probes(load(oracle), row), dependencies);
+}
 void extract_measures(const Path &out) {
   auto s = sources()[source],
        receipt = retained_source(out, source, "text-measures-LICENSE");
@@ -153,8 +161,8 @@ void qualify_measures(const Path &extracted, const Path &out) {
     check(row["id"] == key && reviewed_numeric_pilot(approved, row),
           "Unapproved numeric probe binding: " + key);
     const auto probes = numeric_probes(cases, row);
-    auto direct = qualify_numeric_sequence(extracted / "original", out, client,
-                                           row, probes);
+    auto direct = qualify_numeric_sequence(extracted / "original",
+        probe_program(out / "numeric" / key), client, row, probes, {});
     direct["source_receipt_sha256"] = digest(source_receipt);
     report[key] = object({{"outcome", "All normalized observations matched twice"},
                           {"client_sha256", digest(client)},
