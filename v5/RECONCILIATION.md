@@ -2884,3 +2884,24 @@ The shared category generator publishes `coverage-compatibility.json` from the a
 The existing main `v5-h1b-category-check` passed all comparisons on both rebuilt selections. Its `retained_family_capabilities` reported exactly 23 for the reader-only stage and 24 for the pair, with the reader under `files_storage` and the counter under `algorithms` in the pair. The original 22-entry snapshot and its parent manifest matched byte for byte in each package. The miner refused a repinned stale report and a repinned swap of the two capabilities between families. Main's checker also refused the swap with both family counts and the overall count held constant. [Reader stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXXWCWK2/package/manifest.json) · [Pair stage](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXfALVsI/package/manifest.json) · [Membership checks](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-compatibility-family-review-6yppfeVi/SHA256SUMS)
 
 Rebuild either selection with the preceding batch command. Check the printed package and pin with `../unllm-upgrade/build/native/v5-h1b-category-check PACKAGE SHA256 NEW_DIR`. Both repaired packages remain local staged review.
+
+### H5b typed input claim format trial
+
+The disposable package derived from approved pair `e36d8bf5` exposes `interfaces.input_record_claims` with version `unllm.input-record-claims/1`. Its pinned record carries the logical, raw binding and canonical contract digests, the qualification manifest pin, and a typed domain claim with named witness references into three pinned evidence files. The trial consumer checks the matched compatibility row and replays the recorded witness comparisons against the frozen oracle. The numeric reader's `strict_json_int64_array` attachment matched ten named cases, with one stored direct observation and two destination-state observations per case.
+
+The effectless numeric connector and detached `read_lines` were refused as mismatched requests. A package with a repinned connector digest substituted into the numeric record was also refused. The detached LF fixture passed the record shape projection only. The package retains the parent view, contracts, executable bundle and evidence bytes, and has a disposable trial status. [Trial manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-input-claim-trial-XX6DKwtH/package/manifest.json) · [Readback](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-input-claim-trial-XX6DKwtH/readback.json)
+
+~~~sh
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+make .build/v5-input-claim-trial check-language
+claim_root=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+.build/v5-input-claim-trial stage \
+  "$claim_root/brick-miner/v5-reviewed-local-batch-XXfALVsI/package" \
+  v5/fixtures/input-record-claims-numeric.json \
+  "$claim_root/v5-h5b-framing-claim-ihkyEiy3/claim-fixture.json"
+claim_stage="$claim_root/brick-miner/v5-input-claim-trial-XX6DKwtH/package"
+claim_pin=80f54781149ae8dd87968de155ec4edd4a02dd459512fe052db8e8d4b8b878bd
+.build/v5-input-claim-trial read "$claim_stage" "$claim_pin" read_json_integer_array
+~~~
+
+The `stage` command prints a fresh package path and manifest pin. Supply them to `read` with the exact binding ID. The attachment and readback are for producer and consumer format review.
