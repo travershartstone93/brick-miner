@@ -696,6 +696,19 @@ int main(int argc, char **argv) try {
     std::cout << dump(verify_numeric_demand(fs::canonical(argv[2]), argv[3]));
     return 0;
   }
+  if (action == "--stage-numeric-additive") {
+    check(argc == 6, "Expected PARENT SHA256 TRIAL SHA256");
+    const auto out = stage_numeric_additive(fs::canonical(argv[2]), argv[3],
+                                           fs::canonical(argv[4]), argv[5]);
+    std::cout << out.string() << '\n' << digest(out / "manifest.json") << '\n';
+    return 0;
+  }
+  if (action == "--verify-numeric-additive") {
+    check(argc == 8, "Expected PACKAGE SHA256 PARENT SHA256 TRIAL SHA256");
+    std::cout << dump(verify_numeric_additive(fs::canonical(argv[2]), argv[3],
+        fs::canonical(argv[4]), argv[5], fs::canonical(argv[6]), argv[7]));
+    return 0;
+  }
   if (action == "--replay-file-values") {
     check(argc == 5 || (argc == 8 && std::string_view(argv[5]) == "--integer-writer"),
           "Expected --replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256]");
@@ -899,6 +912,8 @@ int main(int argc, char **argv) try {
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
       "--qualify-numeric-demand PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN, "
       "--verify-numeric-demand PACKAGE SHA256, "
+      "--stage-numeric-additive PARENT SHA256 TRIAL SHA256, "
+      "--verify-numeric-additive PACKAGE SHA256 PARENT SHA256 TRIAL SHA256, "
       "--review-file-value-admission PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 INPUT SHA256 "
       "[--git-leads-sha256 SHA256], "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "

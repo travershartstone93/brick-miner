@@ -2826,3 +2826,29 @@ demand_pin=d957f036a1b8cff849a85b6b5818b70174fcf47a6ffef5045cc1fe34f174a272
 bash "$demand_root/experiments/v5-h6-gcc15-comparison-zouvvdO0/replay-gcc15.sh" \
   ../unllm-upgrade "$demand_trial/package" "$demand_pin" "$demand_trial/NEW_PUBLIC_REPLAY"
 ~~~
+
+### H6 additive local catalog for the integer reader and counter
+
+The additive stage starts from the full `1822836c` generation and imports the two existing qualifications and the reader connector from `d957f036`. It uses the shared compatibility and category generators. Inherited exact lookup records, Tantivy segments for the exact-binding view, and pinned evidence matched the parent byte for byte. Live SQLite, Tantivy and Soufflé review covered the compatibility, exact-binding and category views. The dedicated additive preflight checks the parent and qualification-trial pins.
+
+Compatibility bindings went from 22 to 24 and opt-in bindings stayed at nine. Distinct row capabilities went from 28 to 30. Row category memberships went from 115 to 121, with three additions for each operation. The same class retained all four class memberships. All 77 inherited raw exclusions matched, and the reader connector accounts for the one additional uncounted row. The preflight refused `d957f036` for its omitted exact-binding and category views. It also refused a repinned substitution of one category membership that kept the count at 121.
+
+The 16.68-second stage reused the adapters and oracle tables without per-binding edits or new qualification runs. A clean repeat matched every file apart from rebuilt Tantivy segment data. The unchanged public GCC 15 goal passed 13/13 with the same executable digest and behavior as `d957f036`. It contributes no fresh-task transfer evidence. This package is for local review. [Additive manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-additive-XXyFtifi/package/manifest.json) · [Membership and live query receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-additive-XXyFtifi/receipt.json) · [Public score](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-numeric-additive-XXyFtifi/public-gcc15/receipt.json)
+
+~~~sh
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+make .build/v5-inventory check-language
+additive_root=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+additive_parent="$additive_root/v5-qualified-category-stage-XXA2RjPW/stage/package"
+additive_seed="$additive_root/v5-numeric-demand-XXPP3Ge2/package"
+additive_base_pin=1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff
+additive_seed_pin=d957f036a1b8cff849a85b6b5818b70174fcf47a6ffef5045cc1fe34f174a272
+.build/v5-inventory --stage-numeric-additive \
+  "$additive_parent" "$additive_base_pin" "$additive_seed" "$additive_seed_pin"
+additive_trial="$additive_root/v5-numeric-additive-XXyFtifi"
+additive_pin=1862d4b874397ab26d5687b4dfd802007ed0a3f61e0158ed2dd6a254e948cfea
+.build/v5-inventory --verify-numeric-additive "$additive_trial/package" "$additive_pin" \
+  "$additive_parent" "$additive_base_pin" "$additive_seed" "$additive_seed_pin"
+bash "$additive_root/../v5-h6-gcc15-comparison-zouvvdO0/replay-gcc15.sh" \
+  ../unllm-upgrade "$additive_trial/package" "$additive_pin" "$additive_trial/NEW_PUBLIC_REPLAY"
+~~~
