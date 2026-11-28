@@ -2852,3 +2852,27 @@ additive_pin=1862d4b874397ab26d5687b4dfd802007ed0a3f61e0158ed2dd6a254e948cfea
 bash "$additive_root/../v5-h6-gcc15-comparison-zouvvdO0/replay-gcc15.sh" \
   ../unllm-upgrade "$additive_trial/package" "$additive_pin" "$additive_trial/NEW_PUBLIC_REPLAY"
 ~~~
+
+### H6 reviewed local batch selection
+
+`--stage-reviewed-local-batch` takes a pinned selection. The checked-in review registry supplies the admissible parent and qualification manifests, exact binding and contract pins, source identities and connector approvals. The existing qualification verifier establishes the seed evidence. The staging code projects only selected registrations, headers, contracts and evidence fragments and rebuilds the shared compatibility and category views. The existing exact-binding lookups and inherited evidence retain their pins.
+
+The same command staged the reader with its connector and the full reader/counter pair. The reader-only stage exposed only the reader through typed lookup and had no counter document in the lexical shard. The full selection reproduced the approved bundle and passed all 13 public cases. Compatibility bindings were 22 in the parent, 23 with the reader and 24 with the pair. Row memberships were 115, 118 and 121. Both selections preserved all nine opt-in bindings, four class memberships and 77 inherited exclusions. Each carries the same uncounted reader connector. A reader selection carrying the counter's contract pin was refused before a stage directory was allocated. These are selected reuses of the sealed qualification evidence and a repeat of the public goal. Fresh-task transfer remains unmeasured by this run.
+
+Machine wall time was 17.59 seconds for the reader and 17.61 seconds for the pair. The shared change replaced the pair-specific staging logic. The inputs added two approval entries and two selection files, with zero adapter or oracle edits. The historic additive package remained verifiable through its existing command. [Reader manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXI6Fs35/package/manifest.json) · [Pair manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-batch-XXdYr4lp/package/manifest.json) · [Public score](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-reviewed-local-review-Ss19vdCp/pair.public/receipt.json)
+
+~~~sh
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+make .build/v5-inventory check-language
+review_root=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+review_parent="$review_root/v5-qualified-category-stage-XXA2RjPW/stage/package"
+review_qualification="$review_root/v5-numeric-demand-XXPP3Ge2/package"
+for review_scope in reader pair; do
+  review_selection="v5/fixtures/reviewed-local-$review_scope.json"
+  read -r review_selection_pin _ < <(sha256sum "$review_selection")
+  .build/v5-inventory --stage-reviewed-local-batch \
+    "$review_parent" "$review_qualification" "$review_selection" "$review_selection_pin"
+done
+~~~
+
+The staging command prints the new package path and manifest pin. Pass them before `PARENT QUALIFICATION SELECTION SHA256` to `--verify-reviewed-local-batch` for readback.

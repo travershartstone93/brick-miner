@@ -1,0 +1,61 @@
+{
+  "schema": "unllm.reviewed-local-batches/1",
+  "legacy_numeric_batch": "h6-integer-array",
+  "batches": {
+    "h6-integer-array": {
+      "parent_sha256": "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff",
+      "qualification_sha256": "d957f036a1b8cff849a85b6b5818b70174fcf47a6ffef5045cc1fe34f174a272",
+      "verifier": "unllm.numeric-demand-stage/1",
+      "scope": "Local staging of the approved H6 qualifications and the exact reader connector. Use the sealed direct and ordinary evidence. Activation requires separate review.",
+      "common_evidence": [
+        "evidence/numeric-demand/scope.json",
+        "evidence/numeric-demand/source-screen.json",
+        "evidence/numeric-demand/parent.json",
+        "evidence/numeric-demand/parent-raw.json",
+        "evidence/numeric-demand/public-task.json",
+        "evidence/numeric-demand/number-writer.json"
+      ],
+      "members": {
+        "read_json_integer_array": {
+          "binding_sha256": "6b0f2263efa7dfe6878e2446fc79497afee7c39b924d469ef2c3a8dbc5ed6484",
+          "contract_sha256": "c4c50e6027f4f0db828ba6244ec9d8ce573a6b36892a06fb7ade917cbc75bf6f",
+          "source_id": "jsoncpp-integer-array-reader",
+          "source_revision": "8519b8381f3c741ad1421f88237b1deda0b11412",
+          "source_archive_sha256": "083e4833c4bdde86ea1a50f486228304db8bb4b3e7cffc7ca9e3266e1959b944",
+          "requires": [],
+          "connectors": {
+            "read_json_integer_array_input": "62bc45bd556fa03b97276fa47c2dc70dd806f1a9ddfd0ac839b2b5c8cdb9aa13"
+          },
+          "evidence": [
+            "evidence/numeric-demand/file-value-client.cpp",
+            "evidence/numeric-demand/notices/JsonCpp-LICENSE",
+            "evidence/numeric-demand/reader/annotation.json",
+            "evidence/numeric-demand/reader/spec.json",
+            "evidence/numeric-demand/reader/standalone.json",
+            "evidence/numeric-demand/reader/integration.json"
+          ]
+        },
+        "integer_sequence_count": {
+          "binding_sha256": "8aabc983a5439175c9105ec78cab05871ae002de3914d9f6e01b3551b419e382",
+          "contract_sha256": "80cff2fe3d419142d506780538e7098e12d360dca1b9a20a1614a655d4093433",
+          "source_id": "gcc-libstdcxx",
+          "source_revision": "4db0e8df15bef836558857c291c323add11d035c",
+          "source_archive_sha256": "827ea95be9ef8be6b6f866723a3bff495b6733ab750bed1710b8a7bc18cf8565",
+          "requires": ["read_json_integer_array"],
+          "connectors": {},
+          "evidence": [
+            "evidence/numeric-demand/numeric-sequence-client.cpp",
+            "evidence/numeric-demand/missing-evidence.json",
+            "evidence/numeric-demand/notices/GCC-range-access.txt",
+            "evidence/numeric-demand/notices/GCC-runtime-exception.txt",
+            "evidence/numeric-demand/counter/annotation.json",
+            "evidence/numeric-demand/counter/source.json",
+            "evidence/numeric-demand/counter/spec.json",
+            "evidence/numeric-demand/counter/standalone.json",
+            "evidence/numeric-demand/counter/integration.json"
+          ]
+        }
+      }
+    }
+  }
+}
