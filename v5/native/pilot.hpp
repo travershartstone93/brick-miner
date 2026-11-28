@@ -48,6 +48,12 @@ void check_xxhash_witness(const Path &package, const J &port, const J &contract,
                           const J &binding);
 void extract_measures(const Path &dest);
 void qualify_measures(const Path &extracted, const Path &dest);
+inline constexpr auto numeric_sequence_profile = "unllm.numeric-sequence-qualification/1";
+bool reviewed_numeric_pilot(const J &source, const J &binding);
+J numeric_direct_join(const Path &bundle, const Path &source_receipt,
+                      const Path &client, const Path &oracle, const J &binding,
+                      const J &standalone);
+J apply_numeric_evidence(J contract, const Path &package, const J &binding);
 J semantic_ports(const J &contract, const J &binding, const J &annotation);
 void check_semantic_ports(const Path &package, const J &ports,
                           const J &contracts, const J &bindings);

@@ -41,7 +41,7 @@ J ordinary_file_probes(const Path &exe, const Path &dest, const J &cases) {
 }
 namespace {
 J ordinary_trial(const std::string &key, const J &row, const J &probe,
-                 bool retained, const Files &stage, const Path &base,
+                 bool retained, bool numeric, const Files &stage, const Path &base,
                  const Path &draft, const Path &dest) {
   J report = object();
   auto spec =
@@ -94,12 +94,12 @@ J ordinary_trial(const std::string &key, const J &row, const J &probe,
          {"binary_sha256", digest(binary)},
          {"probes", ordinary_file_probes(binary, d, probe["cases"])},
          {"packages", string_array({packages.begin(), packages.end()})}});
-    if (key == "prefixed_lines") {
+    if (key == "prefixed_lines" || numeric) {
       auto chain = array();
       for (const auto &step : p["plan"]["steps"])
         chain.append(step["provider"]);
-      check(chain == array({"read_lines", key, "write_lines"}),
-            "unexpected prefix provider chain");
+      check(chain == array({"read_lines", key, numeric ? "write_numbers" : "write_lines"}),
+            "unexpected ordinary provider chain for " + key);
       report[label]["chain"] = chain;
     }
   }
@@ -166,8 +166,10 @@ void integrate(const Path &extracted, const Path &dest) {
                        selector["from"].asString(), selector["to"].asString());
     bool retained = std::find(baseline_rows.begin(), baseline_rows.end(),
                               row) != baseline_rows.end();
+    const auto &source = registry[t["source_id"].asString()];
+    const bool numeric = reviewed_numeric_pilot(source, row);
     auto trial = [&](const J &probe, const Path &dir) {
-      return ordinary_trial(key, row, probe, retained, stage, base, draft, dir);
+      return ordinary_trial(key, row, probe, retained, numeric, stage, base, draft, dir);
     };
     if (key == "prefixed_lines") {
       auto fixtures = load(v5_root() / "fixtures/prefix-probes.json");
@@ -190,11 +192,17 @@ void integrate(const Path &extracted, const Path &dest) {
       result["argument_controls"] =
           prefix_argument_controls(draft, dest / key / "arguments");
     } else {
-      const auto api_join = reviewed_pilot_api(registry[t["source_id"].asString()])
+      const auto api_join = reviewed_pilot_api(source)
           ? pilot_api_join(draft, row, standalone[key]) : J{};
+      const auto numeric_join = numeric ? numeric_direct_join(draft,
+          extracted / "measure-source.json",
+          v5_root() / "fixtures/numeric-sequence-client.cpp",
+          v5_root() / "fixtures/measure-probes.json", row, standalone[key]) : J{};
       report[key] = trial(requirements[key], dest / key);
       if (!api_join.isNull())
         report[key]["shared_api"] = api_join;
+      if (numeric)
+        report[key]["numeric_direct"] = numeric_join;
       if (key == api)
         report[key]["sequence"] = integrate_pilot_api(dest, draft, row, standalone[key]);
     }

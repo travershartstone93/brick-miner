@@ -1,12 +1,97 @@
 #include "database.hpp"
+#include "migration_reports.hpp"
 #include "pilot.hpp"
 #include <algorithm>
+#include <regex>
 #include <sstream>
 
 namespace v5 {
 namespace {
 const std::string source = "retained-text-measures";
 const Strings measures = {"byte_lengths", "item_count"};
+
+bool signed_integer(const J &value) {
+  return (value.type() == Json::intValue || value.type() == Json::uintValue) &&
+         value.isInt64();
+}
+bool signed_sequence(const J &values) {
+  return values.isArray() && std::all_of(values.begin(), values.end(), signed_integer);
+}
+bool numeric_abi(const J &row) {
+  return row["id"].isString() && row["effect"] == row["id"] &&
+         (row["from"] == "strings" || row["from"] == "integers") &&
+         row["to"] == "integers" && row["args"].empty() && row["when"].empty();
+}
+struct NumericProbes {
+  J inputs = array();
+  J expected = array();
+};
+NumericProbes numeric_probes(const J &cases, const J &row) {
+  const auto id = row["id"].asString();
+  check(numeric_abi(row) && cases.isArray() && !cases.empty(),
+        "Invalid numeric probe suite: " + id);
+  NumericProbes probes;
+  std::set<std::string> names;
+  for (const auto &c : cases) {
+    const auto &records = c["records"], &expected = c[id];
+    check(c["name"].isString() && !c["name"].asString().empty() &&
+              names.emplace(c["name"].asString()).second && records.isArray() &&
+              (row["from"] == "integers" ? signed_sequence(records) :
+                 std::all_of(records.begin(), records.end(), [](const J &record) { return record.isString(); })) &&
+              signed_sequence(expected),
+          "Invalid numeric input or independently expected output: " + id);
+    probes.inputs.append(records);
+    probes.expected.append(expected);
+  }
+  return probes;
+}
+} // namespace
+
+bool reviewed_numeric_pilot(const J &entry, const J &row) {
+  const auto &jobs = entry["jobs"];
+  return entry["id"] == source && entry["approval"] == "local-pilot" &&
+         row["to"] == "integers" &&
+         std::count(entry["symbols"].begin(), entry["symbols"].end(), row["call"]) == 1 &&
+         std::any_of(jobs.begin(), jobs.end(), [](const J &job) {
+           return job["route"] == "direct" && job["selector"] == source;
+         });
+}
+
+namespace {
+J qualify_numeric_sequence(const Path &bundle, const Path &out,
+                           const Path &client, const J &row,
+                           const NumericProbes &probes) {
+  const auto id = row["id"].asString(), callable = row["call"].asString();
+  const auto header = binding_header(bundle, row["header"].asString());
+  check(std::regex_match(callable, std::regex(R"([a-zA-Z_]\w*(::[a-zA-Z_]\w*)+)")),
+        "Unsupported numeric callable: " + id);
+  const auto identity = file_binding_identity(row, bundle);
+  const auto program = probe_program(out / "numeric" / id);
+  Strings build = {"g++-15", "-std=c++17", "-O1", "-fPIC",
+                   "-I", header.parent_path(), "-I", bundle / "providers",
+                   "-DBRICK_HEADER=\"" + header.filename().string() + "\"",
+                   "-DBRICK_CALL=" + callable,
+                   row["from"] == "strings" ? "-DBRICK_ELEMENT=std::string"
+                                            : "-DBRICK_ELEMENT=std::int64_t",
+                   client, "-o", program};
+  const auto flags = run({"pkg-config", "--cflags", "--libs", "Qt6Core", "jsoncpp"});
+  append(build, command_args(object({{"command", flags}})));
+  run(build);
+  const auto argv = sandbox(program);
+  const RunOptions opts{.input = dump(probes.inputs), .seconds = 8, .probe_limits = true};
+  const auto first = parse(run(argv, opts)), repeat = parse(run(argv, opts));
+  check(first == probes.expected && repeat == first,
+        "Numeric direct observations differ from the independent oracle: " + id);
+  return object({{"schema", numeric_sequence_profile},
+                 {"binding", identity["key"]},
+                 {"binding_sha256", identity["binding_sha256"]},
+                 {"header_sha256", identity["header_sha256"]},
+                 {"callable", callable},
+                 {"expected", probes.expected},
+                 {"observed", first},
+                 {"fresh_processes", 2},
+                 {"binary_sha256", digest(program)}});
+}
 } // namespace
 void extract_measures(const Path &out) {
   auto s = sources()[source],
@@ -58,57 +143,142 @@ void extract_measures(const Path &out) {
 }
 void qualify_measures(const Path &extracted, const Path &out) {
   auto fixture = v5_root() / "fixtures/measure-probes.json",
-       client = v5_root() / "fixtures/measure-client.cpp";
-  auto cases = load(fixture), inputs = array();
-  for (const auto &c : cases)
-    inputs.append(c["records"]);
-  auto exe = probe_program(out / "client");
-  Strings build = {"g++-15", "-std=c++17",
-                   "-O1",    "-fPIC",
-                   "-I",     extracted / "original/headers",
-                   "-I",     extracted / "original/providers",
-                   client,   "-o",
-                   exe};
-  auto flags = run({"pkg-config", "--cflags", "--libs", "Qt6Core", "jsoncpp"});
-  append(build, command_args(object({{"command", flags}})));
-  run(build);
-  J report = object(), observations = object();
+       client = v5_root() / "fixtures/numeric-sequence-client.cpp";
+  const auto source_receipt = extracted / "measure-source.json";
+  const auto operations = load(source_receipt)["operations"],
+             cases = load(fixture), approved = sources()[source];
+  J report = object();
   for (const auto &key : measures) {
-    auto argv = sandbox(exe);
-    argv.push_back(key);
-    RunOptions opts{.input = dump(inputs), .seconds = 8, .probe_limits = true};
-    auto first = parse(run(argv, opts)), repeat = parse(run(argv, opts));
-    check(first == repeat && first.size() == cases.size(),
-          "measurement repeat failed for " + key);
-    for (unsigned i = 0; i < first.size(); ++i)
-      check(first[i] == cases[i][key],
-            "measurement differs from independent oracle: " +
-                cases[i]["name"].asString());
-    observations[key] = first;
+    const auto &row = operations[key]["binding"];
+    check(row["id"] == key && reviewed_numeric_pilot(approved, row),
+          "Unapproved numeric probe binding: " + key);
+    const auto probes = numeric_probes(cases, row);
+    auto direct = qualify_numeric_sequence(extracted / "original", out, client,
+                                           row, probes);
+    direct["source_receipt_sha256"] = digest(source_receipt);
+    report[key] = object({{"outcome", "All normalized observations matched twice"},
+                          {"client_sha256", digest(client)},
+                          {"oracle_sha256", digest(fixture)},
+                          {"observations", direct["observed"]},
+                          {"numeric_direct", direct}});
   }
   for (const auto &key : measures) {
     const auto &rival = measures[key == measures.front() ? 1 : 0];
     J rejected = array(), coincident = array();
     for (unsigned i = 0; i < cases.size(); ++i) {
-      (observations[rival][i] == cases[i][key] ? coincident : rejected)
+      (report[rival]["observations"][i] == cases[i][key] ? coincident : rejected)
           .append(cases[i]["name"]);
     }
     check(!coincident.empty() && !rejected.empty(),
           "frozen witnesses fail to distinguish signatures");
-    report[key] =
-        object({{"outcome", "All normalized observations matched twice; "
-                            "substituting the other callable rejected"},
-                {"client_sha256", digest(client)},
-                {"oracle_sha256", digest(fixture)},
-                {"observations", observations[key]},
-                {"substitution", rival},
-                {"rejected_cases", rejected},
-                {"coincident_cases", coincident}});
+    report[key]["substitution"] = rival;
+    report[key]["rejected_cases"] = rejected;
+    report[key]["coincident_cases"] = coincident;
   }
   qualify_sequences(extracted, out, report);
   report["prefixed_lines"] = qualify_prefix(extracted, out);
   write(out / "standalone.json", report);
 }
+
+J numeric_direct_join(const Path &bundle, const Path &source_receipt,
+                      const Path &client, const Path &oracle, const J &row,
+                      const J &standalone) {
+  const auto id = row["id"].asString();
+  const auto &direct = standalone["numeric_direct"];
+  const auto origin = load(source_receipt);
+  const auto identity = file_binding_identity(row, bundle);
+  const auto expected = numeric_probes(load(oracle), row).expected;
+  check(direct["schema"] == numeric_sequence_profile &&
+            origin["operations"][id]["binding"] == row &&
+            direct["source_receipt_sha256"] == digest(source_receipt) &&
+            direct["binding"] == identity["key"] &&
+            direct["binding_sha256"] == identity["binding_sha256"] &&
+            direct["header_sha256"] == identity["header_sha256"] &&
+            direct["callable"] == row["call"] &&
+            direct["binary_sha256"].isString() &&
+            direct["binary_sha256"].asString().size() == 64 &&
+            standalone["client_sha256"] == digest(client) &&
+            standalone["oracle_sha256"] == digest(oracle) &&
+            direct["fresh_processes"] == 2 && direct["expected"] == expected &&
+            direct["observed"] == expected && standalone["observations"] == direct["observed"],
+        "Missing or inconsistent numeric direct evidence: " + id);
+  return object({{"schema", numeric_sequence_profile}, {"binding", identity["key"]},
+                 {"binding_sha256", identity["binding_sha256"]},
+                 {"header_sha256", identity["header_sha256"]},
+                 {"standalone_sha256", sha(dump(standalone))}});
+}
+
+J apply_numeric_evidence(J contract, const Path &package, const J &row) {
+  const auto id = row["id"].asString();
+  const auto evidence = package / "evidence";
+  const auto source_receipt = evidence / "measure-source.json";
+  const auto origin = load(source_receipt);
+  const auto observations = load(evidence / "standalone.json");
+  const auto ordinary = load(evidence / "integration.json")[id];
+  const auto &direct = observations[id]["numeric_direct"], &staged = ordinary["staged"];
+  const auto joined = numeric_direct_join(package / "bundle", source_receipt,
+      evidence / "numeric-sequence-client.cpp", evidence / "measure-probes.json",
+      row, observations[id]);
+  const auto tested = load(evidence / "test-measures-programs.json");
+  const auto emitted = load(evidence / "integration-programs.json");
+  J measure_results = object();
+  for (const auto &operation : origin["operations"].getMemberNames())
+    measure_results[operation] = observations[operation];
+  const auto checkpoints = load(evidence / "acquisition.json")["checkpoints"];
+  const auto extraction = std::find_if(checkpoints.begin(), checkpoints.end(),
+      [](const J &entry) { return entry["phase"] == "extract-measures"; });
+
+  const auto requirements = load(evidence / "requirements.json")[id];
+  const auto bindings = load(package / "bundle/providers/contracts.json")["providers"];
+  auto has_companion = [&](const char *binding, const char *brick,
+                           const J &from, const J &to, const char *call) {
+    return std::count_if(bindings.begin(), bindings.end(), [&](const J &candidate) {
+      return candidate["id"] == binding && candidate["brick"] == brick &&
+             candidate["from"] == from && candidate["to"] == to &&
+             candidate["call"] == call && candidate["effect"].isNull();
+    }) == 1;
+  };
+  J expected = array();
+  for (const auto &fixture : requirements["cases"]) {
+    check(fixture["failure"].isString() || signed_sequence(fixture["json"]),
+          "Invalid ordinary signed-64 oracle: " + id);
+    expected.append(fixture.isMember("failure") ? fixture["failure"] :
+                                                   J(compact_hash(fixture["json"])));
+  }
+  check(origin["source_id"] == contract["source"]["id"] &&
+            origin["revision"] == contract["source"]["revision"] &&
+            origin["archive_sha256"] == contract["source"]["archive_sha256"] &&
+            joined["header_sha256"] == contract["source"]["implementation_sha256"] &&
+            tested["schema"] == "unllm.tested-programs/1" && tested["phase"] == "test-measures" &&
+            emitted["schema"] == "unllm.tested-programs/1" && emitted["phase"] == "integration" &&
+            tested["config_sha256"].isString() && tested["config_sha256"] == emitted["config_sha256"] &&
+            extraction != checkpoints.end() &&
+            tested["input_checkpoints"]["extract-measures"] == sha(dump(*extraction)) &&
+            tested["checked_outputs"]["standalone.json"] == sha(dump(measure_results)) &&
+            tested["program_sha256"]["numeric/" + id] == direct["binary_sha256"] &&
+            emitted["checked_outputs"]["integration.json"] == digest(evidence / "integration.json") &&
+            staged["binary_sha256"].isString() &&
+            emitted["program_sha256"][id + "/staged/program"] == staged["binary_sha256"] &&
+            requirements["input_type"] == "text/plain" && requirements["output_type"] == "application/json" &&
+            joined == ordinary["numeric_direct"] &&
+            has_companion("read_lines", "x09", "in:text/plain", row["from"], "bricks::lines") &&
+            has_companion("write_numbers", "j85", "integers", "out:application/json",
+                          "unllm::write_json_sequence") &&
+            staged["chain"] == array({"read_lines", row["id"], "write_numbers"}) &&
+            staged["result"] == "passed" && ordinary["baseline"]["result"] == "passed" &&
+            ordinary["baseline"]["probes"] == expected &&
+            !expected.empty() && staged["probes"] == expected &&
+            ordinary["removed"]["result"] == "no complete program" &&
+            ordinary["removed"]["gaps"]["r"].asString().find(id) != std::string::npos,
+        "Missing or inconsistent ordinary numeric qualification: " + id);
+  contract["fingerprint"] = object({
+      {"suite_sha256", sha(dump(array({observations[id]["oracle_sha256"],
+                                      sha(dump(requirements))})))},
+      {"observations_sha256", sha(dump(array({direct["observed"], staged["probes"]})))},
+      {"scope", "Fixed signed-64 direct and ordinary file observations on this Linux toolchain"}});
+  return contract;
+}
+
 J semantic_ports(const J &c, const J &binding, const J &annotation) {
   auto entries = array();
   for (const auto *dir : {"input", "output"}) {
@@ -158,7 +328,9 @@ void check_witnesses(const Path &package, const J &port, const J &c,
                                    "evidence/integration.json#" + key}),
         "semantic evidence is not scoped to this binding");
   auto behavior = load(evidence / "standalone.json")[key];
-  check(behavior["client_sha256"] == digest(evidence / "measure-client.cpp") &&
+  const auto client = behavior.isMember("numeric_direct")
+                          ? "numeric-sequence-client.cpp" : "measure-client.cpp";
+  check(behavior["client_sha256"] == digest(evidence / client) &&
             behavior["oracle_sha256"] ==
                 digest(evidence / "measure-probes.json"),
         "stale measurement probe context");

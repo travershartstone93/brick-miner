@@ -25,8 +25,10 @@ void negative(const Strings &cmd, const std::string &expected,
         "expected rejection containing " + expected + ", saw " + result.out +
             result.err);
 }
-J missing_api_evidence(const Path &queue, const Path &evidence) {
-  const auto withheld = fresh_run("v5-missing-api-evidence");
+J missing_evidence(const Path &queue, const Path &evidence,
+                   const std::string &control, const std::string &binding,
+                   const std::string &field, const std::string &diagnostic) {
+  const auto withheld = fresh_run("v5-" + control);
   for (const auto &entry : fs::directory_iterator(queue)) {
     auto name = entry.path().filename();
     if (name != "integration" && name != "stage" && name != "attempts")
@@ -36,9 +38,9 @@ J missing_api_evidence(const Path &queue, const Path &evidence) {
   const auto materials = withheld / "materials", receipt = materials / "checkpoint.json";
   const auto path = materials / "standalone/standalone.json";
   auto observations = load(path);
-  check(observations["line_xxh32"].isMember("shared_direct"), "Missing positive XXH32 trial");
+  check(observations[binding].isMember(field), "Missing positive trial: " + binding);
   const auto original = digest(path);
-  observations["line_xxh32"].removeMember("shared_direct");
+  observations[binding].removeMember(field);
   write(path, observations);
   auto checkpoint = load(receipt);
   auto hashes = tree_hashes(materials);
@@ -57,21 +59,21 @@ J missing_api_evidence(const Path &queue, const Path &evidence) {
     db.script("COMMIT");
   }
   negative({tool(), "resume", withheld},
-           "Missing or inconsistent shared API direct evidence: line_xxh32", {.seconds = 180});
+           diagnostic + binding, {.seconds = 180});
   Database db(withheld / "queue.sqlite", true);
   const auto states = db.query("SELECT name,state FROM job WHERE name IN ('integration','stage') ORDER BY name");
   const auto failure = db.query("SELECT outcome,detail FROM attempt WHERE job='integration' AND n=1");
   check(states == std::vector<Strings>{{"integration", "failed"}, {"stage", "ready"}} &&
             failure.size() == 1 && failure[0][0] == "qualification failure" &&
             !fs::exists(withheld / "stage") && !fs::exists(withheld / "attempts/stage.1"),
-        "Incomplete API evidence reached staging");
+        "Incomplete evidence reached staging: " + binding);
   const auto scratch = withheld / "attempts/integration.1/.test-programs";
-  const auto result = object({{"queue", withheld.string()}, {"removed", "line_xxh32.shared_direct"},
+  const auto result = object({{"queue", withheld.string()}, {"removed", binding + "." + field},
       {"original_standalone_sha256", original}, {"changed_standalone_sha256", digest(path)},
       {"materials_checkpoint_sha256", digest(receipt)}, {"failed_job", "integration"},
       {"failure", failure[0][1]}, {"stage_attempted", false},
       {"released_program_sha256", fs::exists(scratch) ? tree_hashes(scratch) : object()}});
-  write(evidence / "missing-api-evidence.json", result);
+  write(evidence / (control + ".json"), result);
   if (fs::exists(scratch))
     fs::remove_all(scratch);
   return result;
@@ -394,7 +396,28 @@ int main() try {
             hash_programs["input_checkpoints"]["inventory"] == digest(q / "inventory/checkpoint.json") &&
             pins["tantivy"]["checksum"] == "line_xxh32",
         "XXH32 missed the ordinary shared qualification route");
-  report["missing_api_evidence"] = missing_api_evidence(q, evidence);
+  report["missing_api_evidence"] = missing_evidence(q, evidence,
+      "missing-api-evidence", "line_xxh32", "shared_direct",
+      "Missing or inconsistent shared API direct evidence: ");
+  const auto numeric_standalone = load(pack / "evidence/standalone.json");
+  const auto numeric_integration = load(pack / "evidence/integration.json");
+  for (const auto *id : {"byte_lengths", "item_count"}) {
+    const auto &direct = numeric_standalone[id]["numeric_direct"];
+    const auto &ordinary = numeric_integration[id];
+    check(load(pack / "manifest.json")["interfaces"]["numeric_sequence_qualification"] ==
+              numeric_sequence_profile &&
+              direct["schema"] == numeric_sequence_profile &&
+              direct["observed"].size() == 7 && direct["fresh_processes"] == 2 &&
+              numeric_standalone[id]["rejected_cases"].size() == 6 &&
+              ordinary["numeric_direct"]["binding"] == direct["binding"] &&
+              ordinary["staged"]["chain"] == array({"read_lines", id, "write_numbers"}) &&
+              ordinary["staged"]["probes"].size() == 9 &&
+              ordinary["removed"]["result"] == "no complete program",
+          std::string("Incomplete numeric qualification: ") + id);
+  }
+  report["missing_numeric_evidence"] = missing_evidence(q, evidence,
+      "missing-numeric-evidence", "item_count", "numeric_direct",
+      "Missing or inconsistent numeric direct evidence: ");
   for (const auto &contract : contract_rows) {
     if (contract["capability_id"] != "prefixed_lines")
       continue;
