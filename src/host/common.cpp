@@ -17,6 +17,8 @@ const Path root =
 const Path main_repo = root.parent_path() / "unllm-upgrade";
 const Path volume = "/run/media/whisper/UNLLM_CORPUS";
 const Path runs = volume / "unllm/experiments/brick-miner";
+const std::string legacy_catalog_sha256 =
+    "e4564e3079f0b32b3379a411b170ce9af61ec80ab7938b6a974e724abd538328";
 
 void check(bool value, const std::string &message) {
   if (!value)
@@ -320,5 +322,13 @@ Path fresh_run(const std::string &prefix) {
   check(mkdtemp(pattern.data()) != nullptr,
         "cannot allocate corpus run directory");
   return pattern;
+}
+Path verified_legacy_catalog(const std::string &expected) {
+  check(expected == legacy_catalog_sha256, "No approved legacy catalog for the requested digest");
+  const auto bundle = runs / "shared-needs-ot7p54bf/run-1/decisions/bundle";
+  check(fs::canonical(bundle) == bundle, "Approved legacy catalog location changed");
+  check(sha(bytes(bundle / "SHA256SUMS")) == expected, "Approved legacy catalog digest mismatch");
+  run({"sha256sum", "--quiet", "--strict", "--check", "SHA256SUMS"}, {.cwd = bundle});
+  return bundle;
 }
 } // namespace miner

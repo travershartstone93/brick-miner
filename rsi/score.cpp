@@ -1,6 +1,7 @@
 #include "common.hpp"
 #include <algorithm>
 #include <iostream>
+#include <string_view>
 
 using namespace miner;
 namespace {
@@ -84,8 +85,9 @@ Strings builder_sandbox(const Path &builder, const Path &dir, const Path &runtim
 } // namespace
 
 int main(int argc, char **argv) try {
-  check(argc == 7,
-        "usage: rsi-score SUITE SUITE_SHA256 BUILDER BUILDER_SHA256 RUNTIME RUNTIME_SHA256");
+  const bool check_inputs = argc == 8 && std::string_view(argv[7]) == "--check-inputs";
+  check(argc == 7 || check_inputs,
+        "usage: rsi-score SUITE SUITE_SHA256 BUILDER BUILDER_SHA256 RUNTIME RUNTIME_SHA256 [--check-inputs]");
   const Path suite_path = fs::canonical(argv[1]), builder = fs::canonical(argv[3]);
   const Path runtime = fs::canonical(argv[5]);
   check_corpus(suite_path);
@@ -97,18 +99,20 @@ int main(int argc, char **argv) try {
   const auto suite = parse(raw);
   const auto compiler_pin = sha(bytes(compiler));
   check(compiler_pin == suite["compiler_sha256"].asString(), "compiler pin differs");
-  const auto catalog = fs::canonical(volume / "unllm/boilerplate/active");
+  const auto catalog_pin = suite["catalog_sha256"].asString();
+  const auto catalog = verified_legacy_catalog(catalog_pin);
   const auto manifest = catalog / "SHA256SUMS";
-  const auto catalog_pin = sha(bytes(manifest));
-  check(catalog_pin == suite["catalog_sha256"].asString(), "catalog pin differs");
-  run({"sha256sum", "--strict", "--quiet", "-c", "SHA256SUMS"}, {.cwd = catalog});
-  const auto work = fresh_run("v5-eval-private-rsi-score");
-  std::cout << work.string() << std::endl;
   auto receipt = object({{"builder_sha256", argv[4]}, {"suite_sha256", argv[2]},
                         {"compiler_sha256", compiler_pin},
                         {"catalog_generation", catalog.lexically_relative(volume).string()},
                         {"catalog_sha256", catalog_pin},
                         {"runtime_sha256", argv[6]}});
+  if (check_inputs) {
+    std::cout << dump(receipt);
+    return 0;
+  }
+  const auto work = fresh_run("v5-eval-private-rsi-score");
+  std::cout << work.string() << std::endl;
   std::vector<Path> scratch_programs;
   const auto &seed = suite["seeded_control"];
   const auto control_dir = work / "seeded-control";

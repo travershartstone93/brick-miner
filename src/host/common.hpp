@@ -13,6 +13,7 @@ using Path = fs::path;
 using Strings = std::vector<std::string>;
 using J = Json::Value;
 extern const Path root, main_repo, volume, runs;
+extern const std::string legacy_catalog_sha256;
 void check(bool condition, const std::string &message);
 std::string bytes(const Path &file);
 void save(const Path &file, const std::string &data);
@@ -56,4 +57,5 @@ Strings command_args(const J &entry);
 namespace miner {
 void check_corpus(const Path &target);
 Path fresh_run(const std::string &prefix);
+Path verified_legacy_catalog(const std::string &expected = legacy_catalog_sha256);
 } // namespace miner

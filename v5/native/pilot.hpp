@@ -19,8 +19,7 @@ inline Path sample_application() {
 }
 const inline std::string api = "reverse_record_bytes",
                          direct = "number_option_prefix";
-const inline std::string base_hash =
-    "e4564e3079f0b32b3379a411b170ce9af61ec80ab7938b6a974e724abd538328";
+const inline std::string &base_hash = legacy_catalog_sha256;
 std::string compact_hash(const J &j);
 const inline Strings sequence_keys = {"sort_lines", "reverse_order",
                                       "unique_lines", "adjacent_unique", "nonempty_lines"};

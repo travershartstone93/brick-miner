@@ -290,7 +290,8 @@ Strings qualification_command(const TestCase &test, const Path &tool, const Path
     resolved["fixtures"][name] = actual;
     check(actual == inputs["fixtures"][name].asString(), "Detached fixture pin mismatch: " + name);
   }
-  resolved["active_catalog_sha256"] = sha(bytes(volume / "unllm/boilerplate/active/SHA256SUMS"));
+  verified_legacy_catalog();
+  resolved["active_catalog_sha256"] = legacy_catalog_sha256;
   fs::create_directory(work / "scratch");
   if (uri)
     return {tool, "--qualify-uri-reader", parent.parent_path(),

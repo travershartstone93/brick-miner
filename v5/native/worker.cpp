@@ -353,9 +353,7 @@ Result launch(const Job &job, const Path &work, const Path &out,
     ro(main_repo / "build/native" / f);
   for (const auto &f : mime_inputs())
     ro(f);
-  auto base = fs::canonical(volume / "unllm/boilerplate/active");
-  ro(base);
-  append(cmd, {"--symlink", base, volume / "unllm/boilerplate/active"});
+  ro(verified_base());
   auto registry = sources();
   for (auto &s : registry) {
     if (s["approval"] == "local-pilot") {

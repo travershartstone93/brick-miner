@@ -2748,3 +2748,36 @@ The queue reproduced the historical `line_xxh32` adapter bytes and admitted both
 The recovery regression removes only `line_xxh32.shared_direct` from a disposable copy of the committed materials and repins the checkpoint. The normal queue accepts the checkpoint envelope, then refuses the binding at integration with “Missing or inconsistent shared API direct evidence.” The stage job has zero attempts. The regression recorded and released the nine programs compiled for earlier bindings in that attempted integration. The full queue regression passed. Its successful repeat reproduced both API contracts, semantic ports, ordinary receipts, and the executable bundle pin. Verification also passed on the historical XXH32 stage, the original shared reverse stage, and isolated candidate `1822836c`. [Withheld evidence receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recovery-XXHDvfA5/missing-api-evidence.json) · [Queue regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-recovery-XXHDvfA5/recovery.json)
 
 Authoring covered the common evidence checks, queue wiring, XXH32 receipt and regression control. The existing adapter, source registry, client and oracle required zero edits. Human time was unmeasured. The full pilot took 132.14 seconds wall time. XXH32 extraction and direct testing took 1.28 combined worker wall seconds. The queue used cached sources and downloaded zero bytes. One known API gained shared qualification coverage, with zero new distinct capabilities or production activations. [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-api-gate-verify-DYv6EGsU/evidence.sha256)
+
+### Frozen baseline at catalog cutover
+
+V5 mining, the frozen qualification harness, and the RSI scorer resolve the approved legacy bundle at `unllm/experiments/brick-miner/shared-needs-ot7p54bf/run-1/decisions/bundle`. They verify its original manifest SHA-256 `e4564e3079f0b32b3379a411b170ce9af61ec80ab7938b6a974e724abd538328` and run the strict member checks. The worker mounts that same bundle read-only at its original path. The live catalog is a separate selection. Queue resume still checks the recorded worker and environment pins.
+
+Build the current tools, then use a private mount to rehearse selection of reviewed package `1822836c` while retaining the approved mining baseline. The second mining command substitutes the reviewed package's executable bundle at the legacy path inside a separate private namespace. It must fail before queue initialization.
+
+~~~sh
+make .build/v5-miner .build/rsi-score .build/v5-harness check-language
+volume=/run/media/whisper/UNLLM_CORPUS
+findmnt -n --mountpoint "$volume" || exit 1
+corpus="$volume/unllm"
+r="$corpus/experiments/brick-miner"
+legacy="$r/shared-needs-ot7p54bf/run-1/decisions/bundle"
+catalog="$r/v5-qualified-category-stage-XXA2RjPW/stage/package"
+printf '%s  %s\n' \
+  1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff "$catalog/manifest.json" \
+  436db92629463daee559de2cbbc1c81519e12306d5bf01cc6d2883f3140e779c "$catalog/bundle/SHA256SUMS" \
+  e4564e3079f0b32b3379a411b170ce9af61ec80ab7938b6a974e724abd538328 "$legacy/SHA256SUMS" |
+  sha256sum --strict -c || exit 1
+w=$(mktemp -d "$r/v5-baseline-cutover-XXXXXXXX")
+mkdir "$w/boilerplate"
+ln -s -- "$catalog" "$w/boilerplate/active"
+ns=(bwrap --bind / / --ro-bind "$w/boilerplate" "$corpus/boilerplate" --chdir "$PWD" --unshare-net --die-with-parent)
+"${ns[@]}" .build/v5-miner pilot
+"${ns[@]}" --ro-bind "$catalog/bundle" "$legacy" .build/v5-miner pilot --steps 1
+printf '{}' > "$w/changed-contracts.json"
+"${ns[@]}" --ro-bind "$w/changed-contracts.json" "$legacy/providers/contracts.json" .build/v5-miner pilot --steps 1
+~~~
+
+For RSI input verification, use the original pinned suite, builder, and runtime arguments with `--check-inputs`. Running it through the same private mount checks those inputs and the frozen suite's catalog before scoring. The preflight matched the six public input fields in the original first-generation receipt. The scorer rejected the executable bundle substitution, and the pilot also rejected a changed provider document under the correct legacy manifest. All checks used private mounts. [RSI input preflight](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-baseline-cutover-JXFEeTfq/rsi-pins.json) · [Cutover evidence](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-baseline-cutover-JXFEeTfq/evidence.sha256)
+
+All 18 ordinary pilot jobs finished on their first attempt with the reviewed package selected privately. The worker inventory, queue environment and stage manifest all recorded the approved legacy digest. A zero-step resume outside the private mount returned the same stage and queue status. The frozen URI harness passed with the same legacy reference digest in its historical `active_catalog_sha256` field. The pilot's executable bundle and fixture verdicts matched the prior pilot. The fresh reverse-record fingerprint reflects main's rebuilt planner hash and its derived evidence links. Both the prior pilot and the reviewed package passed verification inside the private layout. [Pilot manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-queue-XX4DZlgu/stage/package/manifest.json) · [URI regression](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-baseline-cutover-JXFEeTfq/frozen-uri-harness/receipt.json)

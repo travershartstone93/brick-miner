@@ -31,6 +31,8 @@ make .build/rsi-score
 .build/rsi-score "$SUITE" "$SUITE_SHA256" "$BUILDER" "$BUILDER_SHA256" "$RUNTIME" "$RUNTIME_SHA256"
 ```
 
+Append `--check-inputs` to verify all input pins and print the resolved catalog generation before scoring. The frozen suite selects its approved immutable catalog by digest, independently of the live catalog pointer. The preflight exits before allocating any scoring output.
+
 | Input | SHA-256 |
 |---|---|
 | Frozen suite | `7aac7fe8220a177ed6ed42f20f0ca15305f022a751047330f28212cfca8f006e` |

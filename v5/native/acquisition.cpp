@@ -34,11 +34,7 @@ J tree_hashes(const Path &base) {
   return hashes;
 }
 Path verified_base() {
-  auto p = fs::canonical(volume / "unllm/boilerplate/active");
-  check(digest(p / "SHA256SUMS") == base_hash, "active pilot baseline changed");
-  run({"sha256sum", "--quiet", "--strict", "--check", "SHA256SUMS"},
-      {.cwd = p});
-  return p;
+  return verified_legacy_catalog();
 }
 J sources() {
   auto result = object();
