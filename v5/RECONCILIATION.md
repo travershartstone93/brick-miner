@@ -2905,3 +2905,22 @@ claim_pin=80f54781149ae8dd87968de155ec4edd4a02dd459512fe052db8e8d4b8b878bd
 ~~~
 
 The `stage` command prints a fresh package path and manifest pin. Supply them to `read` with the exact binding ID. The attachment and readback are for producer and consumer format review.
+
+### H5b exact LF reader staging trial
+
+The shared input-claim staging tool's `stage-lf` mode uses the same attachment schema on frozen pair `e36d8bf5`. The sole record addresses the effectless `x09/read_lines` row directly by logical, raw binding and detached contract digests. The package carries the byte-identical qualification archive at `evidence/retained-bindings/<logical_id>/`. Its manifest is pinned both by the package and by the claim record. The original reviewed fixture is preserved byte for byte. Only its witness paths are rebased to package-relative paths in the generated record. The inherited `sort_lines` compatibility contract and all other parent members retain their file pins.
+
+Local readback verified LF framing and LF exclusion across six distinct frozen cases and 18 stored direct and ordinary observations, including CR and unterminated tails. It refused `sort_lines` despite the shared header and refused a repinned separator claim with only empty and unterminated inputs. The earlier numeric trial reproduced its readback byte for byte. Main owns consumer integration and the saved Guided and Expert replays. [LF package manifest](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-input-claim-trial-XX6EazNk/package/manifest.json) · [Local readback](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-input-claim-trial-XX6EazNk/readback.json)
+
+~~~sh
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+make .build/v5-input-claim-trial check-language
+lf_root=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+.build/v5-input-claim-trial stage-lf \
+  "$lf_root/brick-miner/v5-reviewed-local-batch-XXfALVsI/package" \
+  "$lf_root/brick-miner/v5-read-lines-XXGYMeD0/stage" \
+  "$lf_root/v5-h5b-framing-claim-ihkyEiy3/claim-fixture.json"
+lf_package="$lf_root/brick-miner/v5-input-claim-trial-XX6EazNk/package"
+lf_package_pin=0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f
+.build/v5-input-claim-trial read "$lf_package" "$lf_package_pin" read_lines
+~~~
