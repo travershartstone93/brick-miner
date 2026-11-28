@@ -43,6 +43,52 @@ bool under(const Path &path, const Path &dir) {
 bool picker_document(const std::string &name) {
   return name == "payloads.json" || name == "provenance.json";
 }
+bool legacy_companion(const std::string &name) {
+  return name == "payloads.sha256" || name == "sources.json" || name == "reviews.json" ||
+         name == "library.txt" || name == "frozen.sha256" || name == "provenance.txt" || name == "replay.txt";
+}
+
+struct LegacyInput {
+  std::string format;
+  J pins;
+  Path alias_target;
+  std::map<std::string, std::string> documents;
+};
+using LegacyScope = std::map<Path, LegacyInput>;
+
+LegacyScope legacy_inputs(const Path &file, const std::string &pin) {
+  check_corpus(file);
+  const auto raw = bytes(file);
+  check(sha(raw) == pin, "Legacy inventory scope pin mismatch");
+  const auto scope = parse(raw);
+  check(scope["schema"] == "unllm.legacy-inventory-scope/1" && scope["sources"].isArray(),
+        "Unsupported legacy inventory scope");
+  LegacyScope inputs;
+  for (const auto &item : scope["sources"]) {
+    const auto format = item["format"].asString();
+    if (format != "picker_archive_alias" && format != "frozen_blocks" && format != "emitter_library")
+      continue;
+    const auto location = item["path"].asString();
+    check_inventory_relative(location);
+    const auto dir = project_file(volume / "unllm", location);
+    const auto &pins = item["pins"];
+    check(pins.isObject() && !pins.empty(), "Missing legacy input pins: " + location);
+    LegacyInput input{format, pins, {}, {}};
+    for (const auto &name : pins.getMemberNames()) {
+      const auto content = bytes(inventory_asset(dir, name, "legacy " + format + " input"));
+      check(pins[name] == sha(content), "Changed legacy " + format + " input: " + (dir / name).string());
+      input.documents.emplace(name, content);
+    }
+    if (format == "picker_archive_alias") {
+      const auto target = item["alias_target"].asString();
+      check_inventory_relative(target);
+      input.alias_target = project_file(volume / "unllm", target);
+    }
+    check(inputs.emplace(dir, std::move(input)).second, "Repeated legacy inventory location: " + location);
+  }
+  check(!inputs.empty(), "Legacy inventory scope has no supported additional formats");
+  return inputs;
+}
 
 struct PickerInput {
   Path library;
@@ -154,7 +200,7 @@ struct Frozen {
       check((under(dir, volume / "unllm") ||
              under(dir, main_repo / "experiments/boilerplate")) &&
                 (std::find(metadata_names.begin(), metadata_names.end(), name) !=
-                     metadata_names.end() || picker_document(name)),
+                     metadata_names.end() || picker_document(name) || legacy_companion(name)),
             "unsupported frozen inventory location");
       dirs[dir].insert(name);
     }
@@ -164,9 +210,9 @@ struct Frozen {
           dirs[stage].insert(name);
     return dirs;
   }
-  J picker_pins(const Path &dir) {
+  J document_pins(const Path &dir, const Strings &names) {
     auto pins = object();
-    for (const auto &name : picker_names) {
+    for (const auto &name : names) {
       const auto rows = db.query("SELECT bytes_sha256 FROM input WHERE path=?", {dir / name});
       if (!rows.empty())
         pins[name] = rows.front()[0];
@@ -257,6 +303,9 @@ struct Snapshot {
       reason = asset_identity.empty() ? "Unsupported template package catalog. Exact asset identity and review pending."
                : row["language"] == "cpp" ? "Template and license bytes inventoried. Rendering, dependencies, rights scope and independent construction qualification pending."
                                           : "Historical non-C++ template retained for inventory. Language outside the verified C++ route.";
+    else if (kind == "library-role")
+      reason = "Ordered legacy role, callable and implementation header verified. Semantic contracts, dependency closure "
+               "and independent construction qualification pending.";
     else if (!asset_identity.empty())
       reason = "Picker payload and retained donor files verified. Rendering, dependency and rights scope, "
                "and independent construction qualification pending.";
@@ -319,33 +368,49 @@ struct Snapshot {
                contract.empty() ? "unassessed" : dump(claims, false),
                contract.empty() ? "" : dump(proof, false), "0"});
   }
-  void inventory_picker(const Path &dir, const PickerInput &input) {
-    auto pins = prior ? prior->picker_pins(dir) : object();
+  void retain_document(const Path &dir, const std::string &name, const std::string &raw,
+                       const std::string &kind, std::size_t entries, const std::string &schema) {
+    const auto hash = sha(raw);
+    const auto retained = out / "metadata" / hash;
+    if (!fs::exists(retained))
+      save(retained, raw);
+    db.insert("INSERT INTO input VALUES(?,?,?,?,?,?,?)",
+              {dir / name, dir, hash, kind, std::to_string(entries), "", schema});
+  }
+  void inventory_picker(const Path &dir, const PickerInput &input, const LegacyInput *frozen = nullptr) {
+    const std::string payload = frozen ? "payloads.sha256" : "payloads.json";
+    const std::string provenance = frozen ? "sources.json" : "provenance.json";
+    const Strings names{"catalog.json", payload, provenance};
+    auto pins = prior ? prior->document_pins(dir, names) : object();
+    if (frozen)
+      for (const auto &name : names) {
+        check(frozen->pins[name].isString() && (!pins.isMember(name) || pins[name] == frozen->pins[name]),
+              "Frozen block input pin differs from the ledger: " + name);
+        pins[name] = frozen->pins[name];
+      }
     if (input.library == dir)
       for (const auto &name : picker_names) {
         check(!pins.isMember(name) || pins[name] == input.documents[name],
               "Picker manifest pin differs from frozen input: " + name);
         pins[name] = input.documents[name];
       }
-    const auto picker = read_picker_inventory(dir, volume / "unllm", pins);
+    const auto picker = read_picker_inventory(dir, volume / "unllm", pins, frozen != nullptr);
     for (const auto &[name, raw] : picker.documents) {
-      const auto hash = sha(raw);
-      const auto retained = out / "metadata" / hash;
-      if (!fs::exists(retained))
-        save(retained, raw);
       const auto *kind = name == "catalog.json" ? "card" :
-                         name == "payloads.json" ? "picker-payload-manifest" : "picker-provenance-manifest";
-      db.insert("INSERT INTO input VALUES(?,?,?,?,?,?,?)",
-                {dir / name, dir, hash, kind, std::to_string(name == "catalog.json" ? picker.cards.size() : 0), "",
-                 "unllm.picker-library-inventory/1"});
+                         name == payload ? "picker-payload-manifest" : "picker-provenance-manifest";
+      retain_document(dir, name, raw, kind, name == "catalog.json" ? picker.cards.size() : 0,
+          frozen ? "unllm.frozen-block-inventory/1" : "unllm.picker-library-inventory/1");
     }
+    if (frozen && frozen->documents.contains("reviews.json"))
+      retain_document(dir, "reviews.json", frozen->documents.at("reviews.json"), "picker-review-metadata", 0,
+                      "unllm.frozen-block-inventory/1");
     const auto catalog = dir / "catalog.json";
     for (unsigned i = 0; i < picker.cards.size(); ++i) {
       const auto &card = picker.cards[i];
       const auto ordinal = std::to_string(i), id = card.row["id"].asString();
       record(catalog, i, dir, "card", card.row, "", card.implementation_sha256);
       db.insert("INSERT INTO picker_join VALUES(?,?,?,?,?,?,?,?,?)",
-                {catalog, ordinal, dir / "payloads.json", dir / "provenance.json", card.implementation_sha256,
+                {catalog, ordinal, dir / payload, dir / provenance, card.implementation_sha256,
                  card.payload_sha256, card.donor_sha256, dump(card.provenance["origin"], false),
                  dump(card.provenance["selector"], false)});
       for (const auto &name : card.payloads.getMemberNames())
@@ -355,6 +420,72 @@ struct Snapshot {
         db.insert("INSERT INTO picker_file VALUES(?,?,?,?,?)",
                   {catalog, ordinal, "donor", name, card.donors[name].asString()});
     }
+  }
+  void inventory_picker_alias(const Path &dir, const LegacyInput &input) {
+    const auto catalog = dir / "catalog.json", target = input.alias_target / "catalog.json";
+    for (const auto *name : {"catalog.json", "provenance.json"}) {
+      const auto canonical = db.query("SELECT bytes_sha256 FROM input WHERE path=?", {input.alias_target / name});
+      check(input.documents.contains(name) && canonical.size() == 1 &&
+                canonical.front()[0] == sha(input.documents.at(name)),
+            "Picker alias differs from installed target: " + (dir / name).string());
+    }
+    const auto rows = db.query("SELECT j.ordinal,r.legacy_row,j.implementation_sha256 FROM picker_join j "
+                               "JOIN occurrence o ON o.input=j.catalog_input AND o.ordinal=j.ordinal "
+                               "JOIN revision r ON r.key=o.revision WHERE j.catalog_input=? ORDER BY j.ordinal", {target});
+    const auto cards = parse(input.documents.at("catalog.json"));
+    check(cards.isArray() && !cards.empty() && cards.size() == rows.size(), "Picker alias target has incomplete card joins");
+    retain_document(dir, "catalog.json", input.documents.at("catalog.json"), "card", rows.size(), "unllm.picker-archive-alias/1");
+    retain_document(dir, "provenance.json", input.documents.at("provenance.json"), "picker-provenance-manifest", 0,
+                    "unllm.picker-archive-alias/1");
+    for (unsigned i = 0; i < cards.size(); ++i) {
+      const auto ordinal = std::to_string(i);
+      check(rows[i][0] == ordinal && parse(rows[i][1]) == cards[i], "Picker alias card differs from installed revision");
+      record(catalog, i, dir, "card", cards[i], "", rows[i][2]);
+      db.insert("INSERT INTO picker_alias VALUES(?,?,?,?)", {catalog, ordinal, target, ordinal});
+    }
+  }
+  void inventory_library(const Path &dir, const LegacyInput &input) {
+    check(input.documents.contains("frozen.sha256") && input.documents.contains("provenance.txt"),
+          "Emitter library lacks frozen checksum or provenance documents");
+    const auto &frozen = input.documents.at("frozen.sha256"), &provenance = input.documents.at("provenance.txt");
+    const auto pins = inventory_checksums(frozen);
+    for (const auto &name : pins.getMemberNames())
+      check(pins[name] == digest(inventory_asset(dir, name, "emitter library member")),
+            "Changed emitter library member: " + (dir / name).string());
+    check(pins.isMember("library.txt"), "Emitter library lacks a library.txt pin");
+    const auto library = dir / "library.txt";
+    const auto raw = bytes(inventory_asset(dir, "library.txt", "emitter library"));
+    check(pins["library.txt"] == sha(raw), "Changed emitter library rows");
+    auto roles = array();
+    std::istringstream lines(raw);
+    std::set<std::string> ids;
+    for (std::string line; std::getline(lines, line);) {
+      if (line.empty() || line.starts_with('#'))
+        continue;
+      std::istringstream row(line);
+      std::string id, callable, header, packages, delimiter;
+      check(bool(row >> id >> callable >> header >> packages >> delimiter) && delimiter == ":" &&
+                ids.insert(id).second, "Invalid or ambiguous emitter library role: " + line);
+      const auto member = "bricks/" + header;
+      check(pins.isMember(member), "Emitter library header missing from frozen manifest: " + member);
+      auto dependencies = array(), required_roles = array();
+      if (packages != "-") {
+        std::istringstream input(packages);
+        for (std::string package; std::getline(input, package, ',');)
+          dependencies.append(package);
+      }
+      for (std::string required; row >> required;)
+        required_roles.append(required);
+      roles.append(object({{"id", id}, {"call", callable}, {"header", member}, {"packages", dependencies},
+          {"required_roles", required_roles}, {"line_sha256", sha(line)}, {"frozen_manifest_sha256", sha(frozen)},
+          {"provenance_sha256", sha(provenance)}}));
+    }
+    check(!roles.empty(), "Emitter library has no roles");
+    retain_document(dir, "library.txt", raw, "library-role", roles.size(), "unllm.legacy-emitter-library/1");
+    retain_document(dir, "frozen.sha256", frozen, "library-checksums", 0, "unllm.legacy-emitter-library/1");
+    retain_document(dir, "provenance.txt", provenance, "library-provenance", 0, "unllm.legacy-emitter-library/1");
+    for (unsigned i = 0; i < roles.size(); ++i)
+      record(library, i, dir, "library-role", roles[i], pins[roles[i]["header"].asString()].asString());
   }
   void inventory_file(const Path &dir, const std::string &name) {
     auto file = dir / name;
@@ -687,9 +818,10 @@ int main(int argc, char **argv) try {
     return 0;
   }
   check(
-      argc >= 3 && argc <= 12 && (argc - 3) % 3 == 0,
+      argc >= 3 && argc <= 15 && (argc - 3) % 3 == 0,
       "usage: v5-inventory STAGED_PACKAGE EXPECTED_MANIFEST_SHA256 [--frozen "
       "SNAPSHOT LEDGER_SHA256] [--picker-library MANIFEST SHA256] [--template-packages MANIFEST SHA256], "
+      "[--legacy-formats SCOPE SHA256], "
       "--replay-usage SNAPSHOT LEDGER_SHA256, "
       "--rank-supplied AUDIT AUDIT_SHA256 SNAPSHOT LEDGER_SHA256, "
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
@@ -731,7 +863,8 @@ int main(int argc, char **argv) try {
   std::unique_ptr<Frozen> prior;
   PickerInput picker;
   TemplateScope templates;
-  std::string picker_pin, template_pin;
+  LegacyScope legacy;
+  std::string picker_pin, template_pin, legacy_pin;
   for (int i = 3; i < argc; i += 3) {
     const auto flag = std::string_view(argv[i]);
     if (flag == "--frozen") {
@@ -743,12 +876,20 @@ int main(int argc, char **argv) try {
       picker = picker_input(fs::canonical(argv[i + 1]), picker_pin, argv[2]);
       check(under(picker.library, volume / "unllm/boilerplate") || under(picker.library, runs),
             "Picker library lies outside installed or isolated corpus paths");
-    } else {
-      check(flag == "--template-packages" && templates.empty(), "Unknown or repeated inventory option");
+    } else if (flag == "--template-packages") {
+      check(templates.empty(), "Repeated template inventory option");
       template_pin = argv[i + 2];
       templates = template_input(fs::canonical(argv[i + 1]), template_pin, argv[2]);
+    } else {
+      check(flag == "--legacy-formats" && legacy.empty(), "Unknown or repeated inventory option");
+      legacy_pin = argv[i + 2];
+      legacy = legacy_inputs(fs::canonical(argv[i + 1]), legacy_pin);
     }
   }
+  if (prior)
+    for (const auto &row : prior->db.query("SELECT DISTINCT generation FROM input WHERE legacy_version IN "
+                                         "('unllm.picker-archive-alias/1','unllm.frozen-block-inventory/1','unllm.legacy-emitter-library/1')"))
+      check(legacy.contains(row[0]), "Frozen ledger requires --legacy-formats for " + row[0]);
   auto dir = fresh_run("v5-migration"), out = dir / ".snapshot";
   fs::create_directory(out);
   auto dirs = prior ? prior->locations_for(pack / "bundle", base) : locations();
@@ -759,6 +900,8 @@ int main(int argc, char **argv) try {
     dirs.try_emplace(picker.library);
   for (const auto &[d, pins] : templates)
     dirs[d].insert("catalog.json");
+  for (const auto &[d, input] : legacy)
+    dirs.try_emplace(d);
   check(dirs.contains(pack / "bundle") && dirs.contains(base),
         "missing selected package or active generation in inventory");
   J summary;
@@ -775,6 +918,9 @@ int main(int argc, char **argv) try {
         PRIMARY KEY(catalog_input,ordinal),FOREIGN KEY(catalog_input,ordinal) REFERENCES occurrence(input,ordinal));
       CREATE TABLE picker_file(catalog_input TEXT,ordinal INTEGER,role TEXT,relative_path TEXT,sha256 TEXT,
         PRIMARY KEY(catalog_input,ordinal,role,relative_path),FOREIGN KEY(catalog_input,ordinal) REFERENCES picker_join(catalog_input,ordinal));
+      CREATE TABLE picker_alias(catalog_input TEXT,ordinal INTEGER,target_catalog TEXT,target_ordinal INTEGER,
+        PRIMARY KEY(catalog_input,ordinal),FOREIGN KEY(catalog_input,ordinal) REFERENCES occurrence(input,ordinal),
+        FOREIGN KEY(target_catalog,target_ordinal) REFERENCES picker_join(catalog_input,ordinal));
       CREATE TABLE template_join(catalog_input TEXT,ordinal INTEGER,implementation_sha256 TEXT,origin_json TEXT,
         PRIMARY KEY(catalog_input,ordinal),FOREIGN KEY(catalog_input,ordinal) REFERENCES occurrence(input,ordinal));
       CREATE TABLE template_file(catalog_input TEXT,ordinal INTEGER,role TEXT,relative_path TEXT,sha256 TEXT,
@@ -795,6 +941,11 @@ int main(int argc, char **argv) try {
         i.disposition,i.reason,i.activated,t.*
         FROM template_join t JOIN inventory i ON i.input=t.catalog_input AND i.ordinal=t.ordinal
         JOIN revision r ON r.key=i.revision;
+      CREATE VIEW picker_alias_inventory AS SELECT i.generation,i.id AS card_id,i.revision,i.disposition,i.activated,a.*
+        FROM picker_alias a JOIN inventory i ON i.input=a.catalog_input AND i.ordinal=a.ordinal;
+      CREATE VIEW legacy_role_inventory AS SELECT i.generation,i.input,i.ordinal,i.id AS role_id,i.revision,
+        i.header_sha256,i.disposition,i.reason,i.activated,r.legacy_row
+        FROM inventory i JOIN revision r ON r.key=i.revision WHERE i.kind='library-role';
     )sql");
     if (load(pack / "manifest.json")["interfaces"].isMember("semantic_ports"))
       for (const auto &p : load(pack / "semantic-ports.json"))
@@ -804,8 +955,9 @@ int main(int argc, char **argv) try {
                    p["cardinality_status"].asString(), sha(dump(p))});
     Snapshot snap{db, base, pack, out, admitted(pack), prior.get(), templates};
     for (const auto &[d, files] : dirs) {
-      const bool is_picker = d == installed_picker || d == picker.library ||
-                             files.contains("payloads.json") || files.contains("provenance.json");
+      const auto extra = legacy.find(d);
+      const bool is_picker = extra == legacy.end() && (d == installed_picker || d == picker.library ||
+                             files.contains("payloads.json") || files.contains("provenance.json"));
       auto role = d == base              ? "active legacy"
                   : d == pack / "bundle" ? "reviewed stage input"
                   : under(d, main_repo)  ? "sibling source metadata"
@@ -817,19 +969,36 @@ int main(int argc, char **argv) try {
       if (prior && d != base && d != pack / "bundle") {
         auto receipt = prior->db.query(
             "SELECT legacy_manifest_sha256 FROM generation WHERE path=?", {d});
-        check(receipt.size() == 1 || (receipt.empty() && (is_picker || templates.contains(d))), "missing frozen generation identity");
+        check(receipt.size() == 1 || (receipt.empty() && (is_picker || templates.contains(d) || extra != legacy.end())),
+              "missing frozen generation identity");
         if (!receipt.empty())
           manifest_pin = receipt.front()[0];
       } else if (fs::is_regular_file(manifest))
         manifest_pin = digest(manifest);
       db.insert("INSERT INTO generation VALUES(?,?,?)",
                 {d, role, manifest_pin});
+      if (extra != legacy.end()) {
+        const auto &input = extra->second;
+        const auto pinned = prior ? prior->document_pins(d, files.empty() ? Strings{} : Strings{files.begin(), files.end()})
+                                  : object();
+        for (const auto &[name, raw] : input.documents)
+          check(!pinned.isMember(name) || pinned[name] == sha(raw), "Legacy document differs from frozen ledger: " + (d / name).string());
+        if (input.format == "frozen_blocks")
+          snap.inventory_picker(d, {}, &input);
+        else if (input.format == "emitter_library")
+          snap.inventory_library(d, input);
+        // Alias rows are joined after their target has been imported.
+        continue;
+      }
       if (is_picker)
         snap.inventory_picker(d, picker);
       for (const auto &name : files)
         if (!is_picker || std::find(picker_names.begin(), picker_names.end(), name) == picker_names.end())
           snap.inventory_file(d, name);
     }
+    for (const auto &[d, input] : legacy)
+      if (input.format == "picker_archive_alias")
+        snap.inventory_picker_alias(d, input);
     check(db.query("SELECT i.path FROM input i WHERE entries!=(SELECT COUNT(*) "
                    "FROM occurrence o WHERE o.input=i.path)")
               .empty(),
@@ -874,9 +1043,12 @@ int main(int argc, char **argv) try {
          {"stage_contracts", ids},
          {"activated", 0},
          {"picker_library_inventory", object({
-             {"cards", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM picker_join")[0][0]))},
-             {"files_by_role", count_by(db, "SELECT role,COUNT(*) FROM picker_file GROUP BY role")},
-             {"dispositions", count_by(db, "SELECT disposition,COUNT(*) FROM picker_inventory GROUP BY disposition")},
+             {"cards", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM picker_join j JOIN input i ON "
+                 "i.path=j.catalog_input WHERE i.legacy_version='unllm.picker-library-inventory/1'")[0][0]))},
+             {"files_by_role", count_by(db, "SELECT f.role,COUNT(*) FROM picker_file f JOIN input i ON i.path=f.catalog_input "
+                 "WHERE i.legacy_version='unllm.picker-library-inventory/1' GROUP BY f.role")},
+             {"dispositions", count_by(db, "SELECT p.disposition,COUNT(*) FROM picker_inventory p JOIN input i ON i.path=p.catalog_input "
+                 "WHERE i.legacy_version='unllm.picker-library-inventory/1' GROUP BY p.disposition")},
              {"input_manifest_sha256", picker_pin.empty() ? J() : J(picker_pin)}})},
          {"template_package_inventory", object({
              {"occurrences", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM template_join")[0][0]))},
@@ -884,6 +1056,15 @@ int main(int argc, char **argv) try {
              {"files_by_role", count_by(db, "SELECT role,COUNT(*) FROM template_file GROUP BY role")},
              {"dispositions", count_by(db, "SELECT disposition,COUNT(*) FROM template_inventory GROUP BY disposition")},
              {"input_manifest_sha256", template_pin.empty() ? J() : J(template_pin)}})},
+         {"supported_legacy_inventory", object({
+             {"input_scope_sha256", legacy_pin.empty() ? J() : J(legacy_pin)},
+             {"block_cards", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM picker_join j JOIN input i ON "
+                 "i.path=j.catalog_input WHERE i.legacy_version='unllm.frozen-block-inventory/1'")[0][0]))},
+             {"block_files_by_role", count_by(db, "SELECT f.role,COUNT(*) FROM picker_file f JOIN input i ON i.path=f.catalog_input "
+                 "WHERE i.legacy_version='unllm.frozen-block-inventory/1' GROUP BY f.role")},
+             {"picker_alias_cards", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM picker_alias")[0][0]))},
+             {"ordered_roles", Json::UInt64(std::stoull(db.query("SELECT COUNT(*) FROM legacy_role_inventory")[0][0]))},
+             {"role_headers", Json::UInt64(std::stoull(db.query("SELECT COUNT(DISTINCT header_sha256) FROM legacy_role_inventory")[0][0]))}})},
          {"scope",
           "Unpacked catalog.json, components.json, providers/library.json and "
           "providers/contracts.json "

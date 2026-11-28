@@ -13,5 +13,5 @@ struct PickerInventory {
 };
 
 PickerInventory read_picker_inventory(const miner::Path &library, const miner::Path &corpus,
-                                      const miner::J &document_pins);
+                                      const miner::J &document_pins, bool frozen_blocks = false);
 } // namespace v5

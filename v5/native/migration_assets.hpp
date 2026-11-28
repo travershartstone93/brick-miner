@@ -24,4 +24,6 @@ inline miner::Path inventory_asset(const miner::Path &root, const std::string &n
                "Missing " + context + ": " + (root / name).string());
   return miner::project_file(root, name);
 }
+
+miner::J inventory_checksums(const std::string &raw);
 } // namespace v5

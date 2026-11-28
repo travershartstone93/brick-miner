@@ -2568,3 +2568,25 @@ r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
 ~~~
 
 Two catalogs in the pinned picker ledger account for all three template-package occurrences and eight file references. Independent readback recomputed two distinct exact revisions. Installed and historical `cpp-namespace-file-pair` share one revision covering `header.h.j2`, `source.cpp.j2` and `LICENSE`. Initial and clean imports from the picker ledger and replay from the upgraded frozen snapshot produced SQLite digest `1f0280484b74cf061f84059ec5d6960247af13286503ecdab5ad79f9bd545e0b`. The three source row digests and picker rows matched the previous ledger. A changed template, missing license and changed license were refused in isolated controls. Both package IDs returned zero hits in the candidate's qualified provider, ordinary and opt-in binding, and class lookups. SQLite integrity, foreign-key and C++ language checks passed. No templates were rendered, staged or activated. Main's next track is independent readback for the H1b exit reassessment. Historical formats beyond the frozen unpacked inventory remain unverified. [Summary](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXSHCr0T/snapshot/summary.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-template-migration-verify-yn1vvD0o/evidence.sha256)
+
+### H1b supported B15, B16 and B19 legacy inventory
+
+The shared migration runner uses the existing main scope profile to load the three remaining supported formats. B16's checksum manifest feeds the picker asset join, with source records indexed by card ID. File-list records and retained snippet donors verify against local donor bytes. The three native-adapter records bind their declared API and package lists to the archived adapter payload. Dependency closure, rights and construction qualification remain pending. The B19 loader verifies the frozen checksum manifest and keeps each role's callable, header, package list and required roles in the original order. B15 catalog and provenance bytes must match the installed picker. The `picker_alias_inventory` view links each historical occurrence to the same installed revision. These links add zero distinct revisions or duplicate assets. [Main scope profile](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-supported-legacy-migration-YH5ERKpT/scope.json)
+
+~~~sh
+make .build/v5-inventory
+findmnt -n --mountpoint /run/media/whisper/UNLLM_CORPUS || exit 1
+r=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner
+.build/v5-inventory "$r/v5-queue-XXk1tahQ/stage/package" \
+  6f61746dd99d14505eae2ad5717f27d2cde4a72e27147fcee445ae6e61d56fe6 \
+  --frozen "$r/v5-migration-XXSHCr0T/snapshot" \
+  1f0280484b74cf061f84059ec5d6960247af13286503ecdab5ad79f9bd545e0b \
+  --picker-library "$r/v5-picker-migration-verify-wu7odxAC/inputs.json" \
+  474db5c1b6f2aa1fe7acd56e1a5f51f89d0594243292ad8433ba1d74ee3f29d5 \
+  --template-packages "$r/v5-template-migration-verify-yn1vvD0o/inputs.json" \
+  616b3e8a18c77766990ae466ba641ca866ca08006e8c3531b45fbe0d3c35227e \
+  --legacy-formats "$r/v5-supported-legacy-migration-YH5ERKpT/scope.json" \
+  c03aef38d3a3d46215c4c8fbe1d7909561f1a261fdeebe4311997b0f0155f059
+~~~
+
+The successor accounted for 43 B16 cards, 82 payload files and 68 verified donor-file references, 11 B19 roles with seven headers, and 32 B15 alias occurrences. The existing picker and template joins matched the previous ledger. Independent readback recomputed all 43 B16 revisions and verified B19's ordered rows and header pins, plus every B15 alias target. Clean and upgraded frozen replays yielded identical SQLite digest `a1a4025c98cad4c9682db25e3a414248e2fd6cc9031d03b74297dd3c04f3c6e2`. Isolated controls rejected a repinned B15 catalog that differed from its target, a changed B16 payload and a reordered B19 role input. SQLite integrity, foreign-key and language checks passed. New entries remain legacy-only pending review. Activations were zero. Main's next track is independent readback of this candidate-bound ledger and H1b exit reassessment on the supported scope. [Ledger](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXCBRone/snapshot/ledger.sqlite) · [Summary](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-migration-XXCBRone/snapshot/summary.json) · [Evidence pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-supported-legacy-migration-YH5ERKpT/evidence.sha256)
