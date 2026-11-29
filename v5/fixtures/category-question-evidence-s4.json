@@ -1,0 +1,30 @@
+{
+  "schema": "unllm.category-question-evidence-batch/1",
+  "generation_sha256": "e36d8bf5ce6d2b68c75422bd1555db77f463e5be6264c4d69d07c16116223621",
+  "witnesses": {
+    "file": "v5-h5b-s4-reviewed-relationship-b07PXM5f/witnesses.json",
+    "sha256": "f112a3b2f40dd03dd5e5a77c3e303fce8456472547ca7037f101edbb3c7684d7"
+  },
+  "profiles": {
+    "lf": {
+      "registry": {
+        "file": "v5-h5b-s4-discovery-T1D8u277/inputs/lf/questions.json",
+        "sha256": "ed0b85d9966e729b0363884983da1db1acf44e875d56eb54e328256ae3b05eee"
+      },
+      "descriptor_sha256": "aa7f5432ea39b208a6d672bcf5fff48792a6fa00f3ba8229fd421870b0cb1f68",
+      "contract_digest": "d8fc6f901c2fab534ffc13f8cce4faac39e2d3e847089c10579c602e227ff105"
+    },
+    "json": {
+      "registry": {
+        "file": "v5-h5b-s4-discovery-T1D8u277/inputs/json/questions.json",
+        "sha256": "5f7774b0534b57bd459ed131af1dd69932ad96647d67055e514f7493488730d9"
+      },
+      "descriptor_sha256": "00b1ae7ca4213b8fb19cc8bbb2aa5dfd75446f27c04756e4b4d67ba02e3e4cf6",
+      "contract_digest": "dc37a9c5e7cc23d031a4cf89f9127dfb7a8b0483a652e425550cfef8a8cb8fe7",
+      "review": {
+        "file": "input-record-claims-numeric.json",
+        "sha256": "f916157ff123d30fac76bb41431f281b206e4c6dc5383f8c29379108a48f0e6b"
+      }
+    }
+  }
+}
