@@ -35,22 +35,22 @@ Strings intake_args(const Path &cli, const Path &gap, const std::string &gap_pin
           "0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f"};
 }
 
-J check_intake_replay(const Strings &args, const J &input) {
-  const auto first = receipt(args, "returned_to_intake");
-  const auto repeat = receipt(args, "returned_to_intake");
+J check_open_replay(const Strings &args, const J &input, const std::string &disposition) {
+  const auto first = receipt(args, disposition);
+  const auto repeat = receipt(args, disposition);
   const auto &result = first["receipt"];
   check(first["sha256"] == repeat["sha256"] &&
             result["gap_sha256"] == J(args[2]) &&
             result["catalog_sha256"] == input["catalog_sha256"] &&
+            result["reviewed_catalog_sha256"] == J(args[5]) &&
             result["gap_id"] == input["gap_id"] &&
             result["obligation_ids"] == input["obligation_ids"] &&
             result["typed_task_sha256"] == J(compact_hash(input["typed_task"])) &&
             result["diagnosis"] == input["diagnosis"] &&
-            result["diagnosis"]["kind"] == "unsupported_semantics" &&
             result["proposed_providers"] == array() &&
             result.isMember("proposed_catalog_sha256") &&
             result["proposed_catalog_sha256"].isNull(),
-        "Intake return changed the admitted task, diagnosis, or authority");
+        "Open gap return changed the admitted task, diagnosis, or authority");
   return object({{"path", first["file"]}, {"repeat_path", repeat["file"]},
                  {"sha256", first["sha256"]}, {"gap_id", result["gap_id"]},
                  {"typed_task_sha256", result["typed_task_sha256"]}});
@@ -80,7 +80,7 @@ J check_lf_gap(const Path &cli, const Path &controls) {
   const auto args = intake_args(cli, gap,
       "55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b");
   const auto input = load(gap);
-  auto result = check_intake_replay(args, input);
+  auto result = check_open_replay(args, input, "returned_to_intake");
   check(result["sha256"] == "402e2ae109332ecbf30cd495af3870345eb34b8822ed395fcceef58d2b35f7ba",
         "Earlier LF intake receipt bytes changed");
   auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
@@ -120,7 +120,7 @@ J check_utf8_gap(const Path &cli, const Path &controls) {
   const auto utf8 = handoff / "scalars/jobs/file-build-VeAQLY/gap.json";
   const auto plain_args = intake_args(cli, plain,
       "a2989aa96e50224dbde7163935e719f1b81bc2bfcb1d58bea5090d17a29b2661");
-  const auto plain_result = check_intake_replay(plain_args, load(plain));
+  const auto plain_result = check_open_replay(plain_args, load(plain), "returned_to_intake");
   check(plain_result["sha256"] == "bb83a5a4a6948247f2b04ea7861037237e4931b351443f094fadaaf69ae9b951",
         "Plain intake receipt bytes changed");
   const auto args = intake_args(cli, utf8,
@@ -129,7 +129,7 @@ J check_utf8_gap(const Path &cli, const Path &controls) {
   check(input["typed_task"]["input"]["domain"] == "valid_utf8" &&
             input["input_domain_obligations"] == array({"S1", "field.file.input.domain"}),
         "Frozen UTF-8 premise or its S1 obligation link differs");
-  auto result = check_intake_replay(args, input);
+  auto result = check_open_replay(args, input, "returned_to_intake");
   check(result["gap_id"] != plain_result["gap_id"] &&
             result["typed_task_sha256"] != plain_result["typed_task_sha256"],
         "Plain input and UTF-8 premise shared an identity");
@@ -166,18 +166,19 @@ J check_strict_json_gap(const Path &cli, const Path &wrong_origin, const Path &c
   const auto gap = volume / "unllm/experiments/v5-h5b-catalog-miss-E4myqk15"
                             "/verified-a/reader-only/jobs/file-build-ACDMrw/gap.json";
   const auto review = runs / "v5-reviewed-local-batch-XXXWCWK2/package";
-  const Strings args{cli, gap,
-                     "bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636",
-                     wrong_origin, review,
-                     "cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47"};
+  Strings args{cli, gap,
+               "bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636",
+               review, review,
+               "cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47"};
   const auto input = load(gap);
   check(input["typed_task"]["input"]["domain"] == "strict_json_int64_array" &&
             input["input_domain_obligations"] == array({"S2", "S6", "field.file.input.domain"}) &&
             input["diagnosis"]["route"] == "catalog_review",
         "Frozen JSON domain, obligation links, or diagnosis differ");
-  // A deliberately mismatched origin should fail at the package pin, after
-  // the sealed JSON premise and its complete identity have been parsed.
-  rejected(args, "handoff manifest digest mismatch");
+  auto bad = args;
+  bad[3] = wrong_origin;
+  rejected(bad, "handoff manifest digest mismatch");
+  rejected(args, "Qualified view changed inherited manifest metadata");
 
   auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
     refused_input(args, controls, mutated, name, why);
@@ -194,11 +195,31 @@ J check_strict_json_gap(const Path &cli, const Path &wrong_origin, const Path &c
   mutated = input;
   mutated["input_domain_obligations"][1] = "S5";
   refusal(mutated, "strict-json-rebound-obligation", "gap identity differs");
-  return object({{"gap_id", input["gap_id"]},
-                 {"negative_controls", array({"valid gap with wrong origin pin",
-                                              "wrong input MIME", "wrong input port",
-                                              "missing domain obligations",
-                                              "rebound obligation with stale identity"})}});
+
+  append(args, {"--reviewed-local-batch",
+                runs / "v5-qualified-category-stage-XXA2RjPW/stage/package",
+                runs / "v5-numeric-demand-XXPP3Ge2/package",
+                root / "v5/fixtures/reviewed-local-reader.json",
+                "b1ded64dc811d7c0f69db65b72a9c52cbeb905903ef5774eb9800d94b3db4b56"});
+  auto result = check_open_replay(args, input, "no_direct_binding_in_reviewed_catalog");
+  const auto inventory = load(result["path"].asString())["inventory"];
+  check(inventory["scanned_binding_count"] == 110 && inventory["direct"] == array() &&
+            inventory["input_readers"] == array({"read_json_integer_array", "read_json_integer_array_input"}) &&
+            inventory["output_writers"] == array({"write_numbers"}),
+        "Reader-only inventory differs from the pinned catalog");
+  bad = args;
+  bad[9] = root / "v5/fixtures/reviewed-local-pair.json";
+  rejected(bad, "Reviewed selection pin differs");
+  bad[10] = "8cd9d1f9d2bce91b83d7aed5c35e0c1c2962fe654a9a44ca7ad72e4f1cbba944";
+  rejected(bad, "Reviewed batch inventory or inherited release metadata differs");
+  bad = args;
+  bad[4] = wrong_origin;
+  rejected(bad, "Reviewed local batch requires the exact catalog-review origin");
+  result["negative_controls"] = array({"wrong origin manifest", "generic verifier without batch authority",
+                                       "wrong input MIME", "wrong input port", "missing domain obligations",
+                                       "rebound obligation with stale identity", "selection pin mismatch",
+                                       "approved pair selection substituted for reader", "review is not origin"});
+  return result;
 }
 } // namespace
 int main() try {

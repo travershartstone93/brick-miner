@@ -2968,3 +2968,22 @@ package="$experiments/brick-miner/v5-reviewed-local-batch-XXXWCWK2/package"
 .build/v5-gap-review "$gap" bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636 \
   "$package" "$package" cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47
 ~~~
+
+### H5b reviewed reader-only catalog return
+
+The explicit batch option checks a `catalog_review` gap against its exact origin and review manifest. It calls the existing read-only batch verifier in `v5-inventory` with the pinned parent, qualification and selection. A substituted pair selection with its correct hash fails against the reader-only manifest. A different review package fails the origin check. The default generic verifier continues to refuse the additive header. [Controls and external pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXnZqdv5/controls.json)
+
+Two returns on `cb664994` matched byte for byte. The pinned inventory has 110 raw bindings, the JSON integer reader and its connector, `write_numbers`, and zero direct `integers` → `integers` bindings. The disposition is `no_direct_binding_in_reviewed_catalog`, with the original gap and task identity and zero jobs, proposals or activation. The legacy and UTF-8 receipt hashes still match. `make check-v5-gap check-language` passed. Main can run its independent return readback with the original gap and this exact package. [Returned receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-review-XXeJvLfN/receipt.json)
+
+~~~sh
+make .build/v5-gap-review
+experiments=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+miner_root="$experiments/brick-miner"
+gap="$experiments/v5-h5b-catalog-miss-E4myqk15/verified-a/reader-only/jobs/file-build-ACDMrw/gap.json"
+package="$miner_root/v5-reviewed-local-batch-XXXWCWK2/package"
+.build/v5-gap-review "$gap" bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636 \
+  "$package" "$package" cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47 \
+  --reviewed-local-batch "$miner_root/v5-qualified-category-stage-XXA2RjPW/stage/package" \
+  "$miner_root/v5-numeric-demand-XXPP3Ge2/package" v5/fixtures/reviewed-local-reader.json \
+  b1ded64dc811d7c0f69db65b72a9c52cbeb905903ef5774eb9800d94b3db4b56
+~~~

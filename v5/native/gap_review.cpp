@@ -3,6 +3,7 @@
 #include "pilot.hpp"
 #include <algorithm>
 #include <iostream>
+#include <string_view>
 #include <utility>
 
 using namespace v5;
@@ -330,17 +331,31 @@ J review(const Path &pack, const J &g, const J &task, const J &selected) {
 }
 } // namespace
 int main(int argc, char **argv) try {
-  check(argc == 6 || argc == 8,
+  const bool batch = argc == 11 && std::string_view(argv[6]) == "--reviewed-local-batch";
+  check(argc == 6 || argc == 8 || batch,
         "usage: v5-gap-review GAP GAP_PIN ORIGIN_PACKAGE REVIEW_PACKAGE "
-        "REVIEW_PIN [MAIN_DECISION DECISION_PIN]");
+        "REVIEW_PIN [MAIN_DECISION DECISION_PIN | "
+        "--reviewed-local-batch PARENT QUALIFICATION SELECTION SELECTION_PIN]");
   auto g = pinned(argv[1], argv[2]);
   auto task = admitted_task(g);
   auto origin = fs::canonical(argv[3]), pack = fs::canonical(argv[4]);
-  const auto verify_package = g["diagnosis"]["route"] == "intake" ?
-      verify_intake_inventory : verify;
-  verify_package(origin, g["catalog_sha256"].asString());
-  if (pack != origin || g["catalog_sha256"].asString() != argv[5])
-    verify_package(pack, argv[5]);
+  const auto &route = g["diagnosis"]["route"];
+  const auto origin_pin = g["catalog_sha256"].asString();
+  if (batch) {
+    check(route == "catalog_review" && origin == pack && origin_pin == argv[5],
+          "Reviewed local batch requires the exact catalog-review origin");
+    const auto verifier = fs::canonical("/proc/self/exe").parent_path() / "v5-inventory";
+    const auto proof = parse(run({verifier, "--verify-reviewed-local-batch", origin, origin_pin,
+                                  argv[7], argv[8], argv[9], argv[10]}));
+    check(proof["schema"] == "unllm.reviewed-local-batch/1" &&
+              proof["manifest_sha256"] == origin_pin && proof["selection_sha256"] == argv[10],
+          "Reviewed local batch readback differs from the pinned inputs");
+  } else {
+    const auto verify_package = route == "intake" ? verify_intake_inventory : verify;
+    verify_package(origin, origin_pin);
+    if (pack != origin || origin_pin != argv[5])
+      verify_package(pack, argv[5]);
+  }
   J decision;
   if (argc == 8) {
     decision = pinned(argv[6], argv[7]);
