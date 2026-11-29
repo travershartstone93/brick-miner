@@ -51,6 +51,7 @@ void check_obligation_ids(const J &ids) {
     previous = id.asString();
   }
 }
+constexpr auto domain_obligations = "input_domain_obligations";
 constexpr auto framing_obligations = "input_record_framing_obligations";
 constexpr auto separator_obligations = "input_separator_policy_obligations";
 
@@ -58,7 +59,7 @@ J admitted_task(const J &g) {
   fields(g,
          {"schema", "goal_id", "obligation_ids", "typed_task", "gap_id",
           "catalog_sha256", "environment", "diagnosis", "mining_authorized"},
-         {framing_obligations, separator_obligations});
+         {domain_obligations, framing_obligations, separator_obligations});
   check(g["schema"] == "unllm.capability-gap/1" &&
             g["mining_authorized"].isBool() && !g["mining_authorized"].asBool(),
         "unsupported or executable gap export");
@@ -76,7 +77,7 @@ J admitted_task(const J &g) {
     const auto &p = task[dir];
     Strings optional{"role", "unit", "cardinality", "unit_status"};
     if (dir == "input")
-      append(optional, {"record_framing", "separator_policy"});
+      append(optional, {"domain", "record_framing", "separator_policy"});
     fields(p, {"port"}, optional);
     for (const auto &name : p.getMemberNames())
       text_field(p[name]);
@@ -86,6 +87,11 @@ J admitted_task(const J &g) {
             "inconsistent requested unit");
   }
   const auto &input = std::as_const(task)["input"];
+  if (input.isMember("domain")) {
+    check(input["domain"] == "valid_utf8", "unsupported file input domain");
+    check(task["input_type"] == "text/plain" && input["port"] == "strings",
+          "valid UTF-8 premise requires a plain text string input");
+  }
   if (input.isMember("record_framing") || input.isMember("separator_policy")) {
     check(task["input_type"] == "text/plain" && input["port"] == "strings" &&
               input["cardinality"] == "sequence",
@@ -96,7 +102,8 @@ J admitted_task(const J &g) {
   }
   auto admission = object({{"goal_id", g["goal_id"]}, {"obligation_ids", ids}});
   for (const auto &[key, obligations] :
-       {std::pair{"record_framing", framing_obligations},
+       {std::pair{"domain", domain_obligations},
+        std::pair{"record_framing", framing_obligations},
         std::pair{"separator_policy", separator_obligations}}) {
     check(input.isMember(key) == g.isMember(obligations),
           "confirmed input field and obligations must travel together: " + std::string(key));

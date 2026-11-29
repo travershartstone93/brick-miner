@@ -1,7 +1,6 @@
 #include "pilot.hpp"
 #include <iostream>
 #include <sstream>
-#include <utility>
 using namespace v5;
 namespace {
 const std::string successor =
@@ -30,20 +29,19 @@ void rejected(const Strings &args, const std::string &reason) {
         "expected rejection " + reason + ", observed " + p.err);
 }
 
-J check_lf_gap(const Path &cli, const Path &controls) {
-  const auto gap = volume / "unllm/experiments/v5-h5b-code-point-intent-gap-7Lm87kNh"
-                            "/verified-a/scalars/gap/gap.json";
+Strings intake_args(const Path &cli, const Path &gap, const std::string &gap_pin) {
   const auto package = runs / "v5-input-claim-trial-XX6EazNk/package";
-  const std::string catalog_pin =
-      "0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f";
-  const Strings args{cli, gap,
-                     "55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b",
-                     package, package, catalog_pin};
-  const auto input = load(gap);
+  return {cli, gap, gap_pin, package, package,
+          "0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f"};
+}
+
+J check_intake_replay(const Strings &args, const J &input) {
   const auto first = receipt(args, "returned_to_intake");
   const auto repeat = receipt(args, "returned_to_intake");
   const auto &result = first["receipt"];
   check(first["sha256"] == repeat["sha256"] &&
+            result["gap_sha256"] == J(args[2]) &&
+            result["catalog_sha256"] == input["catalog_sha256"] &&
             result["gap_id"] == input["gap_id"] &&
             result["obligation_ids"] == input["obligation_ids"] &&
             result["typed_task_sha256"] == J(compact_hash(input["typed_task"])) &&
@@ -52,27 +50,48 @@ J check_lf_gap(const Path &cli, const Path &controls) {
             result["proposed_providers"] == array() &&
             result.isMember("proposed_catalog_sha256") &&
             result["proposed_catalog_sha256"].isNull(),
-        "LF intake return changed the admitted task, diagnosis, or authority");
+        "Intake return changed the admitted task, diagnosis, or authority");
+  return object({{"path", first["file"]}, {"repeat_path", repeat["file"]},
+                 {"sha256", first["sha256"]}, {"gap_id", result["gap_id"]},
+                 {"typed_task_sha256", result["typed_task_sha256"]}});
+}
 
+void refused_input(Strings args, const Path &controls, const J &mutated,
+                   const std::string &name, const std::string &why) {
+  const auto file = controls / (name + ".json");
+  write(file, mutated);
+  args[1] = file;
+  args[2] = digest(file);
+  rejected(args, why);
+}
+
+void rehash_identity(J &gap) {
+  auto identity = object();
+  for (const auto *field : {"goal_id", "obligation_ids", "typed_task", "input_domain_obligations",
+                           "input_record_framing_obligations", "input_separator_policy_obligations"})
+    if (gap.isMember(field))
+      identity[field] = gap[field];
+  gap["gap_id"] = compact_hash(identity);
+}
+
+J check_lf_gap(const Path &cli, const Path &controls) {
+  const auto gap = volume / "unllm/experiments/v5-h5b-code-point-intent-gap-7Lm87kNh"
+                            "/verified-a/scalars/gap/gap.json";
+  const auto args = intake_args(cli, gap,
+      "55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b");
+  const auto input = load(gap);
+  auto result = check_intake_replay(args, input);
+  check(result["sha256"] == "402e2ae109332ecbf30cd495af3870345eb34b8822ed395fcceef58d2b35f7ba",
+        "Earlier LF intake receipt bytes changed");
   auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
-    auto bad = args;
-    const auto file = controls / (name + ".json");
-    write(file, mutated);
-    bad[1] = file;
-    bad[2] = digest(file);
-    rejected(bad, why);
+    refused_input(args, controls, mutated, name, why);
   };
   auto mutated = input;
   mutated["input_record_framing_obligations"][0] = "S3";
   refusal(mutated, "lf-rebound-obligation", "gap identity differs");
   mutated["input_record_framing_obligations"][0] = "Q1";
   // Even an internally consistent replacement digest cannot cite an unadmitted ID.
-  auto identity = object();
-  for (const auto *field : {"goal_id", "obligation_ids", "typed_task",
-                            "input_record_framing_obligations",
-                            "input_separator_policy_obligations"})
-    identity[field] = std::as_const(mutated)[field];
-  mutated["gap_id"] = compact_hash(identity);
+  rehash_identity(mutated);
   refusal(mutated, "lf-unadmitted-obligation", "outside admitted obligations");
   mutated = input;
   mutated.removeMember("input_separator_policy_obligations");
@@ -87,15 +106,60 @@ J check_lf_gap(const Path &cli, const Path &controls) {
   mutated["diagnosis"]["route"] = "construction";
   refusal(mutated, "lf-attachment-outside-intake", "Qualified view changed inherited manifest metadata");
 
-  return object({{"path", first["file"]}, {"repeat_path", repeat["file"]},
-                 {"sha256", first["sha256"]}, {"gap_id", result["gap_id"]},
-                 {"typed_task_sha256", result["typed_task_sha256"]},
-                 {"negative_controls", array({"rebound obligation with stale gap identity",
+  result["negative_controls"] = array({"rebound obligation with stale gap identity",
+                                       "unadmitted obligation with recomputed identity",
+                                       "missing separator obligations",
+                                       "unsupported separator policy", "wrong input type",
+                                       "claim attachment outside intake"});
+  return result;
+}
+
+J check_utf8_gap(const Path &cli, const Path &controls) {
+  const auto handoff = volume / "unllm/experiments/v5-h5b-utf8-premise-JzmeTSwS/verified-a";
+  const auto plain = handoff / "plain/jobs/file-build-reKjqD/gap.json";
+  const auto utf8 = handoff / "scalars/jobs/file-build-VeAQLY/gap.json";
+  const auto plain_args = intake_args(cli, plain,
+      "a2989aa96e50224dbde7163935e719f1b81bc2bfcb1d58bea5090d17a29b2661");
+  const auto plain_result = check_intake_replay(plain_args, load(plain));
+  check(plain_result["sha256"] == "bb83a5a4a6948247f2b04ea7861037237e4931b351443f094fadaaf69ae9b951",
+        "Plain intake receipt bytes changed");
+  const auto args = intake_args(cli, utf8,
+      "ee90f729ef2b542c0a548854ef1315a08f7dce6f26d0f201da3808a190375461");
+  const auto input = load(utf8);
+  check(input["typed_task"]["input"]["domain"] == "valid_utf8" &&
+            input["input_domain_obligations"] == array({"S1", "field.file.input.domain"}),
+        "Frozen UTF-8 premise or its S1 obligation link differs");
+  auto result = check_intake_replay(args, input);
+  check(result["gap_id"] != plain_result["gap_id"] &&
+            result["typed_task_sha256"] != plain_result["typed_task_sha256"],
+        "Plain input and UTF-8 premise shared an identity");
+
+  auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
+    refused_input(args, controls, mutated, name, why);
+  };
+  auto mutated = input;
+  mutated.removeMember("input_domain_obligations");
+  refusal(mutated, "utf8-missing-obligations", "must travel together: domain");
+  mutated = input;
+  mutated["typed_task"]["input"].removeMember("domain");
+  refusal(mutated, "utf8-missing-premise", "must travel together: domain");
+  mutated = input;
+  mutated["input_domain_obligations"][0] = "S2";
+  refusal(mutated, "utf8-rebound-obligation", "gap identity differs");
+  mutated["input_domain_obligations"][0] = "Q1";
+  rehash_identity(mutated);
+  refusal(mutated, "utf8-unadmitted-obligation", "outside admitted obligations: domain");
+  mutated = input;
+  mutated["typed_task"]["input"]["domain"] = "repair_utf8";
+  refusal(mutated, "utf8-unknown-domain", "unsupported file input domain");
+  mutated = input;
+  mutated["typed_task"]["input_type"] = "application/json";
+  refusal(mutated, "utf8-wrong-input-type", "valid UTF-8 premise requires a plain text string input");
+  return object({{"premise", result}, {"plain", plain_result},
+                 {"negative_controls", array({"missing domain obligations", "missing UTF-8 premise",
+                                              "rebound obligation with stale identity",
                                               "unadmitted obligation with recomputed identity",
-                                              "missing separator obligations",
-                                              "unsupported separator policy",
-                                              "wrong input type",
-                                              "claim attachment outside intake"})}});
+                                              "unsupported domain", "wrong input type"})}});
 }
 } // namespace
 int main() try {
@@ -203,6 +267,7 @@ int main() try {
              "wrong origin catalog", "selection for another obligation",
              "same-signature substitution"});
   results["intake"] = check_lf_gap(cli, ev);
+  results["utf8_intake"] = check_utf8_gap(cli, ev);
   write(ev / "controls.json", results);
   std::cout << (ev / "controls.json").string() << " "
             << digest(ev / "controls.json") << '\n';

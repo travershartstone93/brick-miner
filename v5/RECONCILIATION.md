@@ -2947,3 +2947,9 @@ package="$experiments/brick-miner/v5-input-claim-trial-XX6EazNk/package"
 .build/v5-gap-review "$gap" 55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b \
   "$package" "$package" 0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f
 ~~~
+
+### H5b confirmed UTF-8 premise intake
+
+The gap reader now accepts the confirmed `valid_utf8` domain on a plain text string input. The domain and its normalized obligation subset travel together in the admitted identity. Main's sealed gap `d2b37508` retains the S1 and `field.file.input.domain` links. Malformed-input behavior remains unspecified. Two byte-identical returns preserved the original gap, typed-task and diagnostic identities and reported `returned_to_intake` for `unsupported_semantics`, with zero jobs, proposals or activation. [Premise intake receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-review-XXybrTJC/receipt.json)
+
+`make check-v5-gap check-language` replayed both premise and plain input twice. The plain gap `ba518627` still produces `bb83a5a4`. The older framed receipt `402e2ae1` and three legacy receipts retained their exact hashes. The suite rejected six new mutations, including broken field-to-obligation links, a substituted admitted obligation with a stale identity, and an unadmitted obligation with a recomputed identity. The controls record the receipt paths and full pins for main's return readback. [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7gtEXw/controls.json) · [External pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7gtEXw/external-pins.sha256)
