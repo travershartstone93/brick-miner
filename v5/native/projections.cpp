@@ -633,7 +633,8 @@ void assemble(const Path &work, const Path &dest) {
   verify(package, digest(package / "manifest.json"));
   fs::rename(package, dest / "package");
 }
-J verify(const Path &package, const std::string &expected) {
+namespace {
+J verified_manifest(const Path &package, const std::string &expected) {
   check(digest(package / "manifest.json") == expected,
         "handoff manifest digest mismatch");
   const auto m = load(package / "manifest.json");
@@ -644,6 +645,10 @@ J verify(const Path &package, const std::string &expected) {
   check(m["baseline_sha256"] == base_hash &&
             m["bundle_sha256"] == digest(package / "bundle/SHA256SUMS"),
         "bundle digest mismatch");
+  return m;
+}
+
+J verify_projection(const Path &package, const J &m) {
   auto schema = load(package / "contract.schema.json"),
        contracts = load(package / "contracts.json"), ids = array();
   const auto &api_interface = m["interfaces"]["shared_api_qualification"];
@@ -833,6 +838,77 @@ J verify(const Path &package, const std::string &expected) {
     verify_semantic_index(db, ports);
   }
   return ids;
+}
+
+// Intake inventories only the inherited catalog. An attachment may add claim
+// files and sealed detached evidence, while every inherited pin still applies.
+J input_claim_parent(const Path &package, const J &manifest) {
+  constexpr auto version = "unllm.input-record-claims/1";
+  constexpr auto records = "input-record-claims.json";
+  constexpr auto parent_file = "evidence/input-record-claims-parent.json";
+  constexpr auto review = "evidence/input-record-claims-review.json";
+  const auto &view = manifest["interfaces"]["input_record_claims"];
+  const auto &files = manifest["files"];
+  check(view.isObject() && view.size() == 5 &&
+            view["version"] == version && view["records"] == records &&
+            view["parent_manifest"] == parent_file && view["review"] == review &&
+            view["parent_sha256"].isString() && view["parent_sha256"] == files[parent_file] &&
+            manifest["status"] == "disposable input claim format trial",
+        "Unknown input claim intake view");
+
+  const auto parent = load(project_file(package, parent_file));
+  auto expected = parent;
+  check(parent["schema"] == manifest["schema"] &&
+            !parent["interfaces"].isMember("input_record_claims"),
+        "Invalid inherited input claim catalog");
+  expected["status"] = manifest["status"];
+  expected["interfaces"]["input_record_claims"] = view;
+  for (const auto *file : {records, parent_file, review}) {
+    check(files[file].isString() && !parent["files"].isMember(file),
+          "Missing or conflicting input claim attachment member");
+    expected["files"][file] = files[file];
+  }
+  const auto claims = load(project_file(package, records));
+  check(claims["schema"] == version && claims["records"].isArray() &&
+            claims["records"].size() == 1, "Invalid input claim trial record set");
+  const auto &claim = claims["records"][0u];
+  const auto prefix = retained_import_path(claim["binding"]) + "/";
+  const auto archive_file = prefix + "manifest.json";
+  if (files.isMember(archive_file) && !parent["files"].isMember(archive_file)) {
+    const auto archive = load(project_file(package, archive_file));
+    check(archive["schema"] == "unllm.binding-qualification-stage/1" &&
+              archive["files"].isObject() &&
+              files[archive_file] == claim["qualification_manifest_sha256"],
+          "Invalid detached input claim archive");
+    for (const auto &name : archive["files"].getMemberNames()) {
+      const auto path = prefix + name;
+      check(!parent["files"].isMember(path), "Input claim archive replaces an inherited file");
+      expected["files"][path] = archive["files"][name];
+    }
+    expected["files"][archive_file] = files[archive_file];
+  }
+  check(expected == manifest, "Input claim attachment changed inherited catalog inventory");
+  return parent;
+}
+} // namespace
+
+J verify(const Path &package, const std::string &expected) {
+  return verify_projection(package, verified_manifest(package, expected));
+}
+
+J verify_intake_inventory(const Path &package, const std::string &expected) {
+  const auto manifest = verified_manifest(package, expected);
+  if (!manifest["interfaces"].isMember("input_record_claims"))
+    return verify_projection(package, manifest);
+  const auto parent = input_claim_parent(package, manifest);
+  // The additive parent has its own staged qualification. For an open intake
+  // return, we need only the pinned inherited inventory, never that authority.
+  check(parent["status"] == "local additive staged review" &&
+            parent["interfaces"]["reviewed_local_batch"]["version"] == "unllm.reviewed-local-batch/1",
+        "Unknown inherited input claim inventory");
+  for (const auto *file : {"bundle/providers/contracts.json", "contracts.json", "semantic-ports.json"})
+    check(parent["files"][file].isString(), "Missing inherited inventory member: " + std::string(file));
+  return parent;
 }
 
 J review_projected_contracts(const Path &package, const Path &work) {

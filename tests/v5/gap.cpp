@@ -1,6 +1,7 @@
 #include "pilot.hpp"
 #include <iostream>
 #include <sstream>
+#include <utility>
 using namespace v5;
 namespace {
 const std::string successor =
@@ -25,8 +26,76 @@ J receipt(const Strings &args, const std::string &disposition) {
 }
 void rejected(const Strings &args, const std::string &reason) {
   auto p = execute(args);
-  check(p.status != 0 && p.err.find(reason) != p.err.npos,
+  check(p.status != 0 && p.out.empty() && p.err.find(reason) != p.err.npos,
         "expected rejection " + reason + ", observed " + p.err);
+}
+
+J check_lf_gap(const Path &cli, const Path &controls) {
+  const auto gap = volume / "unllm/experiments/v5-h5b-code-point-intent-gap-7Lm87kNh"
+                            "/verified-a/scalars/gap/gap.json";
+  const auto package = runs / "v5-input-claim-trial-XX6EazNk/package";
+  const std::string catalog_pin =
+      "0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f";
+  const Strings args{cli, gap,
+                     "55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b",
+                     package, package, catalog_pin};
+  const auto input = load(gap);
+  const auto first = receipt(args, "returned_to_intake");
+  const auto repeat = receipt(args, "returned_to_intake");
+  const auto &result = first["receipt"];
+  check(first["sha256"] == repeat["sha256"] &&
+            result["gap_id"] == input["gap_id"] &&
+            result["obligation_ids"] == input["obligation_ids"] &&
+            result["typed_task_sha256"] == J(compact_hash(input["typed_task"])) &&
+            result["diagnosis"] == input["diagnosis"] &&
+            result["diagnosis"]["kind"] == "unsupported_semantics" &&
+            result["proposed_providers"] == array() &&
+            result.isMember("proposed_catalog_sha256") &&
+            result["proposed_catalog_sha256"].isNull(),
+        "LF intake return changed the admitted task, diagnosis, or authority");
+
+  auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
+    auto bad = args;
+    const auto file = controls / (name + ".json");
+    write(file, mutated);
+    bad[1] = file;
+    bad[2] = digest(file);
+    rejected(bad, why);
+  };
+  auto mutated = input;
+  mutated["input_record_framing_obligations"][0] = "S3";
+  refusal(mutated, "lf-rebound-obligation", "gap identity differs");
+  mutated["input_record_framing_obligations"][0] = "Q1";
+  // Even an internally consistent replacement digest cannot cite an unadmitted ID.
+  auto identity = object();
+  for (const auto *field : {"goal_id", "obligation_ids", "typed_task",
+                            "input_record_framing_obligations",
+                            "input_separator_policy_obligations"})
+    identity[field] = std::as_const(mutated)[field];
+  mutated["gap_id"] = compact_hash(identity);
+  refusal(mutated, "lf-unadmitted-obligation", "outside admitted obligations");
+  mutated = input;
+  mutated.removeMember("input_separator_policy_obligations");
+  refusal(mutated, "lf-missing-separator-obligations", "must travel together: separator_policy");
+  mutated = input;
+  mutated["typed_task"]["input"]["separator_policy"] = "include_in_record";
+  refusal(mutated, "lf-invalid-separator", "unsupported record framing or separator policy");
+  mutated = input;
+  mutated["typed_task"]["input_type"] = "application/json";
+  refusal(mutated, "lf-wrong-input-type", "record framing requires a plain text sequence input");
+  mutated = input;
+  mutated["diagnosis"]["route"] = "construction";
+  refusal(mutated, "lf-attachment-outside-intake", "Qualified view changed inherited manifest metadata");
+
+  return object({{"path", first["file"]}, {"repeat_path", repeat["file"]},
+                 {"sha256", first["sha256"]}, {"gap_id", result["gap_id"]},
+                 {"typed_task_sha256", result["typed_task_sha256"]},
+                 {"negative_controls", array({"rebound obligation with stale gap identity",
+                                              "unadmitted obligation with recomputed identity",
+                                              "missing separator obligations",
+                                              "unsupported separator policy",
+                                              "wrong input type",
+                                              "claim attachment outside intake"})}});
 }
 } // namespace
 int main() try {
@@ -64,6 +133,10 @@ int main() try {
   auto cat = receipt(catalog, "no_direct_binding_in_reviewed_catalog"),
        pos = receipt(qualification, "qualified_provider_proposed"),
        builder = receipt(constructor, "returned_to_construction");
+  check(cat["sha256"] == "2974cb0b8c360616149e6e31b46ed645f9766de2aa2255fd33f4df945f0f876b" &&
+            pos["sha256"] == "6be29da5506ddcd95d730d37c921b2a3774db4998d575076b52c247d5a7d0bad" &&
+            builder["sha256"] == "5f2b551b28941e0d94ea67681db862a853354b5b0f1ecb66158c28b035e81585",
+        "Legacy gap receipt bytes changed");
   check(cat["receipt"]["inventory"]["direct"].empty() &&
             cat["receipt"]["inventory"]["related_outputs"][0]["provider_id"] ==
                 "x20" &&
@@ -129,6 +202,7 @@ int main() try {
              "unexpected expected-output field", "incomplete catalog review",
              "wrong origin catalog", "selection for another obligation",
              "same-signature substitution"});
+  results["intake"] = check_lf_gap(cli, ev);
   write(ev / "controls.json", results);
   std::cout << (ev / "controls.json").string() << " "
             << digest(ev / "controls.json") << '\n';

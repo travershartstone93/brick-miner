@@ -3,6 +3,7 @@
 #include "pilot.hpp"
 #include <algorithm>
 #include <iostream>
+#include <utility>
 
 using namespace v5;
 namespace {
@@ -40,15 +41,7 @@ void text_list(const J &j) {
   for (const auto &v : j)
     text_field(v);
 }
-J admitted_task(const J &g) {
-  fields(g,
-         {"schema", "goal_id", "obligation_ids", "typed_task", "gap_id",
-          "catalog_sha256", "environment", "diagnosis", "mining_authorized"});
-  check(g["schema"] == "unllm.capability-gap/1" &&
-            g["mining_authorized"].isBool() && !g["mining_authorized"].asBool(),
-        "unsupported or executable gap export");
-  identifier(g["goal_id"]);
-  const auto &ids = g["obligation_ids"];
+void check_obligation_ids(const J &ids) {
   check(ids.isArray() && !ids.empty() && ids.size() <= 64,
         "invalid obligations");
   std::string previous;
@@ -57,6 +50,21 @@ J admitted_task(const J &g) {
     check(previous < id.asString(), "obligation IDs must be sorted and unique");
     previous = id.asString();
   }
+}
+constexpr auto framing_obligations = "input_record_framing_obligations";
+constexpr auto separator_obligations = "input_separator_policy_obligations";
+
+J admitted_task(const J &g) {
+  fields(g,
+         {"schema", "goal_id", "obligation_ids", "typed_task", "gap_id",
+          "catalog_sha256", "environment", "diagnosis", "mining_authorized"},
+         {framing_obligations, separator_obligations});
+  check(g["schema"] == "unllm.capability-gap/1" &&
+            g["mining_authorized"].isBool() && !g["mining_authorized"].asBool(),
+        "unsupported or executable gap export");
+  identifier(g["goal_id"]);
+  const auto &ids = g["obligation_ids"];
+  check_obligation_ids(ids);
   auto task = g["typed_task"];
   fields(task, {"version", "input", "output", "input_type", "output_type",
                 "parameters"});
@@ -64,9 +72,12 @@ J admitted_task(const J &g) {
   fields(task["parameters"], {});
   text_field(task["input_type"]);
   text_field(task["output_type"]);
-  for (const auto *dir : {"input", "output"}) {
+  for (const std::string dir : {"input", "output"}) {
     const auto &p = task[dir];
-    fields(p, {"port"}, {"role", "unit", "cardinality", "unit_status"});
+    Strings optional{"role", "unit", "cardinality", "unit_status"};
+    if (dir == "input")
+      append(optional, {"record_framing", "separator_policy"});
+    fields(p, {"port"}, optional);
     for (const auto &name : p.getMemberNames())
       text_field(p[name]);
     if (p.isMember("unit_status"))
@@ -74,9 +85,31 @@ J admitted_task(const J &g) {
                                     p["unit_status"] == "not-applicable"),
             "inconsistent requested unit");
   }
-  auto identity = object({{"goal_id", g["goal_id"]},
-                          {"obligation_ids", ids},
-                          {"typed_task", task}});
+  const auto &input = std::as_const(task)["input"];
+  if (input.isMember("record_framing") || input.isMember("separator_policy")) {
+    check(task["input_type"] == "text/plain" && input["port"] == "strings" &&
+              input["cardinality"] == "sequence",
+          "record framing requires a plain text sequence input");
+    check(input["record_framing"] == "lf_delimited_bytes" &&
+              input["separator_policy"] == "exclude_from_record",
+          "unsupported record framing or separator policy");
+  }
+  auto admission = object({{"goal_id", g["goal_id"]}, {"obligation_ids", ids}});
+  for (const auto &[key, obligations] :
+       {std::pair{"record_framing", framing_obligations},
+        std::pair{"separator_policy", separator_obligations}}) {
+    check(input.isMember(key) == g.isMember(obligations),
+          "confirmed input field and obligations must travel together: " + std::string(key));
+    if (!g.isMember(obligations))
+      continue;
+    const auto &confirmed = g[obligations];
+    check_obligation_ids(confirmed);
+    check(std::includes(ids.begin(), ids.end(), confirmed.begin(), confirmed.end()),
+          "confirmed input obligations are outside admitted obligations: " + std::string(key));
+    admission[obligations] = confirmed;
+  }
+  auto identity = admission;
+  identity["typed_task"] = task;
   check(g["gap_id"] == compact_hash(identity),
         "gap identity differs from admitted obligation");
   fields(g["environment"], {"artifact", "language", "os"});
@@ -110,9 +143,8 @@ J admitted_task(const J &g) {
     check(d["route"] == "intake" || d["route"] == "construction" ||
               d["route"] == "verification",
           "unknown diagnostic route");
-  task["admission"] = object({{"kind", "confirmed-typed-input"},
-                              {"goal_id", g["goal_id"]},
-                              {"obligation_ids", ids}});
+  admission["kind"] = "confirmed-typed-input";
+  task["admission"] = admission;
   return task;
 }
 J summary_for(const Path &pack, const J &row, const J &contracts) {
@@ -291,9 +323,11 @@ int main(int argc, char **argv) try {
   auto g = pinned(argv[1], argv[2]);
   auto task = admitted_task(g);
   auto origin = fs::canonical(argv[3]), pack = fs::canonical(argv[4]);
-  verify(origin, g["catalog_sha256"].asString());
+  const auto verify_package = g["diagnosis"]["route"] == "intake" ?
+      verify_intake_inventory : verify;
+  verify_package(origin, g["catalog_sha256"].asString());
   if (pack != origin || g["catalog_sha256"].asString() != argv[5])
-    verify(pack, argv[5]);
+    verify_package(pack, argv[5]);
   J decision;
   if (argc == 8) {
     decision = pinned(argv[6], argv[7]);

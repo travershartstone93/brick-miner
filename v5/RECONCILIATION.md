@@ -2930,3 +2930,20 @@ lf_package_pin=0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f
 The local screen for gap `854d6f38` joined the approved goal to catalog `0a744907`. The 111 raw bindings contain three direct `strings` → `integers` rows. The qualified output records identify these as byte length, sequence count and seed-zero XXH32. None has the requested meaning. The pinned vocabulary contains `per_input_item` and lacks `record_code_point_length` and `unicode_code_point`. The earlier miner gap reader refuses the framing-obligation field, so the screen used the unchanged public receipt and a read-only SQLite join. [Source-screen receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-code-point-source-screen-7aFd5LKI/source-screen.json)
 
 The closest pinned source is DuckDB v1.5.6 `length(VARCHAR) -> BIGINT`, reached through the retained `brick_miner::shared::field_text_length` callable. Both local Arch signatures matched the registered signer. The debug source member, MIT notice, adapter Git source and runtime digests matched the existing H048 evidence. That approval covers the detached `rows` → `rows` job. The proposed direct adapter can feed one positioned single-field row per record to column zero and read each checked signed-64 count in order. The existing LF reader still owns record framing. The exact direct adapter and job need a separate local approval, and the typed task needs a way to carry the valid-UTF-8 premise to ordinary lookup. The screen executed no candidates and added no capabilities. [Replay and pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-code-point-source-screen-7aFd5LKI/REPLAY.md)
+
+### H5b framed gap intake
+
+The miner gap reader accepts the producer's two LF input fields only with the plain text sequence input and the supported separator policy. Each field requires its own normalized subset of the admitted obligations. Both lists participate in the gap identity and reconstructed admission. Legacy identities still use the original three fields.
+
+The open intake path verifies the full sealed attachment tree and checks that the input-record attachment leaves its pinned additive parent inventory intact. It reads the inherited inventory without using the attachment to authorize any candidate. Qualification and catalog-review routes retain their existing verifier.
+
+Two replays of input `55aa4aff` on `0a744907` returned `unsupported_semantics` to intake with the original gap and task digests, zero jobs, zero proposed providers and no activation. The three historical receipts retained their exact hashes. `make check-v5-gap` passed eight historical refusals and six framing controls. An admitted replacement obligation with the old identity failed the identity check. An unadmitted obligation with a recomputed identity failed the subset check. The C++ language audit passed. [Intake receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-review-XXXS6FMt/receipt.json) · [Replay and controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX2AEuKj/controls.json)
+
+~~~sh
+make check-v5-gap check-language
+experiments=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+gap="$experiments/v5-h5b-code-point-intent-gap-7Lm87kNh/verified-a/scalars/gap/gap.json"
+package="$experiments/brick-miner/v5-input-claim-trial-XX6EazNk/package"
+.build/v5-gap-review "$gap" 55aa4afffdedd32abb7dd830be4c0a196ce441dbb9d30a4f75b10d2a58e53a7b \
+  "$package" "$package" 0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f
+~~~
