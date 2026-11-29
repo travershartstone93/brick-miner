@@ -1,0 +1,21 @@
+{
+  "schema": "unllm.local-category-question-decision/1",
+  "scope": "local-advisory",
+  "reviewer": "V5 project evaluator",
+  "generation_sha256": "e36d8bf5ce6d2b68c75422bd1555db77f463e5be6264c4d69d07c16116223621",
+  "evidence_sha256": "ca862680f3e19d5f80e68b2572706b89e2aa13c84ff909dfaf8aa5a1a005eb7c",
+  "consumer": {
+    "revision": "a23d4c17d1133acdacc4f6ee3fb48cbe5d837c12",
+    "format_sha256": "86bd967df718bb2bf64b2117fb01f17f844fa13cd14e24e9b74782239a59cc2d"
+  },
+  "findings": {
+    "lf": {
+      "result_sha256": "e75b3603f58754924300e8b7f447fd2e7c60748ca6cf35452223c3143cda3dd5",
+      "rationale": "The text processing member byte_lengths has an observed byte unit on its qualified output port. The semantic-port projection and pinned standalone and ordinary qualification support offering the file output unit question as local advice for this member."
+    },
+    "json": {
+      "result_sha256": "296373ced2099f5b7568a48e43f43a544ec2e9e5834264dfb21dde6a40ee3f55",
+      "rationale": "Ten externally reviewed cases for the integer records member read_json_integer_array support the signed 64-bit JSON array input option. The pinned generation has no discoverable typed input-domain claim. The bounded evidence supports offering the file input domain question as local advice for this member."
+    }
+  }
+}

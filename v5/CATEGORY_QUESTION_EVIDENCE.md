@@ -54,3 +54,54 @@ hand. The shared extractor used their existing qualifications and no
 binding-specific code, new probes, or acquisition. The measured first replay
 took 0.925 wall seconds. This is evidence extraction for two proposed links,
 with zero new capabilities or activation.
+
+## Reviewed local links
+
+The V5 project evaluator independently matched the two results to main's
+membership, registry, descriptor and qualification evidence and approved them
+as local advisory links. [The recorded decision](reviews/category-question-s4.json)
+pins the whole evidence receipt and each canonical result. Its two rationales
+summarize the independently reviewed evidence. The producer requires the
+decision digest from that review checkpoint. It appends the decision, receipt
+and result hashes to each rationale.
+
+The producer writes one link and review pair per registry digest, using the
+wire format frozen in main at `a23d4c1`. The pairs carry wire scope
+`catalog-review`. Main's existing consumer fixtures retain wire scope
+`consumer-fixture` and their original review files. The new bundle is a
+standalone advisory handoff beside the pinned local catalog.
+
+```sh
+make .build/v5-category-question-links check-language
+experiments=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+evidence="$experiments/brick-miner/v5-s4-producer-evidence-BYPGXcs5/evidence.json"
+decision="$PWD/v5/reviews/category-question-s4.json"
+pin=aae10ccccdd1522719373525d967aa25aa127fa8de19de58460e8815130e1349
+bundle=$(.build/v5-category-question-links "$evidence" "$decision" "$pin")
+sha256sum "$bundle/manifest.json"
+(cd "$bundle" && jq -r '.files | to_entries[] | [.value,.key] | join("  ")' \
+  manifest.json | sha256sum --strict --quiet -c -)
+```
+
+Both complete bundles produced manifest SHA-256
+`6c63f183e9886e6c840348bcb25096b0159bf742eb66387c979ba3f79ec3167b`.
+The first run is at `experiments/brick-miner/v5-s4-reviewed-links-XX6ZWrlH`
+relative to the corpus root. Its manifest lists the original question
+registries and the corresponding files. For main's widget replay, pass the
+pair's `links.json` and file SHA-256 with the unchanged catalog and that
+registry, as in main's format guide. The first run's `pair-pins.tsv` is ordered
+by case, registry hash, link file hash and review file hash.
+
+Both link objects matched main's fixture objects and independently recomputed
+canonical link hashes. Their review rationales, scope and review file pins
+come from the scoped decision. Swapping the LF receipt's registry for the JSON
+registry failed the evidence pin. Swapping the LF result digest for the JSON
+result digest in a repinned decision failed the per-result join. Each control
+exited 1 with empty stdout before staging. Controls and inputs are beside the
+first bundle.
+
+Only the review record and two rationales required manual transcription. The
+producer projected the link and review files from pinned inputs, with one
+shared implementation. The first run took 0.041 wall seconds. These links add
+zero executable capabilities. Ranked discovery and independent widget replay
+remain with main.
