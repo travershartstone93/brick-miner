@@ -2924,3 +2924,9 @@ lf_package="$lf_root/brick-miner/v5-input-claim-trial-XX6EazNk/package"
 lf_package_pin=0a7449074b90d2ed13c1a85966a636ddfa6be5eec448beaaa033615088c22e1f
 .build/v5-input-claim-trial read "$lf_package" "$lf_package_pin" read_lines
 ~~~
+
+### H5b code-point length source screen
+
+The local screen for gap `854d6f38` joined the approved goal to catalog `0a744907`. The 111 raw bindings contain three direct `strings` → `integers` rows. The qualified output records identify these as byte length, sequence count and seed-zero XXH32. None has the requested meaning. The pinned vocabulary contains `per_input_item` and lacks `record_code_point_length` and `unicode_code_point`. The earlier miner gap reader refuses the framing-obligation field, so the screen used the unchanged public receipt and a read-only SQLite join. [Source-screen receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-code-point-source-screen-7aFd5LKI/source-screen.json)
+
+The closest pinned source is DuckDB v1.5.6 `length(VARCHAR) -> BIGINT`, reached through the retained `brick_miner::shared::field_text_length` callable. Both local Arch signatures matched the registered signer. The debug source member, MIT notice, adapter Git source and runtime digests matched the existing H048 evidence. That approval covers the detached `rows` → `rows` job. The proposed direct adapter can feed one positioned single-field row per record to column zero and read each checked signed-64 count in order. The existing LF reader still owns record framing. The exact direct adapter and job need a separate local approval, and the typed task needs a way to carry the valid-UTF-8 premise to ordinary lookup. The screen executed no candidates and added no capabilities. [Replay and pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-code-point-source-screen-7aFd5LKI/REPLAY.md)
