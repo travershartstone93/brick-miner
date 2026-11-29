@@ -161,6 +161,45 @@ J check_utf8_gap(const Path &cli, const Path &controls) {
                                               "unadmitted obligation with recomputed identity",
                                               "unsupported domain", "wrong input type"})}});
 }
+
+J check_strict_json_gap(const Path &cli, const Path &wrong_origin, const Path &controls) {
+  const auto gap = volume / "unllm/experiments/v5-h5b-catalog-miss-E4myqk15"
+                            "/verified-a/reader-only/jobs/file-build-ACDMrw/gap.json";
+  const auto review = runs / "v5-reviewed-local-batch-XXXWCWK2/package";
+  const Strings args{cli, gap,
+                     "bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636",
+                     wrong_origin, review,
+                     "cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47"};
+  const auto input = load(gap);
+  check(input["typed_task"]["input"]["domain"] == "strict_json_int64_array" &&
+            input["input_domain_obligations"] == array({"S2", "S6", "field.file.input.domain"}) &&
+            input["diagnosis"]["route"] == "catalog_review",
+        "Frozen JSON domain, obligation links, or diagnosis differ");
+  // A deliberately mismatched origin should fail at the package pin, after
+  // the sealed JSON premise and its complete identity have been parsed.
+  rejected(args, "handoff manifest digest mismatch");
+
+  auto refusal = [&](const J &mutated, const std::string &name, const std::string &why) {
+    refused_input(args, controls, mutated, name, why);
+  };
+  auto mutated = input;
+  mutated["typed_task"]["input_type"] = "text/plain";
+  refusal(mutated, "strict-json-wrong-mime", "strict JSON int64 input domain requires a JSON integer input");
+  mutated = input;
+  mutated["typed_task"]["input"]["port"] = "strings";
+  refusal(mutated, "strict-json-wrong-port", "strict JSON int64 input domain requires a JSON integer input");
+  mutated = input;
+  mutated.removeMember("input_domain_obligations");
+  refusal(mutated, "strict-json-missing-obligations", "must travel together: domain");
+  mutated = input;
+  mutated["input_domain_obligations"][1] = "S5";
+  refusal(mutated, "strict-json-rebound-obligation", "gap identity differs");
+  return object({{"gap_id", input["gap_id"]},
+                 {"negative_controls", array({"valid gap with wrong origin pin",
+                                              "wrong input MIME", "wrong input port",
+                                              "missing domain obligations",
+                                              "rebound obligation with stale identity"})}});
+}
 } // namespace
 int main() try {
   const Path handoff =
@@ -268,6 +307,7 @@ int main() try {
              "same-signature substitution"});
   results["intake"] = check_lf_gap(cli, ev);
   results["utf8_intake"] = check_utf8_gap(cli, ev);
+  results["strict_json_catalog_gap"] = check_strict_json_gap(cli, after, ev);
   write(ev / "controls.json", results);
   std::cout << (ev / "controls.json").string() << " "
             << digest(ev / "controls.json") << '\n';

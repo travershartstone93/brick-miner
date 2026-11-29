@@ -88,9 +88,15 @@ J admitted_task(const J &g) {
   }
   const auto &input = std::as_const(task)["input"];
   if (input.isMember("domain")) {
-    check(input["domain"] == "valid_utf8", "unsupported file input domain");
-    check(task["input_type"] == "text/plain" && input["port"] == "strings",
-          "valid UTF-8 premise requires a plain text string input");
+    const auto &domain = input["domain"];
+    if (domain == "strict_json_int64_array")
+      check(task["input_type"] == "application/json" && input["port"] == "integers",
+            "strict JSON int64 input domain requires a JSON integer input");
+    else if (domain == "valid_utf8")
+      check(task["input_type"] == "text/plain" && input["port"] == "strings",
+            "valid UTF-8 premise requires a plain text string input");
+    else
+      check(false, "unsupported file input domain");
   }
   if (input.isMember("record_framing") || input.isMember("separator_policy")) {
     check(task["input_type"] == "text/plain" && input["port"] == "strings" &&

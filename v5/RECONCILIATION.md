@@ -2953,3 +2953,18 @@ package="$experiments/brick-miner/v5-input-claim-trial-XX6EazNk/package"
 The gap reader now accepts the confirmed `valid_utf8` domain on a plain text string input. The domain and its normalized obligation subset travel together in the admitted identity. Main's sealed gap `d2b37508` retains the S1 and `field.file.input.domain` links. Malformed-input behavior remains unspecified. Two byte-identical returns preserved the original gap, typed-task and diagnostic identities and reported `returned_to_intake` for `unsupported_semantics`, with zero jobs, proposals or activation. [Premise intake receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-review-XXybrTJC/receipt.json)
 
 `make check-v5-gap check-language` replayed both premise and plain input twice. The plain gap `ba518627` still produces `bb83a5a4`. The older framed receipt `402e2ae1` and three legacy receipts retained their exact hashes. The suite rejected six new mutations, including broken field-to-obligation links, a substituted admitted obligation with a stale identity, and an unadmitted obligation with a recomputed identity. The controls record the receipt paths and full pins for main's return readback. [Controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7gtEXw/controls.json) · [External pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XX7gtEXw/external-pins.sha256)
+
+### H5b strict JSON count gap intake
+
+The gap reader accepts `strict_json_int64_array` for JSON integer inputs under the existing confirmed-obligation rules. The pinned gap `0f8687cc` carries S2, S6 and `field.file.input.domain`. The schema check now reaches package verification. Wrong MIME, wrong port, missing obligations and a substitution with a stale identity all refuse. The UTF-8, plain, older framed and legacy receipt hashes still match. [Regression controls](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-controls-XXShaqQq/controls.json)
+
+Both exact-origin attempts on `cb664994` refused before inventory return with `Qualified view changed inherited manifest metadata`. The generic verifier compares the reader-only additive header against its compatibility parent. They differ in bundle hash, status and the reviewed-local-batch interface. This checkpoint leaves the package gate in place. The next review can connect the existing batch verifier with its pinned parent, qualification and selection. [Blocker and pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-strict-json-gap-hOqr8XiG/blocker.json)
+
+~~~sh
+make check-v5-gap check-language
+experiments=/run/media/whisper/UNLLM_CORPUS/unllm/experiments
+gap="$experiments/v5-h5b-catalog-miss-E4myqk15/verified-a/reader-only/jobs/file-build-ACDMrw/gap.json"
+package="$experiments/brick-miner/v5-reviewed-local-batch-XXXWCWK2/package"
+.build/v5-gap-review "$gap" bf9fb1191ed0a4539e8deb0613b93556aee5d9eda89638608fc1816a812ef636 \
+  "$package" "$package" cb664994c9cbf1aa7489bd6e4f1ff7740f4609fa52b820afefe6be9a21793f47
+~~~
