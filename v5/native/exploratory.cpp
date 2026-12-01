@@ -12,6 +12,7 @@ namespace v5 {
 namespace {
 constexpr auto schema = "brick-miner.exploratory-declarations/1";
 constexpr auto dispatch_schema = "brick-miner.exploratory-api-replay/1";
+constexpr auto grant_schema = "brick-miner.exploratory-grant-review/1";
 
 J pinned(const Path &root, const std::string &member, const J &pin) {
   const auto file = project_file(root, member);
@@ -24,7 +25,7 @@ J pinned(const Path &root, const std::string &member, const J &pin) {
 
 using ApiKey = std::tuple<std::string,std::string,std::string,std::string>;
 struct Inventory {
-  J comparison, live, detached, limits;
+  J comparison, live, detached, limits, detached_evidence;
   std::map<ApiKey, J> known;
 };
 
@@ -42,15 +43,17 @@ Inventory load_inventory(const Path &catalog, const std::string &pin, const J &r
   Inventory result{object({{"live_manifest_sha256",pin},{"live_raw_sha256",pins[raw]},
       {"live_contracts_sha256",pins[contracts_path]},{"live_rows_scanned",live.size()},
       {"detached_review",ref},{"detached_review_parent",review["catalog_sha256"]},
-      {"detached_review_rows_scanned",detached.size()}}),live,array(),{},{}};
+      {"detached_review_rows_scanned",detached.size()}}),live,array(),{},array(),{}};
   if (dispatch) {
     result.limits = pinned(catalog, "sources.json", pins["sources.json"])["queue_policy"]["limits"];
     result.comparison["budget_registry_sha256"] = pins["sources.json"];
   }
   for (const auto &row : detached) {
     const auto &state = row["disposition"];
-    if (state == "detached-current-parent" || state == "isolated-stage")
+    if (state == "detached-current-parent" || state == "isolated-stage") {
       result.detached.append(row["binding"]);
+      result.detached_evidence.append(row);
+    }
   }
   result.comparison["detached_with_stage_evidence"] = result.detached.size();
   for (const auto &contract : contracts) {
@@ -387,6 +390,137 @@ J source_result(const DiscoveryModule &module, const Inventory &inventory, const
         packet["source"]["package"]["sha256"],docs);
   return packet;
 }
+
+// Targets shared across catalogs are leads until the binding and callable join exactly.
+J operation_coverage(const Inventory &inventory, const Path &bundle,
+                     const J &target, const J &call) {
+  auto live = array(), detached = array();
+  if (target.isString()) {
+    for (const auto &row : inventory.live)
+      if (row["id"] == target) {
+        const auto id = file_binding_identity(row,bundle);
+        live.append(object({{"binding",id},{"match",call.isString() && call == row["call"]
+            ? "target_and_callable" : "target_only"}}));
+      }
+    for (const auto &row : inventory.detached_evidence) {
+      const auto &id = row["binding"];
+      if (id["key"]["binding_id"] == target)
+        detached.append(object({{"binding",id},{"match",call.isString() && call == id["call"]
+            ? "target_and_callable" : "target_only"},{"disposition",row["disposition"]},
+            {"evidence",object({{"manifest",row["evidence"]["manifest"]},
+                {"manifest_sha256",row["evidence"]["manifest_sha256"]},
+                {"contract_sha256",row["evidence"]["contract_sha256"]}})}}));
+    }
+  }
+  return object({{"live",live},{"detached",detached}});
+}
+
+J registered_test(const J &locator, const J &pin, const Path &base) {
+  if (!locator.isString())
+    return object({{"locator",locator},{"state",locator.isNull() ? "unlisted" : "source_specific_evidence"}});
+  if (!pin.isString())
+    return object({{"locator",locator},{"state","registered_locator_without_explicit_pin"}});
+  const auto path = project_file(base,locator.asString());
+  const bool verifies = fs::is_regular_file(path) && digest(path) == pin.asString();
+  return object({{"locator",locator},{"sha256",pin},{"state",verifies ? "verified_pin" : "pin_unavailable_or_changed"}});
+}
+
+J grant_review(const J &registry, const Inventory &inventory, const Path &bundle,
+               const J &reports, const J &matched_grants, unsigned number) {
+  const auto annotations = load(v5_root() / "fixtures/annotations.json");
+  const auto &limits = registry["queue_policy"]["limits"];
+  const bool budget_matches = limits == inventory.limits && limits["workers"] == 1 && limits["download_bytes"] == 0;
+  auto audited = array(), scouts = array();
+  std::map<Path,std::string> archive_pins;
+  unsigned overlaps = 0, duplicates = 0, eligible = 0, operation_rows = 0;
+  for (const auto &src : registry["sources"]) {
+    if (src["approval"] != "local-pilot")
+      continue;
+    const Path archive = src["archive"].asString();
+    auto [archive_pin, inserted] = archive_pins.try_emplace(archive);
+    if (inserted && fs::is_regular_file(archive))
+      archive_pin->second = digest(archive);
+    const bool source_pinned = !archive_pin->second.empty() && src["sha256"] == archive_pin->second &&
+        src["revision"].isString() && !src["revision"].asString().empty() &&
+        src["approval_reference"].isString() && !src["approval_reference"].asString().empty() &&
+        src["rights"]["scope"].isString();
+    auto operations = array();
+    const auto note = [&](const J &metadata, const J &target, const J &call,
+                          const char *origin, const J &test, const J &test_pin, const Path &base) {
+      operations.append(object({{"registration_kind",origin},{"registration_sha256",compact_hash(metadata)},
+          {"target",target},{"callable",call},{"route",metadata["route"]},{"selector",metadata["selector"]},
+          {"test",registered_test(test,test_pin,base)},{"coverage",operation_coverage(inventory,bundle,target,call)}}));
+    };
+    for (const auto &job : src["jobs"]) {
+      const auto annotation = std::find_if(annotations.begin(),annotations.end(),[&](const J &entry) {
+        return entry["source_id"] == src["id"] && entry["source_job"] == job["selector"];
+      });
+      const auto target = annotation == annotations.end() ? J() : (*annotation)["id"];
+      const auto call = annotation == annotations.end() ? J() : (*annotation)["binding"]["callable"];
+      note(job,target,call,"source_selector",src["tests"],{},root);
+    }
+    for (const auto &job : registry["jobs"])
+      if (job["source"] == src["id"])
+        note(job,job["target"],job["callable"],"registry_operation",job["tests"],job["tests_sha256"],root);
+    const auto &profiles = registry["qualification_batches"];
+    for (const auto &name : profiles.getMemberNames()) {
+      const auto &profile = profiles[name];
+      if (profile["source"] != src["id"])
+        continue;
+      for (const auto &rule : profile["rules"])
+        note(object({{"profile",name},{"profile_sha256",compact_hash(profile)},{"selector",rule}}),
+             rule,{},"batch_rule",profile["probes"],{},v5_root());
+    }
+    operation_rows += operations.size();
+    auto row = object({{"source",src["id"]},{"registry_entry_sha256",compact_hash(src)},{"archive_sha256",src["sha256"]},
+        {"archive_pin_verified",source_pinned},{"rights_scope",src["rights"]["scope"]},{"operations",operations},
+        {"disposition","outside_registered_scouts"}});
+    for (const auto &report : reports) {
+      if (report["source"]["source_id"] != src["id"])
+        continue;
+      row["scout"] = report["module"];
+      if (report["source"]["package"]["sha256"] != src["sha256"] || !source_pinned || !budget_matches) {
+        row["disposition"] = "scout_grant_or_budget_pin_mismatch";
+        continue;
+      }
+      ++overlaps;
+      const auto &proof = matched_grants[report["module"].asString()];
+      if (proof.isNull()) {
+        row["disposition"] = "no_verified_worker_join";
+        continue;
+      }
+      row["verified_worker_grant"] = proof;
+      for (const auto &duplicate : report["duplicates"])
+        if (matches_grant(duplicate["declaration"],proof)) {
+          row["duplicate"] = duplicate;
+          row["disposition"] = "exact_live_duplicate";
+          ++duplicates;
+        }
+      for (const auto &replay : report["approved_replays"]) {
+        check(row["duplicate"].isNull() && dump(replay["approval"]) == dump(proof),
+              "Exploratory worker grant differs from the reviewed scope");
+        row.removeMember("duplicate");
+        row["disposition"] = "approved_existing_replay";
+        ++eligible;
+      }
+      if (row["disposition"] == "outside_registered_scouts")
+        row["disposition"] = number == 1 ? "reviewed_declaration_not_dispatchable" : "previous_cohort_scope";
+    }
+    audited.append(std::move(row));
+  }
+  for (const auto &report : reports) {
+    const auto same = [&](const J &row) { return row["scout"] == report["module"]; };
+    const auto grant = std::find_if(audited.begin(),audited.end(),same);
+    scouts.append(object({{"module",report["module"]},{"source",report["source"]["source_id"]},
+        {"package_sha256",report["source"]["package"]["sha256"]},
+        {"disposition",grant == audited.end() ? J("discovery_only_without_local_grant") : (*grant)["disposition"]}}));
+  }
+  return object({{"schema",grant_schema},{"scouts",scouts},{"grants",audited},
+      {"budget",limits},{"comparison_budget_matches",budget_matches},
+      {"counts",object({{"local_pilot_grants",audited.size()},{"operation_registrations",operation_rows},
+          {"exact_scout_overlaps",overlaps},{"exact_live_api_duplicates",duplicates},
+          {"approved_replays",eligible},{"novel_eligible_candidates",0}})}});
+}
 } // namespace
 
 J exploratory_batch(const J &registry, const Path &catalog, const std::string &pin, const J &frozen,
@@ -418,7 +552,7 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
     auto grant = dispatch ? reviewed_grant(registry,entry,inventory) : J();
     sources.emplace_back(std::move(entry),std::move(grant));
   }
-  auto reports = array();
+  auto reports = array(), matched_grants = object();
   unsigned leads = 0, exact = 0, sites = 0, discovered = 0, eligible = 0, seen = 0, remaining = 0;
   for (const auto &[entry, grant] : sources) {
     const auto previous = frozen.isNull() ? J() : frozen["sources"][reports.size()];
@@ -435,6 +569,8 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
       verify_public_callable_source(entry,snapshot);
     }
     auto packet = source_result(entry,inventory,policy,grant,dispatch,number ? J() : previous,snapshot,number);
+    if (!grant.isNull())
+      matched_grants[entry.name] = grant;
     if (number) {
       seen += packet["cohort_range"]["past_last"].asUInt();
       remaining += packet["cohort_range"]["remaining"].asUInt();
@@ -465,6 +601,8 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
         {"source_checkpoints",window["source_checkpoints"]},{"seen_families",seen},{"remaining_families",remaining},
         {"state",remaining ? "ready_for_next" : "exhausted"}});
     result["counts"]["source_scans"] = number == 1 ? reports.size() : 0;
+    if (frozen.isNull() || frozen.isMember("grant_review"))
+      result["grant_review"] = grant_review(registry,inventory,catalog / "bundle",reports,matched_grants,number);
   }
   check(eligible <= 1, "Exploratory replay exceeds the one-operation pilot budget");
   check(frozen.isNull() || dump(frozen) == dump(result), "Frozen exploratory nomination differs from reviewed evidence");
@@ -481,6 +619,9 @@ J exploratory_replay(const J &batch) {
       check(selected.isNull(), "More than one exploratory replay in scope");
       selected = replay;
     }
+  if (exploration.isMember("grant_review"))
+    check(exploration["grant_review"]["counts"]["approved_replays"].asUInt() == (selected.isNull() ? 0u : 1u),
+          "Exploratory dispatch differs from the verified grant review");
   return selected;
 }
 } // namespace v5

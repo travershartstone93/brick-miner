@@ -3221,3 +3221,9 @@ The active-catalog trial compares successive cohorts and a source-boundary inter
 Ordinary exploration records a disposition for each sampled family. The digest rule requires a signed one-shot byte-span declaration, a packaged manual that binds the callable to its algorithm and width, the matching header width, and an exact normalized entry in the pinned Nettle inventory. It records deprecation markers and preserves the source execution scope.
 
 The cohort cap permits two reference plans. Deterministic byte spans provide six cases per plan, and the pinned independent tool supplies the expected digests. Each plan stays attached to its exact declaration, algorithm, source document and input bytes. Resume reuses the saved reference digests, and the equal-width crossed-algorithm control exercises the identity check. [Replay and checkpoint](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-exploratory-digest-references-twMXfikh/REPLAY.md)
+
+### V5 §4.13 grant review during exploratory discovery
+
+The ordinary cohort joins registered scouts to local-pilot source and archive pins. It records source selectors, operation registrations, reusable batch rules, scoped test references and the comparison queue's budget. Live and detached coverage retain their binding identities and distinguish exact target-and-callable joins from target-only leads. An existing replay uses the same verified worker grant as dispatch.
+
+On active `1822836c`, 40 source grants supplied 78 operation registrations. The single scout overlap was the live XXH32 duplicate. The historical comparison retained the exact approved replay with zero attempts; a crossed Qt grant refused. The local QSaveFile proposal pins the adjacent catalog coverage and requests approval for one byte-preserving file replacement operation. [Replay, receipt and proposal](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-exploratory-grant-batch-Kc8a7JTO/REPLAY.md)
