@@ -1,5 +1,6 @@
 #include "bundle.hpp"
 #include "digest_nomination.hpp"
+#include "exploratory.hpp"
 #include "gap_batch.hpp"
 #include "migration_reports.hpp"
 #include "queue.hpp"
@@ -789,6 +790,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   const auto pending = plan_discovery_families(registry, catalog_pin);
   if (!pending.empty())
     chosen["nomination"]["pending_families"] = pending;
+  chosen["nomination"]["exploratory"] = exploratory_batch(registry,catalog,catalog_pin);
   return chosen;
 }
 

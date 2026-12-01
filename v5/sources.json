@@ -1740,6 +1740,16 @@
       }
     ]
   },
+  "exploratory_policy": {
+    "schema": "brick-miner.exploratory-declarations/1",
+    "max_sources": 3,
+    "families_per_source": 4,
+    "sites_per_family": 3,
+    "detached_review": {
+      "path": "v5-active-binding-review-XXP3yIW1/report.json",
+      "sha256": "945e92213e9236a6e68c0b76cbd1439024dbf46941f51abd11e459e4aa12a962"
+    }
+  },
   "gap_discovery_policy": {
     "schema": "brick-miner.registered-gap-discovery/1",
     "max_modules": 3,

@@ -298,6 +298,11 @@ void document_claims(J &record, const Page &page, const J &decl, const std::stri
 }
 } // namespace
 
+std::map<std::string, std::string> packaged_evidence_members(const Path &archive,
+                                                           const std::set<std::string> &members) {
+  return load_members(archive, members);
+}
+
 J packaged_callable_documentation(const Path &archive, const J &archive_pin, const J &ranked) {
   check(archive_pin.isString() && ranked.isArray() && ranked.size() <= 20,
         "Invalid packaged callable documentation input");

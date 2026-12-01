@@ -1,7 +1,9 @@
 #include "database.hpp"
 #include "declaration_rank.hpp"
+#include "digest_nomination.hpp"
 #include "gap_admission.hpp"
 #include "pilot.hpp"
+#include "retained_import.hpp"
 #include "upstream_documentation.hpp"
 #include <QTemporaryDir>
 #include <archive.h>
@@ -409,22 +411,27 @@ J rank(const J &declarations, const Module &module, const std::string &scope,
       {"related_count",static_cast<unsigned>(neighbors.size())},{"ranked",direct},{"same_owner_context",related}});
 }
 struct Request {
-  J policy, input, task, tools;
+  J policy, tools;
   Path archive, signature, keyring, scanner;
   std::string scope;
 };
 
-Request read_request(const Path &policy_path, const std::string &policy_pin,
-                     const Path &demand_path, const std::string &demand_pin) {
-  const auto policy_text = bytes(policy_path), demand_text = bytes(demand_path);
-  check(sha(policy_text) == policy_pin && sha(demand_text) == demand_pin, "Discovery policy or typed demand pin mismatch");
-  const auto policy = parse(policy_text), input = parse(demand_text);
-  const auto task = task_from(input);
-  check(policy["schema"] == "unllm.upstream-declaration-source/1" &&
-            policy["approval"] == "discovery-only" &&
-            task["version"] == "unllm.semantic-task/1" &&
+J read_demand(const Path &path, const std::string &pin) {
+  const auto text = bytes(path);
+  check(sha(text) == pin, "Discovery policy or typed demand pin mismatch");
+  const auto input = parse(text), task = task_from(input);
+  check(task["version"] == "unllm.semantic-task/1" &&
             task["input"]["port"].isString() && task["input"]["role"].isString() &&
             task["output"]["port"].isString() && task["output"]["role"].isString(),
+        "Unsupported discovery policy or typed task");
+  return input;
+}
+
+Request read_request(const Path &policy_path, const std::string &policy_pin) {
+  const auto policy_text = bytes(policy_path);
+  check(sha(policy_text) == policy_pin, "Discovery policy or typed demand pin mismatch");
+  const auto policy = parse(policy_text);
+  check(policy["schema"] == "unllm.upstream-declaration-source/1" && policy["approval"] == "discovery-only",
         "Unsupported discovery policy or typed task");
   const auto &header = policy["public_header"];
   const auto &package_headers = policy["public_headers"];
@@ -455,54 +462,16 @@ Request read_request(const Path &policy_path, const std::string &policy_pin,
   const auto scanner = root / ".build/brick-scan";
   const auto tools = object({{"scanner", digest(scanner)}, {"gpgv", digest("/usr/bin/gpgv")},
                              {"prlimit", digest("/usr/bin/prlimit")}});
-  return {policy, input, task, tools, source, signature, keyring, scanner, scope};
+  return {policy, tools, source, signature, keyring, scanner, scope};
 }
-} // namespace
+struct DeclarationScan {
+  Module module;
+  J declarations, coverage;
+};
 
-void verify_declaration_ranking(const Path &policy, const std::string &policy_pin,
-                                const Path &demand, const std::string &demand_pin, const J &report) {
-  const auto request = read_request(policy, policy_pin, demand, demand_pin);
-  check(report["schema"] == "unllm.upstream-declaration-ranking/2" && report["source"] == request.policy &&
-            report["policy_sha256"] == policy_pin && report["demand_sha256"] == demand_pin &&
-            report["gap_id"] == request.input["gap_id"] && report["catalog_sha256"] == request.input["catalog_sha256"] &&
-            report["typed_task"] == request.task && report["tools"] == request.tools &&
-            report["scanner_sha256"] == request.tools["scanner"] && report["libarchive"] == archive_version_string() &&
-            report["sqlite"] == sqlite3_libversion() && report["qualification_authorized"] == false &&
-            report["staging_authorized"] == false && report["candidate_executions"].isUInt() &&
-            report["candidate_executions"].asUInt() == 0,
-        "Frozen upstream declaration evidence differs from the pinned request or scanner");
-  const auto &header = request.policy["public_header"];
-  if (!header.isNull()) {
-    const auto &coverage = report["coverage"];
-    check(coverage["public_header"] == header &&
-              coverage["header_sha256"] == object({{header["member"].asString(),header["sha256"]}}) &&
-              coverage["entered_headers"].isUInt() && coverage["entered_headers"].asUInt() == 1,
-          "Frozen public header discovery differs from the pinned entry");
-  } else if (request.policy.isMember("public_headers")) {
-    const auto &policy = request.policy["public_headers"], &coverage = report["coverage"];
-    const auto &pins = coverage["header_sha256"];
-    const auto &directories = coverage["directories_scanned"];
-    check(coverage["public_headers"] == policy && pins.isObject() && !pins.empty() &&
-              pins.size() <= policy["max_headers"].asUInt() && directories.isArray() && !directories.empty() &&
-              directories.size() <= policy["max_directories"].asUInt() &&
-              coverage["archive_bytes_extracted"].isUInt64() &&
-              coverage["archive_bytes_extracted"].asUInt64() <= policy["max_bytes"].asUInt() &&
-              coverage["skipped_headers"].isArray(), "Frozen package header discovery differs from the pinned policy");
-  }
-  if (report.isMember("upstream_documentation"))
-    check(request.policy.isMember("public_headers") &&
-              dump(report["upstream_documentation"]) == dump(packaged_callable_documentation(
-                request.archive, request.policy["package"]["sha256"], report["ranking"]["ranked"])),
-          "Frozen packaged documentation differs from callable-bound archive evidence");
-}
-
-J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
-                             const Path &demand_path, const std::string &demand_pin) {
-  const auto request = read_request(policy_path, policy_pin, demand_path, demand_pin);
-  const auto &policy = request.policy, &input = request.input, &task = request.task;
+DeclarationScan scan_declarations(const Request &request) {
+  const auto &policy = request.policy;
   const auto &scope = request.scope;
-  const auto query = request_direction(task);
-  const auto baseline = literal_anchors(task["output"]);
   const auto signer = policy["signer"].asString();
   check(std::regex_match(signer, std::regex("[0-9A-F]{40}")), "Missing reviewed package signer");
   const auto signed_status = run({"/usr/bin/gpgv", "--homedir", request.keyring.parent_path(), "--keyring", request.keyring,
@@ -516,8 +485,8 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
   const Path work = scratch.path().toStdString(), include = work / scope;
   const auto &header = policy["public_header"];
   const auto &package_headers = policy["public_headers"];
-  const auto module = unpack_module(request.archive, scope, include, header, package_headers);
-  const auto inventory = package_headers.isNull() ? scanner_inventory(work, include, request.scanner, header)
+  auto module = unpack_module(request.archive, scope, include, header, package_headers);
+  auto inventory = package_headers.isNull() ? scanner_inventory(work, include, request.scanner, header)
       : package_inventory(work, include, request.scanner, module, package_headers["max_directories"].asUInt());
   const auto seen = strings(inventory["entered"]);
   const auto &declarations = inventory["declarations"];
@@ -536,28 +505,13 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
       unentered.append(scope + "/" + name);
   }
   check(entered.size() + unentered.size() == module.headers.size(), "Unexpected or duplicated header visitation");
-  auto report = object({{"schema","unllm.upstream-declaration-ranking/2"},
-      {"result_scope",header.isNull() ? "Static, access-public declarations in the host configuration reachable from the packaged module umbrella."
-                                      : "Static public declarations from the exact packaged header in the host C17 configuration."},
-      {"policy_sha256",policy_pin},{"demand_sha256",demand_pin},{"gap_id",input["gap_id"]},
-      {"catalog_sha256",input["catalog_sha256"]},{"typed_task",task},
-      {"source",policy},{"scanner_sha256",request.tools["scanner"]},{"tools",request.tools},{"libarchive",archive_version_string()},
-      {"sqlite",sqlite3_libversion()},{"output_anchors",string_array(Strings(baseline.begin(),baseline.end()))},
-      {"direction_query",object({{"requested",query.direction},
-          {"operation_anchors",string_array(Strings(query.anchors.begin(),query.anchors.end()))},
-          {"input_only",string_array(Strings(query.input_only.begin(),query.input_only.end()))},
-          {"output_only",string_array(Strings(query.output_only.begin(),query.output_only.end()))}})},
-      {"context_terms",string_array(Strings(query.context.begin(),query.context.end()))},
-      {"coverage",object({{"scope",scope},{"module_umbrella",scope + "/" + include.filename().string()},
+  auto coverage = object({{"scope",scope},{"module_umbrella",scope + "/" + include.filename().string()},
           {"module_bytes",Json::UInt64(module.bytes)},{"flat_header_members",static_cast<unsigned>(module.headers.size())},
           {"entered_headers",static_cast<unsigned>(entered.size())},{"headers_with_declarations",static_cast<unsigned>(producing.size())},
           {"outside_umbrella",unentered},{"flat_non_h_members",module.flat_forwarders},{"nested_members",module.nested_files},
           {"ranked_declaration_inventory",declarations.size()},{"declaration_inventory_sha256",compact_hash(declarations)},
-          {"header_sha256",pins}})},
-      {"literal",literal_search(module,scope,pins,baseline)},{"ranking",rank(declarations,module,scope,pins,query)},
-      {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false},{"qualified",0}});
+          {"header_sha256",pins}});
   if (!header.isNull()) {
-    auto &coverage = report["coverage"];
     coverage.removeMember("module_umbrella");
     coverage.removeMember("outside_umbrella");
     coverage["public_header"] = header;
@@ -569,13 +523,185 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
       if (!producing.contains(name))
         skipped.append(object({{"member",scope + "/" + name},
           {"reason",entered.contains(name) ? "entered with no indexable declarations" : "not entered by the C17 scanner"}}));
-    report["result_scope"] = "Static packaged C public declarations in the host C17 configuration, one include unit per directory.";
-    report["coverage"] = object({{"scope",scope},{"public_headers",package_headers},
+    coverage = object({{"scope",scope},{"public_headers",package_headers},
         {"archive_header_members",Json::UInt(module.headers.size() + module.nonregular_headers.size())},
         {"eligible_headers",Json::UInt(module.headers.size())},{"entered_headers",Json::UInt(entered.size())},
         {"headers_with_declarations",Json::UInt(producing.size())},{"directories_scanned",inventory["directories"]},
         {"archive_bytes_extracted",Json::UInt64(module.bytes)},{"ranked_declaration_inventory",declarations.size()},
         {"declaration_inventory_sha256",compact_hash(declarations)},{"header_sha256",pins},{"skipped_headers",skipped}});
+  }
+  return {std::move(module),std::move(inventory["declarations"]),std::move(coverage)};
+}
+void verify_coverage(const Request &request, const J &coverage) {
+  check(coverage["scope"] == request.scope && coverage["header_sha256"].isObject() &&
+            coverage["ranked_declaration_inventory"].isUInt() && coverage["ranked_declaration_inventory"].asUInt() > 0,
+        "Invalid frozen public declaration coverage");
+  const auto &header = request.policy["public_header"];
+  if (!header.isNull()) {
+    check(coverage["public_header"] == header &&
+              coverage["header_sha256"] == object({{header["member"].asString(),header["sha256"]}}) &&
+              coverage["entered_headers"].isUInt() && coverage["entered_headers"].asUInt() == 1,
+          "Frozen public header discovery differs from the pinned entry");
+  } else if (request.policy.isMember("public_headers")) {
+    const auto &policy = request.policy["public_headers"];
+    const auto &pins = coverage["header_sha256"];
+    const auto &directories = coverage["directories_scanned"];
+    check(coverage["public_headers"] == policy && pins.isObject() && !pins.empty() &&
+              pins.size() <= policy["max_headers"].asUInt() && directories.isArray() && !directories.empty() &&
+              directories.size() <= policy["max_directories"].asUInt() &&
+              coverage["archive_bytes_extracted"].isUInt64() &&
+              coverage["archive_bytes_extracted"].asUInt64() <= policy["max_bytes"].asUInt() &&
+              coverage["skipped_headers"].isArray(), "Frozen package header discovery differs from the pinned policy");
+  }
+}
+} // namespace
+
+DiscoveryModule registered_module(const J &registry, const std::string &name) {
+  const auto &module = registry["discovery_modules"][name];
+  check(module["schema"] == "unllm.declaration-module-registration/1", "Unknown discovery-only module: " + name);
+  const auto &ref = module["policy"];
+  check(ref.isObject() && ref.size() == 2 && ref["path"].isString() && ref["sha256"].isString(),
+        "Invalid registered discovery policy reference");
+  const auto path = project_file(runs, ref["path"].asString());
+  check(fs::is_regular_file(path) && fs::file_size(path) <= 1024 * 1024, "Invalid registered discovery policy file");
+  const auto raw = bytes(path);
+  check(sha(raw) == ref["sha256"].asString(), "Gap-batch evidence pin mismatch: " + ref["path"].asString());
+  const auto policy = parse(raw);
+  check(policy["source_id"] == module["source"] && policy["approval"] == "discovery-only",
+        "Gap-batch policy differs from its registered source");
+  J source;
+  if (policy.isMember("public_header")) {
+    const auto approved = approved_source_entry(registry, module["source"]);
+    const auto &header = policy["public_header"];
+    check(module["declaration_scope"] == "signed-public-header" && approved["method"] == "signed-local-package" &&
+              policy["package"]["path"] == approved["archive"] && policy["package"]["sha256"] == approved["sha256"] &&
+              policy["signature"]["path"] == approved["archive"].asString() + ".sig" &&
+              header["member"].isString() && header["sha256"].isString() &&
+              approved["files"]["/" + header["member"].asString()] == header["sha256"],
+          "Public header discovery differs from the registered signed package or member pin");
+    source = object({{"id",approved["id"]},{"approval","discovery-only"}});
+  } else {
+    source = discovery_source(registry, module["source"]);
+    if (policy.isMember("public_headers")) {
+      check(module["declaration_scope"] == "signed-package-headers" && source["method"] == "signed-local-package" &&
+                policy["package"]["path"] == source["archive"] &&
+                policy["package"]["sha256"] == source["sha256"] &&
+                policy["signature"]["path"] == source["archive"].asString() + ".sig",
+            "Public header package discovery differs from the registered signed package pin");
+    } else
+      check(!module.isMember("declaration_scope"), "Declaration policy lacks its registered public headers");
+  }
+  return {name, module, source, path};
+}
+
+J scan_public_callables(const DiscoveryModule &module) {
+  const auto &pin = module.registration["policy"]["sha256"];
+  const auto request = read_request(module.policy, pin.asString());
+  auto scan = scan_declarations(request);
+  auto calls = array();
+  unsigned index = 0;
+  static const std::regex identifier("[A-Za-z][A-Za-z0-9_]*");
+  for (const auto &row : scan.declarations) {
+    ++index;
+    if ((row["kind"] != "Function" && row["kind"] != "CXXMethod") ||
+        row["signature"].asString().empty() || !std::regex_match(row["name"].asString(), identifier))
+      continue;
+    const auto member = request.scope + "/" + row["member"].asString();
+    auto call = object({{"member",member},{"member_sha256",scan.coverage["header_sha256"][member]},
+        {"inventory_row",index}});
+    for (const auto *key : {"line","column","symbol","name","owner","kind","signature"})
+      call[key] = row[key];
+    calls.append(std::move(call));
+  }
+  return object({{"module",module.name},{"registration_sha256",compact_hash(module.registration)},
+      {"source",request.policy},{"policy_sha256",pin},{"tools",request.tools},{"libarchive",archive_version_string()},
+      {"coverage",std::move(scan.coverage)},{"scanned_callables",std::move(calls)}});
+}
+
+void verify_public_callable_source(const DiscoveryModule &module, const J &packet) {
+  const auto &pin = module.registration["policy"]["sha256"];
+  const auto request = read_request(module.policy, pin.asString());
+  check(packet["module"] == module.name && packet["registration_sha256"] == compact_hash(module.registration) &&
+            packet["source"] == request.policy && packet["policy_sha256"] == pin && packet["tools"] == request.tools &&
+            packet["libarchive"] == archive_version_string(), "Frozen exploratory source or declaration tools changed");
+  verify_coverage(request, packet["coverage"]);
+}
+
+J declaration_sites(const J &source, const J &rows) {
+  const auto &coverage = source["coverage"], &pins = coverage["header_sha256"];
+  std::set<std::string> wanted;
+  for (const auto &row : rows) {
+    const auto member = row["member"].asString();
+    check(safe_member(member) && member.starts_with(coverage["scope"].asString() + "/") && member.ends_with(".h") &&
+              pins[member].isString() && pins[member] == row["member_sha256"] &&
+              row["inventory_row"].isUInt() && row["inventory_row"].asUInt() > 0 &&
+              row["inventory_row"].asUInt() <= coverage["ranked_declaration_inventory"].asUInt() &&
+              row["line"].isUInt() && row["column"].isUInt() && !row["signature"].asString().empty() &&
+              (row["kind"] == "Function" || row["kind"] == "CXXMethod"),
+          "Invalid exploratory declaration witness");
+    wanted.insert(member);
+  }
+  auto witnessed = rows;
+  if (wanted.empty())
+    return witnessed;
+  const auto headers = packaged_evidence_members(source["source"]["package"]["path"].asString(), wanted);
+  for (const auto &[name, content] : headers)
+    check(sha(content) == pins[name].asString(), "Exploratory declaration member differs from the signed package");
+  for (auto &row : witnessed) {
+    const auto spelling = source_line(headers.at(row["member"].asString()), row["line"].asUInt());
+    row["source_line"] = spelling;
+    row["line_sha256"] = sha(spelling);
+  }
+  return witnessed;
+}
+
+void verify_declaration_ranking(const Path &policy, const std::string &policy_pin,
+                                const Path &demand, const std::string &demand_pin, const J &report) {
+  const auto request = read_request(policy, policy_pin);
+  const auto input = read_demand(demand, demand_pin);
+  check(report["schema"] == "unllm.upstream-declaration-ranking/2" && report["source"] == request.policy &&
+            report["policy_sha256"] == policy_pin && report["demand_sha256"] == demand_pin &&
+            report["gap_id"] == input["gap_id"] && report["catalog_sha256"] == input["catalog_sha256"] &&
+            report["typed_task"] == task_from(input) && report["tools"] == request.tools &&
+            report["scanner_sha256"] == request.tools["scanner"] && report["libarchive"] == archive_version_string() &&
+            report["sqlite"] == sqlite3_libversion() && report["qualification_authorized"] == false &&
+            report["staging_authorized"] == false && report["candidate_executions"].isUInt() &&
+            report["candidate_executions"].asUInt() == 0,
+        "Frozen upstream declaration evidence differs from the pinned request or scanner");
+  verify_coverage(request, report["coverage"]);
+  if (report.isMember("upstream_documentation"))
+    check(request.policy.isMember("public_headers") &&
+              dump(report["upstream_documentation"]) == dump(packaged_callable_documentation(
+                request.archive, request.policy["package"]["sha256"], report["ranking"]["ranked"])),
+          "Frozen packaged documentation differs from callable-bound archive evidence");
+}
+
+J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
+                             const Path &demand_path, const std::string &demand_pin) {
+  const auto request = read_request(policy_path, policy_pin);
+  const auto input = read_demand(demand_path, demand_pin), task = task_from(input);
+  const auto &policy = request.policy;
+  const auto &scope = request.scope;
+  const auto query = request_direction(task);
+  const auto baseline = literal_anchors(task["output"]);
+  const auto scan = scan_declarations(request);
+  auto report = object({{"schema","unllm.upstream-declaration-ranking/2"},
+      {"result_scope",!policy.isMember("public_header") ? "Static, access-public declarations in the host configuration reachable from the packaged module umbrella."
+                                      : "Static public declarations from the exact packaged header in the host C17 configuration."},
+      {"policy_sha256",policy_pin},{"demand_sha256",demand_pin},{"gap_id",input["gap_id"]},
+      {"catalog_sha256",input["catalog_sha256"]},{"typed_task",task},
+      {"source",policy},{"scanner_sha256",request.tools["scanner"]},{"tools",request.tools},{"libarchive",archive_version_string()},
+      {"sqlite",sqlite3_libversion()},{"output_anchors",string_array(Strings(baseline.begin(),baseline.end()))},
+      {"direction_query",object({{"requested",query.direction},
+          {"operation_anchors",string_array(Strings(query.anchors.begin(),query.anchors.end()))},
+          {"input_only",string_array(Strings(query.input_only.begin(),query.input_only.end()))},
+          {"output_only",string_array(Strings(query.output_only.begin(),query.output_only.end()))}})},
+      {"context_terms",string_array(Strings(query.context.begin(),query.context.end()))},
+      {"coverage",scan.coverage},
+      {"literal",literal_search(scan.module,scope,scan.coverage["header_sha256"],baseline)},{"ranking",rank(scan.declarations,scan.module,scope,scan.coverage["header_sha256"],query)},
+      {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false},{"qualified",0}});
+  if (policy.isMember("public_headers")) {
+    report["result_scope"] = "Static packaged C public declarations in the host C17 configuration, one include unit per directory.";
     if (!report["ranking"]["ranked"].empty())
       report["upstream_documentation"] = packaged_callable_documentation(request.archive,
           policy["package"]["sha256"], report["ranking"]["ranked"]);

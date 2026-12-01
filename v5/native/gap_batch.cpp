@@ -14,7 +14,6 @@ namespace {
 Path experiment_root() { return volume / "unllm/experiments"; }
 constexpr auto batch_schema = "unllm.verified-gap-batch/1";
 constexpr auto pickup_schema = "brick-miner.verified-gap-pickup/1";
-constexpr auto module_schema = "unllm.declaration-module-registration/1";
 constexpr auto source_selection_schema = "brick-miner.registered-gap-discovery/1";
 constexpr auto links_v1 = "unllm.desktop-requirement-links/1";
 constexpr auto links_v2 = "unllm.desktop-requirement-links/2";
@@ -199,12 +198,6 @@ Export verified_export(const J &registry, const J &entry, bool pickup, bool reco
   return {entry, gap, checked, verification, array(), vocabulary["roles"], compact_hash(keys)};
 }
 
-struct DiscoveryModule {
-  std::string name;
-  J registration, source;
-  Path policy;
-};
-
 enum class SourceSelection { producer, registered_sources };
 enum class SearchReplay { incremental, revalidate_v1, verify };
 
@@ -324,38 +317,6 @@ std::vector<Export> checked_producer_exports(const J &registry, const J &input, 
   return rows;
 }
 
-DiscoveryModule registered_module(const J &registry, const std::string &name) {
-  const auto &module = registry["discovery_modules"][name];
-  check(module["schema"] == module_schema, "Unknown discovery-only module: " + name);
-  const auto path = reference_path(runs, module["policy"]);
-  const auto policy = pinned_json(runs, module["policy"]);
-  check(policy["source_id"] == module["source"] && policy["approval"] == "discovery-only",
-        "Gap-batch policy differs from its registered source");
-  J source;
-  if (policy.isMember("public_header")) {
-    const auto approved = approved_source_entry(registry, module["source"]);
-    const auto &header = policy["public_header"];
-    check(module["declaration_scope"] == "signed-public-header" && approved["method"] == "signed-local-package" &&
-              policy["package"]["path"] == approved["archive"] && policy["package"]["sha256"] == approved["sha256"] &&
-              policy["signature"]["path"] == approved["archive"].asString() + ".sig" &&
-              header["member"].isString() && header["sha256"].isString() &&
-              approved["files"]["/" + header["member"].asString()] == header["sha256"],
-          "Public header discovery differs from the registered signed package or member pin");
-    source = object({{"id",approved["id"]},{"approval","discovery-only"}});
-  } else {
-    source = discovery_source(registry, module["source"]);
-    if (policy.isMember("public_headers")) {
-      check(module["declaration_scope"] == "signed-package-headers" && source["method"] == "signed-local-package" &&
-                policy["package"]["path"] == source["archive"] &&
-                policy["package"]["sha256"] == source["sha256"] &&
-                policy["signature"]["path"] == source["archive"].asString() + ".sig",
-            "Public header package discovery differs from the registered signed package pin");
-    } else
-      check(!module.isMember("declaration_scope"), "Declaration policy lacks its registered public headers");
-  }
-  return {name, module, source, path};
-}
-
 void select_registered_modules(const J &registry, Batch &batch) {
   const auto &policy = registry["gap_discovery_policy"];
   const auto &modules = registry["discovery_modules"];
@@ -398,7 +359,7 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
       {"exports",array()},{"eligible",0}}), {}, {}, {}};
   if (selection == SourceSelection::producer && (!rows.empty() || !discovery_module.empty())) {
     if (!discovery_module.empty()) {
-      check(rows.empty() || registry["discovery_modules"][module_name.asString()]["schema"] == module_schema,
+      check(rows.empty() || registry["discovery_modules"][module_name.asString()]["schema"] == "unllm.declaration-module-registration/1",
             "Discovery module selection requires a verified producer batch with a registered module");
       result.summary["producer_module"] = module_name;
       result.summary["module"] = discovery_module;

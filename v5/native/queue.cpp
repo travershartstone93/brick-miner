@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "digest_nomination.hpp"
+#include "exploratory.hpp"
 #include "gap_batch.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -218,6 +219,12 @@ void verify_discovery(const J &registry, const J &nomination) {
     verify_gap_nominations(registry, nomination);
   else
     verify_pending_families(registry, nomination);
+  if (nomination.isMember("exploratory")) {
+    check(nomination["exploratory"].isObject() && !nomination.isMember("gap_batch"),
+          "Invalid exploratory evidence for this queue");
+    exploratory_batch(registry, nomination["comparison_package"].asString(),
+                      nomination["comparison_manifest_sha256"].asString(), nomination["exploratory"]);
+  }
 }
 
 J queue_pins(const J &batch, const J &registry) {
@@ -459,7 +466,7 @@ J queue_status(const Path &work) {
                         {"jobs", array()},
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
-  if (batch["nomination"].isMember("pending_families") || batch["nomination"].isMember("gap_batch"))
+  if (batch["nomination"].isObject())
     verify_discovery(registry_config(), batch["nomination"]);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
