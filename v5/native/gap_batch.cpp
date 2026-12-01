@@ -3,12 +3,18 @@
 #include "digest_nomination.hpp"
 #include "gap_admission.hpp"
 #include "pilot.hpp"
+#include <algorithm>
+#include <set>
 
 namespace v5 {
 namespace {
 Path experiment_root() { return volume / "unllm/experiments"; }
 constexpr auto batch_schema = "unllm.verified-gap-batch/1";
+constexpr auto pickup_schema = "brick-miner.verified-gap-pickup/1";
 constexpr auto module_schema = "unllm.declaration-module-registration/1";
+constexpr unsigned max_exports = 32;
+constexpr unsigned max_pickup_entries = 4096;
+constexpr int max_pickup_depth = 4;
 
 Path reference_path(const Path &base, const J &reference, std::uintmax_t limit = 1024 * 1024) {
   check(reference.isObject() && reference.size() == 2 &&
@@ -87,11 +93,11 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
 }
 
 struct Export {
-  J entry, gap, checked, verification;
+  J entry, gap, checked, verification, producer_proofs;
   std::string evidence_key;
 };
 
-Export verified_export(const J &registry, const J &entry) {
+Export verified_export(const J &registry, const J &entry, bool pickup) {
   check(entry.isObject() && entry.size() == 4 &&
             entry["origin"].isObject() && entry["origin"].size() == 2,
         "Invalid verified gap export references");
@@ -141,9 +147,14 @@ Export verified_export(const J &registry, const J &entry) {
 
   auto keys = array({entry["gap"]["sha256"], entry["checked"]["sha256"], entry["decision"]["sha256"],
                      catalog, origin["vocabulary"]["sha256"]});
-  if (desktop)
-    keys.append(verification);
-  return {entry, gap, checked, verification, compact_hash(keys)};
+  if (desktop) {
+    auto equivalence = verification;
+    // A repeat build has a distinct report. Preserve that pin per producer proof.
+    if (pickup)
+      equivalence.removeMember("job_report_sha256");
+    keys.append(equivalence);
+  }
+  return {entry, gap, checked, verification, array(), compact_hash(keys)};
 }
 
 struct Batch {
@@ -152,34 +163,154 @@ struct Batch {
   std::vector<Export> exports;
 };
 
-Batch checked_batch(const J &registry, const J &reference) {
-  const auto input = pinned_json(experiment_root(), reference);
+void check_envelope(const J &input) {
   check(input.isObject() && input.size() == 3 && input["schema"] == batch_schema &&
             input["module"].isString() && input["exports"].isArray() && !input["exports"].empty() &&
-            input["exports"].size() <= 32, "Invalid verified gap batch");
-  const auto module = registry["discovery_modules"][input["module"].asString()];
-  check(module["schema"] == module_schema, "Unknown discovery-only module");
-  const auto source = discovery_source(registry, module["source"]);
-  const auto policy_path = reference_path(runs, module["policy"]);
-  check(pinned_json(runs, module["policy"])["source_id"] == source["id"],
+            input["exports"].size() <= max_exports, "Invalid verified gap batch");
+}
+
+bool desktop_job(const Path &path) {
+  return path.filename().string().starts_with("job-") && path.filename().string().size() == 10;
+}
+
+Path checked_producer_root(const Path &relative) {
+  const auto root = experiment_root() / relative;
+  check(!relative.is_absolute() && relative != "." && !relative.empty() &&
+            *relative.begin() != ".." && fs::canonical(root) == root && fs::is_directory(root),
+        "Expected a producer directory inside the corpus experiments");
+  return root;
+}
+
+J discover_producer_reports(const Path &configured) {
+  const auto relative = configured.lexically_relative(experiment_root());
+  const auto root = checked_producer_root(relative);
+  std::vector<Path> reports;
+  unsigned visited = 0;
+  for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
+    check(++visited <= max_pickup_entries, "Producer pickup exceeds directory entry limit");
+    if (it.depth() == max_pickup_depth || desktop_job(it->path()))
+      it.disable_recursion_pending();
+    if (!desktop_job(it->path()) || !fs::is_directory(it->symlink_status()))
+      continue;
+    const auto report = it->path() / "report.json";
+    const auto status = fs::symlink_status(report);
+    if (status.type() == fs::file_type::not_found)
+      continue;
+    check(fs::is_regular_file(status) && fs::file_size(report) <= 1024 * 1024,
+          "Invalid desktop producer report file");
+    reports.push_back(report);
+    check(reports.size() <= max_exports, "Producer pickup exceeds job report limit");
+  }
+  std::sort(reports.begin(), reports.end());
+  auto input = object({{"root",relative.generic_string()},{"reports",array()}});
+  for (const auto &report : reports) {
+    const auto raw = bytes(report);
+    if (parse(raw).isMember("verified_gap_batch"))
+      input["reports"].append(object({{"path",report.lexically_relative(experiment_root()).generic_string()},
+                                     {"sha256",sha(raw)}}));
+  }
+  return input;
+}
+
+std::vector<Export> checked_producer_exports(const J &registry, const J &input, J &module_name) {
+  check(input.isObject() && input.size() == 2 && input["root"].isString() && input["reports"].isArray() &&
+            input["reports"].size() <= max_exports, "Invalid frozen producer pickup");
+  const auto root = checked_producer_root(input["root"].asString());
+  const auto experiments = experiment_root();
+  std::vector<Export> rows;
+  Path previous;
+  for (const auto &reference : input["reports"]) {
+    const auto path = reference_path(experiments, reference);
+    const auto job = path.parent_path();
+    const auto relative = job.lexically_relative(root);
+    check(!relative.empty() && relative != "." && *relative.begin() != ".." && desktop_job(job) &&
+              path.filename() == "report.json" && path == experiments / reference["path"].asString() &&
+              (previous.empty() || previous < path), "Crossed or unordered desktop producer report");
+    previous = path;
+    const auto report = pinned_json(experiments, reference);
+    const auto &pointer = report["verified_gap_batch"];
+    const auto batch = job / "verified-gap-batch/batch.json";
+    check(report["kind"] == "behaviour_program" && report["status"] == "failed" &&
+              report["job"] == job.string() && pointer.isObject() && pointer.size() == 3 &&
+              pointer["exports"].isUInt() && pointer["path"] == batch.lexically_relative(experiments).generic_string(),
+          "Crossed desktop producer report or batch pointer");
+    const auto batch_ref = object({{"path",pointer["path"]},{"sha256",pointer["sha256"]}});
+    check(reference_path(experiments, batch_ref) == batch, "Redirected desktop producer batch");
+    const auto envelope = pinned_json(experiments, batch_ref);
+    check_envelope(envelope);
+    if (module_name.isNull())
+      module_name = envelope["module"];
+    check(module_name == envelope["module"], "Producer pickup contains different discovery modules");
+    const auto &entries = envelope["exports"];
+    const auto &multi = report["capability_gaps"];
+    const auto &single = report["capability_gap"];
+    check(entries.size() == pointer["exports"].asUInt() && rows.size() + entries.size() <= max_exports &&
+              ((multi.isObject() && single.isNull() && entries.size() == multi.size()) ||
+               (multi.isNull() && single.isObject() && entries.size() == 1)),
+          "Desktop producer batch has incomplete or excess action evidence");
+    std::set<std::string> actions;
+    for (const auto &entry : entries) {
+      const auto checked = pinned_json(experiments, entry["checked"]);
+      check(checked["action"].isString(), "Missing desktop producer action");
+      const auto action = checked["action"].asString();
+      check(!action.empty() && Path(action).filename() == action && actions.insert(action).second &&
+                checked == (multi.isObject() ? multi[action] : single) &&
+                reference_path(experiments, entry["checked"]) == job / "verified-gap-batch" / (action + ".checked.json") &&
+                reference_path(experiments, entry["gap"]) == (multi.isObject()
+                    ? job / "reviewed" / (action + ".gap.json") : job / "gap.json") &&
+                reference_path(experiments, entry["decision"]) == job / "reviewed" / (action + ".decision.json"),
+            "Crossed desktop producer action evidence");
+      auto row = verified_export(registry, entry, true);
+      check(!row.verification.isNull() && row.verification["job_report_sha256"] == reference["sha256"],
+            "Desktop producer report changed during verification");
+      row.producer_proofs.append(object({{"report",reference},{"batch",batch_ref},
+                                        {"evidence",row.entry},{"desktop_verification",row.verification}}));
+      rows.push_back(std::move(row));
+    }
+  }
+  return rows;
+}
+
+Batch checked_batch(const J &registry, const J &reference, bool pickup) {
+  J module_name;
+  std::vector<Export> rows;
+  if (pickup) {
+    rows = checked_producer_exports(registry, reference, module_name);
+  } else {
+    const auto input = pinned_json(experiment_root(), reference);
+    check_envelope(input);
+    module_name = input["module"];
+    for (const auto &entry : input["exports"])
+      rows.push_back(verified_export(registry, entry, false));
+  }
+  Batch result{{}, {}, object({{"schema",pickup ? pickup_schema : batch_schema},{"input",reference},
+      {"module",module_name},{"submitted",Json::UInt(rows.size())},{"duplicates",0},
+      {"exports",array()},{"eligible",0}}), {}, {}};
+  if (rows.empty())
+    return result;
+  result.module = registry["discovery_modules"][module_name.asString()];
+  check(result.module["schema"] == module_schema, "Unknown discovery-only module");
+  result.source = discovery_source(registry, result.module["source"]);
+  result.policy = reference_path(runs, result.module["policy"]);
+  check(pinned_json(runs, result.module["policy"])["source_id"] == result.source["id"],
         "Gap-batch policy differs from its registered source");
+  result.summary["module_sha256"] = compact_hash(result.module);
 
   std::map<std::pair<std::string, std::string>, Export> unique;
   unsigned duplicates = 0;
-  for (const auto &entry : input["exports"]) {
-    auto row = verified_export(registry, entry);
+  for (auto &row : rows) {
     const auto key = std::make_pair(row.gap["gap_id"].asString(), row.gap["catalog_sha256"].asString());
     const auto found = unique.find(key);
     if (found == unique.end()) {
       unique.emplace(key, std::move(row));
     } else {
       check(found->second.evidence_key == row.evidence_key, "Conflicting exports for the same gap and catalog");
+      if (pickup)
+        found->second.producer_proofs.append(row.producer_proofs[0]);
       ++duplicates;
     }
   }
-  Batch result{module, source, object({{"schema",batch_schema},{"input",reference},
-      {"module",input["module"]},{"module_sha256",compact_hash(module)},
-      {"submitted",input["exports"].size()},{"duplicates",duplicates},{"exports",array()}}), policy_path, {}};
+  result.summary["duplicates"] = duplicates;
   unsigned eligible = 0;
   for (auto &[key, row] : unique) {
     const auto &route = row.gap["diagnosis"]["route"];
@@ -190,6 +321,8 @@ Batch checked_batch(const J &registry, const J &reference) {
         {"evidence",row.entry},{"evidence_sha256",row.evidence_key},{"checked",row.checked}});
     if (!row.verification.isNull())
       disposition["desktop_verification"] = row.verification;
+    if (pickup)
+      disposition["producer_proofs"] = row.producer_proofs;
     result.summary["exports"].append(disposition);
     if (allow)
       result.exports.push_back(std::move(row));
@@ -225,12 +358,9 @@ void record_empty_search(Batch &batch, const Export &row) {
     if (disposition["evidence_sha256"] == row.evidence_key)
       disposition["disposition"] = "no_source_lead";
 }
-} // namespace
 
-J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin) {
+J plan_verified_nominations(Batch verified) {
   const auto experiments = experiment_root();
-  const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiments));
-  auto verified = checked_batch(registry, object({{"path",relative.generic_string()},{"sha256",pin}}));
   auto pending = array(), empty = array();
   for (const auto &row : verified.exports) {
     const auto &gap = row.entry["gap"];
@@ -248,9 +378,21 @@ J plan_gap_nominations(const J &registry, const Path &batch, const std::string &
     nomination["empty_searches"] = std::move(empty);
   return nomination;
 }
+} // namespace
+
+J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin) {
+  const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiment_root()));
+  return plan_verified_nominations(checked_batch(registry,
+      object({{"path",relative.generic_string()},{"sha256",pin}}), false));
+}
+
+J plan_producer_gap_nominations(const J &registry, const Path &root) {
+  return plan_verified_nominations(checked_batch(registry, discover_producer_reports(root), true));
+}
 
 void verify_gap_nominations(const J &registry, const J &nomination) {
-  auto verified = checked_batch(registry, nomination["gap_batch"]["input"]);
+  const auto &summary = nomination["gap_batch"];
+  auto verified = checked_batch(registry, summary["input"], summary["schema"] == pickup_schema);
   const auto &pending = nomination["pending_families"];
   const auto &empty = nomination["empty_searches"];
   check(pending.isArray() && (empty.isNull() || (empty.isArray() && !empty.empty())) &&
