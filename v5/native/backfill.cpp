@@ -664,6 +664,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
     nomination["comparison_package"] = catalog.string();
     nomination["comparison_manifest_sha256"] = catalog_pin;
     nomination["selection_policy"] = "Static nomination of checked catalog-review exports against their original catalogs.";
+    attach_gap_comparison_coverage(nomination);
     chosen["nomination"] = std::move(nomination);
     return chosen;
   }

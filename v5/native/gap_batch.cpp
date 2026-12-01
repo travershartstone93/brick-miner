@@ -2,7 +2,9 @@
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "gap_admission.hpp"
+#include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "retained_import.hpp"
 #include <algorithm>
 #include <set>
 
@@ -311,10 +313,25 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup) {
     return result;
   result.module = registry["discovery_modules"][module_name.asString()];
   check(result.module["schema"] == module_schema, "Unknown discovery-only module");
-  result.source = discovery_source(registry, result.module["source"]);
   result.policy = reference_path(runs, result.module["policy"]);
-  check(pinned_json(runs, result.module["policy"])["source_id"] == result.source["id"],
+  const auto policy = pinned_json(runs, result.module["policy"]);
+  check(policy["source_id"] == result.module["source"],
         "Gap-batch policy differs from its registered source");
+  if (policy.isMember("public_header")) {
+    const auto source = approved_source_entry(registry, result.module["source"]);
+    const auto &header = policy["public_header"];
+    check(result.module["declaration_scope"] == "signed-public-header" &&
+              policy["approval"] == "discovery-only" && source["method"] == "signed-local-package" &&
+              policy["package"]["path"] == source["archive"] && policy["package"]["sha256"] == source["sha256"] &&
+              policy["signature"]["path"] == source["archive"].asString() + ".sig" &&
+              header["member"].isString() && header["sha256"].isString() &&
+              source["files"]["/" + header["member"].asString()] == header["sha256"],
+          "Public header discovery differs from the registered signed package or member pin");
+    result.source = object({{"id",source["id"]},{"approval","discovery-only"}});
+  } else {
+    check(!result.module.isMember("declaration_scope"), "Declaration policy lacks its registered public header");
+    result.source = discovery_source(registry, result.module["source"]);
+  }
   result.summary["module_sha256"] = compact_hash(result.module);
 
   std::map<std::pair<std::string, std::string>, Export> unique;
@@ -411,6 +428,77 @@ J plan_verified_nominations(Batch verified, const J &previous = {}) {
     nomination["empty_searches"] = std::move(empty);
   return nomination;
 }
+
+bool observed_port_matches(const J &meaning, const J &requested, const J &port) {
+  if (requested["port"] != port || requested.isMember("domain") || requested.isMember("record_framing") ||
+      requested.isMember("separator_policy"))
+    return false;
+  for (const auto *field : {"role", "cardinality", "unit"})
+    if (requested.isMember(field) &&
+        (meaning[field] != requested[field] || meaning[std::string(field) + "_status"] != "observed"))
+      return false;
+  return !requested.isMember("unit_status") || meaning["unit_status"] == requested["unit_status"];
+}
+
+J header_comparison_coverage(const J &nomination) {
+  auto results = array();
+  for (const auto *group : {"pending_families", "empty_searches"})
+    for (const auto &search : nomination[group]) {
+      const auto &packet = search["packet"], &policy = packet["source"];
+      if (!policy.isMember("public_header"))
+        continue;
+      const Path package = nomination["comparison_package"].asString();
+      const auto manifest_bytes = bytes(package / "manifest.json");
+      const auto &pin = nomination["comparison_manifest_sha256"];
+      check(pin.isString() && sha(manifest_bytes) == pin.asString(), "Public header comparison catalog pin mismatch");
+      const auto files = parse(manifest_bytes)["files"];
+      const auto load_member = [&](const std::string &name) {
+        check(files[name].isString(), "Missing public header comparison member: " + name);
+        return pinned_json(package, object({{"path",name},{"sha256",files[name]}}));
+      };
+      const auto contracts = load_member("contracts.json");
+      const auto raw = load_member("bundle/providers/contracts.json")["providers"];
+      const auto ports = files.isMember("semantic-ports.json") ? load_member("semantic-ports.json") : array();
+      const auto &task = packet["typed_task"];
+      auto bindings = array();
+      unsigned exact = 0;
+      for (const auto &contract : contracts) {
+        const auto &source = contract["source"];
+        if (source["id"] != policy["source_id"] || source["archive_sha256"] != policy["package"]["sha256"] ||
+            contract["qualification"]["level"] != "ordinary-emission-tested")
+          continue;
+        const auto &iface = contract["interface"];
+        const auto row = select_binding(raw, contract["capability_id"].asString(), contract["provider_id"].asString(),
+                                        iface["structural_input"].asString(), iface["structural_output"].asString());
+        const auto binding = file_binding_identity(row, package / "bundle");
+        const auto contract_pin = sha(dump(contract));
+        check(iface["callable"] == row["call"] && source["implementation_sha256"] == binding["header_sha256"],
+              "Public header comparison contract differs from its implementation");
+        auto semantics = object();
+        for (const auto &port : ports)
+          if (port["provider"] == row["brick"] && port["binding"] == row["id"]) {
+            const auto direction = port["direction"].asString();
+            check((direction == "input" || direction == "output") && !semantics.isMember(direction) &&
+                      port["contract_hash"] == contract_pin, "Crossed public header comparison port evidence");
+            semantics[direction] = port;
+          }
+        const bool matches = observed_port_matches(semantics["input"], task["input"], row["from"]) &&
+                             observed_port_matches(semantics["output"], task["output"], row["to"]) &&
+                             iface["parameters"] == task["parameters"];
+        exact += matches;
+        bindings.append(object({{"binding_id",row["id"]},{"component_id",row["brick"]},{"callable",row["call"]},
+            {"logical_id",binding["logical_id"]},{"binding_sha256",binding["binding_sha256"]},
+            {"contract_sha256",contract_pin},{"implementation_sha256",binding["header_sha256"]},
+            {"ports",semantics},{"matches_typed_provider_ports",matches}}));
+      }
+      results.append(object({{"gap_id",packet["gap_id"]},{"origin_catalog_sha256",packet["catalog_sha256"]},
+          {"comparison_manifest_sha256",pin},{"source_id",policy["source_id"]},
+          {"scope","ordinary_compatibility_bindings_from_the_same_signed_archive"},
+          {"contracts_sha256",files["contracts.json"]},{"semantic_ports_sha256",files["semantic-ports.json"]},
+          {"qualified_bindings",bindings},{"matching_typed_provider_ports",exact}}));
+    }
+  return results;
+}
 } // namespace
 
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin) {
@@ -439,7 +527,14 @@ J plan_producer_gap_update(const J &registry, const J &previous) {
   successor.removeMember("empty_searches");
   for (const auto &key : fields.getMemberNames())
     successor[key] = std::move(fields[key]);
+  attach_gap_comparison_coverage(successor);
   return successor;
+}
+
+void attach_gap_comparison_coverage(J &nomination) {
+  auto coverage = header_comparison_coverage(nomination);
+  if (!coverage.empty())
+    nomination["comparison_coverage"] = std::move(coverage);
 }
 
 void verify_gap_nominations(const J &registry, const J &nomination) {
@@ -464,5 +559,9 @@ void verify_gap_nominations(const J &registry, const J &nomination) {
   }
   check(next_empty == empty.size() && next_pending == pending.size() &&
             dump(nomination["gap_batch"]) == dump(verified.summary), "Frozen gap batch differs from verified exports");
+  const auto coverage = header_comparison_coverage(nomination);
+  check(coverage.empty() ? !nomination.isMember("comparison_coverage")
+                         : dump(nomination["comparison_coverage"]) == dump(coverage),
+        "Frozen public header comparison coverage changed");
 }
 } // namespace v5

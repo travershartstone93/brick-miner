@@ -1699,6 +1699,15 @@
     }
   },
   "discovery_modules": {
+    "xxhash-public-header": {
+      "schema": "unllm.declaration-module-registration/1",
+      "source": "xxhash",
+      "declaration_scope": "signed-public-header",
+      "policy": {
+        "path": "v5-xxhash-header-GYwOQRU8/source.json",
+        "sha256": "96059b6895a36fd8be7faeba7b9e34bfb8bbd75488801cdec071b199e1991f87"
+      }
+    },
     "qtcore-public": {
       "schema": "unllm.declaration-module-registration/1",
       "source": "qtbase",

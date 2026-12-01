@@ -35,7 +35,8 @@ bool safe_member(const Path &path) {
       });
 }
 
-Module unpack_module(const Path &archive_file, const std::string &scope, const Path &dest) {
+Module unpack_module(const Path &archive_file, const std::string &scope, const Path &dest,
+                     const J &header) {
   std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(), archive_read_free);
   check(bool(reader) && archive_read_support_filter_zstd(reader.get()) == ARCHIVE_OK &&
             archive_read_support_format_tar(reader.get()) == ARCHIVE_OK &&
@@ -48,6 +49,8 @@ Module unpack_module(const Path &archive_file, const std::string &scope, const P
   int status;
   while ((status = archive_read_next_header(reader.get(), &entry)) == ARCHIVE_OK) {
     const std::string name = archive_entry_pathname(entry);
+    if (!header.isNull() && header["member"] != name)
+      continue;
     if (!name.starts_with(prefix) || archive_entry_filetype(entry) == AE_IFDIR)
       continue;
     const auto relative = name.substr(prefix.size());
@@ -64,6 +67,8 @@ Module unpack_module(const Path &archive_file, const std::string &scope, const P
       check(count > 0, "Incomplete public module member: " + name);
       offset += count;
     }
+    if (!header.isNull())
+      check(header["sha256"] == sha(content), "Public header member pin mismatch: " + name);
     save(dest / relative, content);
     module.bytes += content.size();
     const Path member(relative);
@@ -78,15 +83,19 @@ Module unpack_module(const Path &archive_file, const std::string &scope, const P
   return module;
 }
 
-J scanner_inventory(const Path &work, const Path &module, const Path &scanner) {
-  const auto umbrella = module.filename().string();
-  check(fs::is_regular_file(module / umbrella), "Package module has no conventional umbrella header: " + umbrella);
-  const auto source = module / ".public-inventory.cpp";
+J scanner_inventory(const Path &work, const Path &module, const Path &scanner, const J &header) {
+  const bool single = !header.isNull();
+  const auto include = single ? Path(header["member"].asString()).filename().string()
+                              : module.filename().string();
+  check(fs::is_regular_file(module / include), single ? "Missing packaged declaration entry header: " + include
+                                                       : "Package module has no conventional umbrella header: " + include);
+  const auto source = module / (single ? ".public-inventory.c" : ".public-inventory.cpp");
   check(!fs::exists(source), "Generated inventory input conflicts with package member");
-  save(source, "#include <" + umbrella + "/" + umbrella + ">\n");
+  save(source, "#include <" + (single ? include : include + "/" + include) + ">\n");
   write(work / "compile_commands.json", array({object({
     {"directory", work.string()}, {"file", source.string()},
-    {"arguments", array({"/usr/bin/clang++", "-std=c++20", "-fPIC",
+    {"arguments", array({single ? "/usr/bin/clang" : "/usr/bin/clang++",
+       single ? "-std=c17" : "-std=c++20", "-fPIC",
        "-I", module.parent_path().string(), "-I", module.string(), "-fsyntax-only", source.string()})}})}));
   const auto result = execute({"/usr/bin/prlimit", "--as=2147483648", "--cpu=35", "--core=0", "--",
                               scanner, "--public-declarations", work, source, module},
@@ -299,10 +308,12 @@ J rank(const J &declarations, const Module &module, const std::string &scope,
     auto direction = direction_evidence(row, names, query.direction);
     const bool supports = direction["state"] == "direction_consistent_name";
     const bool conflicts = direction["state"] == "opposes_requested_direction";
+    const bool exact_callable = !row["signature"].asString().empty() &&
+                                query.anchors.contains(lower(row["name"].asString()));
     consistent += supports;
     opposite += conflicts;
     name_matches += !names.empty();
-    const unsigned priority = supports ? 3 : conflicts ? 0 : names.empty() ? 1 : 2;
+    const unsigned priority = supports ? 4 : conflicts ? 0 : exact_callable ? 3 : names.empty() ? 1 : 2;
     leads.push_back({hit[0], hit[1], std::move(names), std::move(direction), priority});
   }
   std::stable_sort(leads.begin(), leads.end(), [](const Lead &a, const Lead &b) { return a.priority > b.priority; });
@@ -375,8 +386,19 @@ Request read_request(const Path &policy_path, const std::string &policy_pin,
             task["input"]["port"].isString() && task["input"]["role"].isString() &&
             task["output"]["port"].isString() && task["output"]["role"].isString(),
         "Unsupported discovery policy or typed task");
-  const auto scope = policy["public_module"].asString();
-  check(safe_member(scope) && scope.starts_with("usr/include/"), "Invalid public module directory");
+  const auto &header = policy["public_header"];
+  check(policy.isMember("public_module") != policy.isMember("public_header"),
+        "Expected one public declaration scan entry");
+  auto scope = policy["public_module"].asString();
+  if (policy.isMember("public_header")) {
+    const Path member = header["member"].asString();
+    check(header.isObject() && header.size() == 2 && header["member"].isString() &&
+              safe_member(member) && member.string().starts_with("usr/include/") && member.extension() == ".h" &&
+              header["sha256"].isString() && std::regex_match(header["sha256"].asString(), std::regex("[0-9a-f]{64}")),
+          "Invalid exact public header pin");
+    scope = member.parent_path().generic_string();
+  } else
+    check(safe_member(scope) && scope.starts_with("usr/include/"), "Invalid public module directory");
   const auto source = verified_path(policy["package"]), signature = verified_path(policy["signature"]),
              keyring = verified_path(policy["keyring"]);
   const auto scanner = root / ".build/brick-scan";
@@ -398,6 +420,14 @@ void verify_declaration_ranking(const Path &policy, const std::string &policy_pi
             report["staging_authorized"] == false && report["candidate_executions"].isUInt() &&
             report["candidate_executions"].asUInt() == 0,
         "Frozen upstream declaration evidence differs from the pinned request or scanner");
+  const auto &header = request.policy["public_header"];
+  if (!header.isNull()) {
+    const auto &coverage = report["coverage"];
+    check(coverage["public_header"] == header &&
+              coverage["header_sha256"] == object({{header["member"].asString(),header["sha256"]}}) &&
+              coverage["entered_headers"].isUInt() && coverage["entered_headers"].asUInt() == 1,
+          "Frozen public header discovery differs from the pinned entry");
+  }
 }
 
 J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
@@ -418,8 +448,9 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
   QTemporaryDir scratch(QString::fromStdString(pattern.string()));
   check(scratch.isValid(), "Cannot reserve public-header discovery scratch");
   const Path work = scratch.path().toStdString(), include = work / scope;
-  const auto module = unpack_module(request.archive, scope, include);
-  const auto inventory = scanner_inventory(work, include, request.scanner);
+  const auto &header = policy["public_header"];
+  const auto module = unpack_module(request.archive, scope, include, header);
+  const auto inventory = scanner_inventory(work, include, request.scanner, header);
   const auto seen = strings(inventory["entered"]);
   const auto &declarations = inventory["declarations"];
   check(!seen.empty() && declarations.isArray() && !declarations.empty(), "Empty compiler declaration inventory");
@@ -437,8 +468,9 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
       unentered.append(scope + "/" + name);
   }
   check(entered.size() + unentered.size() == module.headers.size(), "Unexpected or duplicated header visitation");
-  return object({{"schema","unllm.upstream-declaration-ranking/2"},
-      {"result_scope","Static, access-public declarations in the host configuration reachable from the packaged module umbrella."},
+  auto report = object({{"schema","unllm.upstream-declaration-ranking/2"},
+      {"result_scope",header.isNull() ? "Static, access-public declarations in the host configuration reachable from the packaged module umbrella."
+                                      : "Static public declarations from the exact packaged header in the host C17 configuration."},
       {"policy_sha256",policy_pin},{"demand_sha256",demand_pin},{"gap_id",input["gap_id"]},
       {"catalog_sha256",input["catalog_sha256"]},{"typed_task",task},
       {"source",policy},{"scanner_sha256",request.tools["scanner"]},{"tools",request.tools},{"libarchive",archive_version_string()},
@@ -456,5 +488,12 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
           {"header_sha256",pins}})},
       {"literal",literal_search(module,scope,pins,baseline)},{"ranking",rank(declarations,module,scope,pins,query)},
       {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false},{"qualified",0}});
+  if (!header.isNull()) {
+    auto &coverage = report["coverage"];
+    coverage.removeMember("module_umbrella");
+    coverage.removeMember("outside_umbrella");
+    coverage["public_header"] = header;
+  }
+  return report;
 }
 } // namespace v5
