@@ -1,0 +1,467 @@
+#include "pilot.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <regex>
+#include <sstream>
+
+namespace v5 {
+namespace {
+std::string pinned(const Path &path, const J &pin) {
+  const auto contents = bytes(path);
+  check(pin == sha(contents), "Digest discovery input pin mismatch: " + path.string());
+  return contents;
+}
+
+Path input_path(const J &reference) {
+  check(reference["path"].isString() && reference["sha256"].isString(),
+        "Invalid digest discovery input reference");
+  const Path path = reference["path"].asString();
+  check(path.is_absolute(), "Digest discovery input must have an absolute path");
+  return path;
+}
+
+J checksum_list(const std::string &contents) {
+  std::istringstream input(contents);
+  const std::regex record(R"(^([0-9a-f]{64})  (.+)$)");
+  auto pins = object();
+  for (std::string line; std::getline(input, line);) {
+    std::smatch fields;
+    check(std::regex_match(line, fields, record) && !pins.isMember(fields[2].str()),
+          "Invalid digest discovery checksum list");
+    pins[fields[2].str()] = fields[1].str();
+  }
+  check(!pins.empty(), "Empty digest discovery checksum list");
+  return pins;
+}
+
+std::string inspect(const Strings &command, const std::string &input = {},
+                    bool subprocess_limits = true) {
+  const auto result = execute(command, {.input = input, .probe_limits = subprocess_limits,
+      .environment = {{"LC_ALL", "C"}, {"LD_PRELOAD", ""}, {"LD_LIBRARY_PATH", ""}, {"LD_AUDIT", ""},
+                      {"CPATH", ""}, {"CPLUS_INCLUDE_PATH", ""}},
+      .wall_ms = 15000, .max_output_bytes = 16 * 1024 * 1024, .own_process_group = true});
+  check(result.status == 0 && !result.timed_out && !result.output_exhausted,
+        "Digest discovery inspection failed: " + command.front() +
+        " exit=" + std::to_string(result.status) + (result.timed_out ? " timeout" : "") +
+        (result.output_exhausted ? " output limit" : "") + " " + result.err);
+  return result.out;
+}
+
+std::string normalize(const std::string &name) {
+  std::string key;
+  for (unsigned char ch : name) {
+    if (std::isalnum(ch))
+      key += static_cast<char>(std::tolower(ch));
+    else
+      check(ch == '_' || ch == '-', "Unexpected digest name: " + name);
+  }
+  check(!key.empty(), "Empty digest name");
+  return key;
+}
+
+J package_metadata(const std::string &contents) {
+  auto result = object();
+  result["license"] = array();
+  result["depend"] = array();
+  std::istringstream input(contents);
+  for (std::string line; std::getline(input, line);) {
+    const auto offset = line.find(" = ");
+    if (offset == std::string::npos)
+      continue;
+    const auto key = line.substr(0, offset), value = line.substr(offset + 3);
+    if (key == "license" || key == "depend")
+      result[key].append(value);
+    if (key == "pkgname" || key == "pkgver" || key == "arch" || key == "url")
+      result[key] = value;
+  }
+  check(result["pkgname"].isString() && result["pkgver"].isString() &&
+            !result["license"].empty(), "Package identity or license missing");
+  return result;
+}
+
+J source_evidence(const J &policy, const Path &header) {
+  const auto &reference = policy["package_pins"];
+  const auto pins = checksum_list(pinned(input_path(reference), reference["sha256"]));
+  const auto &locations = policy["package_paths"];
+  check(locations.isObject() && locations.size() == 4 && pins.size() == 4 &&
+            locations["header"] == header.string(), "Unexpected package pin scope");
+  for (const auto *role : {"archive", "signature", "header", "runtime"}) {
+    const Path path = locations[role].asString();
+    check(path.is_absolute() && pins.isMember(path.string()) &&
+              digest(path) == pins[path.string()].asString(),
+          "Pinned package member changed: " + std::string(role));
+  }
+  const auto archive = locations["archive"].asString();
+  const auto &keyring = policy["keyring"];
+  const auto key = input_path(keyring);
+  check(keyring["sha256"] == digest(key), "Signature keyring pin mismatch");
+  const auto status = inspect({"/usr/bin/gpgv", "--homedir", key.parent_path(), "--keyring",
+      key, "--status-fd", "1", locations["signature"].asString(), archive});
+  const auto signer = policy["signer"].asString();
+  check(std::regex_match(signer, std::regex("[0-9A-F]{40}")) &&
+            status.find("[GNUPG:] VALIDSIG " + signer + " ") != std::string::npos,
+        "Archive signer differs from the reviewed signature pin");
+  for (const auto *role : {"header", "runtime"}) {
+    const Path path = locations[role].asString();
+    check(pins[path.string()] == sha(inspect({"/usr/bin/bsdtar", "-xOf", archive, path.relative_path()})),
+          "Installed member differs from signed archive: " + path.string());
+  }
+  const auto info = package_metadata(inspect({"/usr/bin/bsdtar", "-xOf", archive, ".PKGINFO"}));
+  check(info["pkgname"] == policy["package_name"], "Unexpected source package");
+  std::smatch license;
+  const auto text = bytes(header);
+  check(std::regex_search(text, license, std::regex(R"(SPDX-License-Identifier: ([^\n\r]+))")),
+        "No source SPDX evidence on public header");
+  const auto dynamic = inspect({"/usr/bin/readelf", "-d", locations["runtime"].asString()});
+  const std::regex dependency(R"(\((NEEDED|SONAME)\)[^\n]*\[([^\]]+)\])");
+  auto needed = array();
+  std::string soname;
+  for (auto it = std::sregex_iterator(dynamic.begin(), dynamic.end(), dependency);
+       it != std::sregex_iterator(); ++it) {
+    if ((*it)[1] == "SONAME")
+      soname = (*it)[2];
+    else
+      needed.append((*it)[2].str());
+  }
+  check(!soname.empty() && !needed.empty(), "Missing ELF dependency declarations");
+  return object({{"package", info}, {"member_sha256", pins}, {"signature_keyring", keyring},
+                 {"signer", signer}, {"header_spdx", license[1].str()},
+                 {"runtime_soname", soname}, {"runtime_direct_needed", needed}});
+}
+
+struct Declaration {
+  int value;
+  std::string target;
+};
+using Declarations = std::map<std::string, Declaration>;
+
+struct ApiSurface {
+  Declarations parameters;
+  J stream_entry_points;
+};
+
+void constant_expression(const J &node, std::string &reference,
+                         std::optional<int> &value) {
+  if (node["kind"] == "ConstantExpr" && node["value"].isString())
+    value = std::stoi(node["value"].asString());
+  if (node["kind"] == "DeclRefExpr" && node["referencedDecl"]["kind"] == "EnumConstantDecl") {
+    check(reference.empty(), "Nontrivial enum alias expression");
+    reference = node["referencedDecl"]["name"].asString();
+  }
+  for (const auto &child : node["inner"])
+    constant_expression(child, reference, value);
+}
+
+ApiSurface declarations(const Path &header, const J &family, bool compatibility) {
+  const auto owner = family["class"].asString();
+  const auto macro = family["compatibility_macro"].asString();
+  check(std::regex_match(owner, std::regex("[A-Za-z_][A-Za-z_0-9]*")) &&
+            std::regex_match(macro, std::regex("[A-Za-z_][A-Za-z_0-9]*")),
+        "Invalid declaration family");
+  const auto include = header.parent_path();
+  const auto ast = inspect({"/usr/bin/prlimit", "--as=1073741824", "--cpu=10", "--core=0", "--",
+      "/usr/bin/clang++", "-I", include.parent_path(), "-I", include,
+      "-std=c++20", "-fPIC", compatibility ? "-D" + macro + "=1" : "-U" + macro,
+      "-fsyntax-only", "-Xclang", "-ast-dump=json", "-Xclang",
+      "-ast-dump-filter=" + owner, "-x", "c++", header}, {}, false);
+  const auto nodes = parse(inspect({"/usr/bin/jq", "-s", "."}, ast));
+  J choices;
+  auto entry_points = object();
+  for (const auto &node : nodes) {
+    if (node["kind"] != "CXXRecordDecl" || node["name"] != owner ||
+        node["completeDefinition"] != true)
+      continue;
+    bool public_access = false;
+    for (const auto &member : node["inner"]) {
+      const auto kind = member["kind"].asString();
+      if (kind == "AccessSpecDecl")
+        public_access = member["access"] == "public";
+      if (!public_access)
+        continue;
+      if (kind == "EnumDecl" && member["name"] == family["enum"]) {
+        check(choices.isNull(), "Ambiguous public enum declaration");
+        choices = member["inner"];
+      }
+      if (member["isImplicit"] == true || member["storageClass"] == "static")
+        continue;
+      const auto &type = member["type"]["qualType"];
+      for (const auto *role : {"initialize", "append", "finish"}) {
+        const auto expected_kind = std::string_view(role) == "initialize" ? "CXXConstructorDecl" : "CXXMethodDecl";
+        if (kind != expected_kind || !type.isString() || type != family["stream_signatures"][role])
+          continue;
+        check(!entry_points.isMember(role), "Ambiguous digest stream declaration for " + std::string(role));
+        entry_points[role] = object({{"name", member["name"]}, {"type", type}});
+      }
+    }
+  }
+  check(entry_points.size() == 3, "Missing public digest stream declarations");
+  check(choices.isArray() && !choices.empty(), "No public digest enum members");
+  Declarations result;
+  std::set<int> primary_values;
+  const auto sentinel = family["sentinel"].asString();
+  int last = -1;
+  for (const auto &choice : choices) {
+    const auto name = choice["name"].asString();
+    check(choice["kind"] == "EnumConstantDecl" && !name.empty() && !result.contains(name),
+          "Unexpected or duplicate enum declaration");
+    std::string reference;
+    std::optional<int> explicit_value;
+    constant_expression(choice, reference, explicit_value);
+    check(choice["inner"].empty() || explicit_value.has_value(),
+          "Unable to resolve enum initializer: " + name);
+    last = explicit_value.value_or(last + 1);
+    if (!reference.empty()) {
+      check(result.contains(reference) && result.at(reference).target == reference &&
+                result.at(reference).value == last, "Unable to resolve enum alias: " + name);
+    } else {
+      check(primary_values.insert(last).second, "Ambiguous canonical enum value: " + name);
+    }
+    result.emplace(name, Declaration{last, reference.empty() ? name : reference});
+  }
+  check(choices[choices.size() - 1]["name"] == sentinel && result.contains(sentinel),
+        "Digest enum sentinel changed");
+  result.erase(sentinel);
+  return {std::move(result), entry_points};
+}
+
+J oracle_catalog() {
+  const auto list = inspect({"/usr/bin/nettle-hash", "--list"});
+  std::istringstream input(list);
+  const std::regex row(R"(^\s*([A-Za-z0-9_-]+)\s+([0-9]+)\s+\([0-9]+, [0-9]+\)\s*$)");
+  auto result = object();
+  std::string line;
+  check(bool(std::getline(input, line)) && line.find("digestsize") != std::string::npos,
+        "Unknown nettle algorithm listing format");
+  while (std::getline(input, line)) {
+    std::smatch fields;
+    check(std::regex_match(line, fields, row), "Invalid nettle algorithm listing");
+    const auto name = fields[1].str(), key = normalize(name);
+    check(!result.isMember(key), "Ambiguous independent algorithm name: " + name);
+    result[key] = object({{"name", name}, {"digest_octets", std::stoi(fields[2].str())}});
+  }
+  check(!result.empty(), "Independent algorithm list is empty");
+  return result;
+}
+
+std::string hexadecimal(const std::string &raw) {
+  std::string out;
+  for (const unsigned char ch : raw) {
+    out += "0123456789abcdef"[ch >> 4];
+    out += "0123456789abcdef"[ch & 15];
+  }
+  return out;
+}
+
+J public_oracle(const J &fixture, const J &algorithm) {
+  const auto checksum = input_path(fixture);
+  const auto pins = checksum_list(pinned(checksum, fixture["sha256"]));
+  const auto base = checksum.parent_path();
+  const auto manifest = parse(pinned(base / "manifest.json", pins["manifest.json"]));
+  const auto expected = parse(pinned(base / "expected.json", pins["expected.json"]));
+  check(normalize(manifest["algorithm"].asString()) == normalize(algorithm["name"].asString()),
+        "Public test uses a different digest algorithm");
+  auto actual = object({{"missing", array()}, {"changed", array()}, {"unchanged", array()}});
+  auto verdicts = array();
+  for (const auto &file : manifest["files"]) {
+    const auto relative = file["path"].asString();
+    const auto observe = [&](const std::string &directory) {
+      const auto member = directory + "/" + relative;
+      const auto raw = pinned(project_file(base, member), pins[member]);
+      const auto hashed = inspect({"/usr/bin/nettle-hash", "-a",
+          algorithm["name"].asString(), "--raw"}, raw);
+      check(hashed.size() == algorithm["digest_octets"].asUInt(), "Oracle digest width mismatch");
+      return object({{"bytes", static_cast<Json::UInt64>(raw.size())},
+                     {"input_sha256", pins[member]}, {"oracle_hex", hexadecimal(hashed)}});
+    };
+    auto trusted = observe("trusted");
+    check(trusted["oracle_hex"] == file["sha256"], "Oracle differs from trusted expected digest");
+    J live;
+    if (fs::exists(base / "live" / relative))
+      live = observe("live");
+    const auto verdict = live.isNull() ? "missing"
+        : live["oracle_hex"] == trusted["oracle_hex"] ? "unchanged" : "changed";
+    actual[verdict].append(relative);
+    verdicts.append(object({{"path", relative}, {"verdict", verdict}, {"trusted", trusted}, {"live", live}}));
+  }
+  check(actual == expected && !verdicts.empty(), "Independent public fixture verdicts differ");
+  return verdicts;
+}
+
+J inventory_comparison(const Path &catalog, const J &manifest, const J &detached,
+                       const J &task, const std::string &requested) {
+  const std::string raw = "bundle/providers/contracts.json";
+  const auto live = parse(pinned(catalog / raw, manifest["files"][raw]))["providers"];
+  check(live.isArray() && detached["schema"] == "unllm.h1b-active-binding-reconciliation/1" &&
+            detached["active_bindings"].isArray(), "Unknown live or detached binding inventory");
+  const auto from = "in:" + task["input_type"].asString(), to = task["output"]["port"].asString();
+  const std::regex terms("xxh|digest|checksum|" + requested, std::regex::icase);
+  auto scope = [&](const J &rows, bool is_detached) {
+    auto hits = array(), exact = array();
+    for (const auto &row : rows) {
+      const auto &binding = is_detached ? row["binding"] : row;
+      const auto &key = is_detached ? binding["key"] : binding;
+      const auto id = key[is_detached ? "binding_id" : "id"].asString();
+      const auto call = binding["call"].asString();
+      if ((key["from"] == from || key["from"] == task["input"]["port"]) && key["to"] == to)
+        exact.append(binding);
+      if (std::regex_search(id + " " + call, terms))
+        hits.append(is_detached ? row : binding);
+    }
+    return object({{"rows_scanned", rows.size()}, {"exact_structural_matches", exact},
+                   {"lexical_leads", hits}});
+  };
+  return object({{"live", scope(live, false)}, {"detached", scope(detached["active_bindings"], true)},
+                 {"live_provider_manifest_member", raw},
+                 {"detached_parent_sha256", detached["catalog_sha256"]},
+                 {"structural_query", object({{"inputs", array({from, task["input"]["port"]})}, {"output", to}})},
+                 {"scope", "Exact structural joins and lexical identifiers only; no semantic equivalence inferred."}});
+}
+} // namespace
+
+J discover_digest_family(const Path &policy_path, const std::string &pin) {
+  const auto policy = parse(pinned(policy_path, pin));
+  check(policy["schema"] == "unllm.digest-family-discovery-policy/1", "Unknown digest family policy");
+  const auto &tools = policy["tool_sha256"];
+  for (const auto *path : {"/usr/bin/bsdtar", "/usr/bin/gpgv", "/usr/bin/clang++", "/usr/bin/jq", "/usr/bin/prlimit",
+                           "/usr/bin/readelf", "/usr/bin/nettle-hash", "/usr/lib/libnettle.so.9"})
+    check(tools[path].isString() && tools[path] == digest(path), "Discovery tool pin mismatch: " + std::string(path));
+
+  const auto load_reference = [&](const char *key) {
+    const auto &ref = policy[key];
+    return parse(pinned(input_path(ref), ref["sha256"]));
+  };
+  const auto registry = load_reference("registry");
+  check(registry["schema"] == "unllm.source-registry/1" && registry["jobs"].isArray() &&
+            registry["sources"].isArray(),
+        "Unknown acquisition authority registry");
+  J source;
+  for (const auto &row : registry["sources"])
+    if (row["id"] == policy["source_id"]) {
+      check(source.isNull(), "Duplicate acquisition source");
+      source = row;
+    }
+  check(source["approval"] == "discovery-only" && source["rights"]["scope"] == "discovery",
+        "Digest discovery requires a discovery-only source entry");
+  for (const auto &job : registry["jobs"])
+    check(job["source"] != source["id"], "Source queue already has a job; recheck review scope");
+
+  const auto &catalog_pin = policy["live_manifest"];
+  const auto catalog_file = input_path(catalog_pin);
+  check_corpus(catalog_file);
+  const auto catalog = fs::canonical(catalog_file).parent_path();
+  const auto manifest = load_reference("live_manifest");
+  const auto gap = load_reference("demand_gap");
+  const auto &task = gap["typed_task"];
+  const auto identity = object({{"goal_id", gap["goal_id"]}, {"obligation_ids", gap["obligation_ids"]},
+                                {"typed_task", task}});
+  check(manifest["schema"] == "unllm.staged-acquisition/1" &&
+            gap["schema"] == "unllm.capability-gap/1" && gap["mining_authorized"] == false &&
+            gap["gap_id"] == compact_hash(identity) && task["version"] == "unllm.semantic-task/1" &&
+            gap["catalog_sha256"] == catalog_pin["sha256"] && gap["diagnosis"]["route"] == "intake" &&
+            task["input_type"] == "application/octet-stream" && task["input"]["port"] == "raw_file_bytes" &&
+            task["input"]["role"] == "whole_file_raw_bytes" && task["input"]["cardinality"] == "singleton" &&
+            task["output_type"] == "text/plain" && task["output"]["cardinality"] == "singleton" &&
+            task["parameters"].isObject() && task["parameters"].empty(),
+        "Demand is outside the raw-byte digest discovery profile");
+  const auto port = task["output"]["port"].asString();
+  check(port.ends_with("_hex"), "Demand does not identify a hexadecimal digest");
+  const auto requested = normalize(port.substr(0, port.size() - 4));
+  check(task["output"]["role"].asString() == "whole_file_" + requested,
+        "Digest role and port disagree");
+
+  const auto &family = policy["family"];
+  const Path header = policy["package_paths"]["header"].asString();
+  const auto evidence = source_evidence(policy, header);
+  const auto standard = declarations(header, family, false);
+  const auto compatibility = declarations(header, family, true);
+  const auto &primary = standard.parameters, &alternate = compatibility.parameters;
+  check(primary.size() == alternate.size() && standard.stream_entry_points == compatibility.stream_entry_points,
+        "Compatibility mode changes the digest declaration surface");
+  const auto algorithms = oracle_catalog();
+  auto groups = object(), aliases = array(), reviewable = array();
+  for (const auto &[name, declaration] : primary) {
+    check(alternate.contains(name), "Compatibility mode removes enum member: " + name);
+    const auto &other = alternate.at(name);
+    if (name == declaration.target) {
+      check(other.target == name && declaration.value == other.value,
+            "Canonical digest parameter changes across compatibility modes: " + name);
+      groups[name] = object({{"enum_value", declaration.value}, {"oracle_names", array()}});
+    } else {
+      check(other.target != name, "Digest alias becomes canonical under compatibility mode: " + name);
+      aliases.append(object({{"name", name}, {"default_target", declaration.target},
+          {"compatibility_target", other.target}, {"ambiguous", declaration.target != other.target},
+          {"oracle_name", algorithms[normalize(name)]}}));
+    }
+  }
+  unsigned stable_matches = 0, ambiguous_aliases = 0;
+  std::set<std::string> requested_groups;
+  for (const auto &alias : aliases) {
+    const auto name = alias["name"].asString();
+    if (alias["ambiguous"].asBool())
+      ++ambiguous_aliases;
+    check(!(alias["ambiguous"].asBool() && normalize(name) == requested),
+          "Requested digest is an ambiguous compatibility alias: " + name);
+    if (normalize(name) == requested)
+      requested_groups.insert(alias["default_target"].asString());
+    if (!alias["ambiguous"].asBool() && !alias["oracle_name"].isNull())
+      groups[alias["default_target"].asString()]["oracle_names"].append(alias["oracle_name"]);
+  }
+  for (const auto &[name, declaration] : primary) {
+    if (name != declaration.target)
+      continue;
+    auto &group = groups[name];
+    const auto key = normalize(name);
+    if (key == requested)
+      requested_groups.insert(name);
+    if (!algorithms[key].isNull())
+      group["oracle_names"].append(algorithms[key]);
+    if (!group["oracle_names"].empty())
+      ++stable_matches;
+    group["oracle_mapping"] = group["oracle_names"].empty() ? "no_stable_name_match" : "unverified_behavioral_match";
+    const bool demand_match = requested_groups.contains(name);
+    const bool in_scope = demand_match && !algorithms[requested].isNull();
+    group["disposition"] = in_scope ? "reviewable_local_trial"
+        : !demand_match ? "outside_pinned_demand" : "unresolved_oracle_mapping";
+    if (in_scope)
+      reviewable.append(name);
+  }
+  check(requested_groups.size() == 1 && reviewable.size() == 1,
+        "Demand lacks a unique oracle-backed digest parameter");
+  const auto matches = inventory_comparison(catalog, manifest, load_reference("detached_review"),
+                                            task, requested);
+  check(matches["live"]["exact_structural_matches"].empty() &&
+            matches["detached"]["exact_structural_matches"].empty(),
+        "An exact structural inventory match requires duplicate review");
+  const auto observations = public_oracle(policy["public_fixture"], algorithms[requested]);
+  return object({
+      {"schema", "unllm.digest-family-preflight/1"}, {"policy_sha256", pin},
+      {"source_id", source["id"]}, {"source_upstream", source["upstream"]},
+      {"source_approval", source["approval"]}, {"source_rights", source["rights"]},
+      {"gap_id", gap["gap_id"]}, {"typed_task", task}, {"package_evidence", evidence},
+      {"input_references", object({{"catalog_resolved_path", catalog.string()},
+          {"live_manifest", catalog_pin}, {"detached_review", policy["detached_review"]},
+          {"demand_gap", policy["demand_gap"]}, {"registry", policy["registry"]},
+          {"package_pins", policy["package_pins"]}, {"public_fixture", policy["public_fixture"]},
+          {"tool_sha256", tools}})},
+      {"family", family}, {"stream_entry_points", standard.stream_entry_points},
+      {"groups", groups}, {"aliases", aliases},
+      {"inventory_comparison", matches},
+      {"oracle", object({{"algorithms", algorithms}, {"public_fixture_verdicts", observations},
+                         {"evidence_scope", "Independent nettle verdicts on public bytes"}})},
+      {"counts", object({{"enum_names_excluding_sentinel", static_cast<unsigned>(primary.size())},
+                         {"parameter_groups", groups.size()}, {"aliases", aliases.size()},
+                         {"ambiguous_aliases", ambiguous_aliases}, {"stable_oracle_matches", stable_matches},
+                         {"reviewable_parameters", reviewable.size()}, {"candidate_executed", 0},
+                         {"qualified", 0}, {"staged", 0}, {"new_capabilities", 0}})},
+      {"approval_request", object({{"status", "requires_scoped_approval"},
+          {"parameters", reviewable}, {"budget", policy["proposed_trial_budget"]},
+          {"scope", "One local offline qualification of whole regular file bytes to lowercase hexadecimal digest."},
+          {"redistribution", source["rights"]["redistribute"]}, {"acquisition_authorized", false},
+          {"queue_jobs_created", 0}, {"staging_authorized", false}, {"activation_authorized", false},
+          {"required_evidence", array({"Resolved runtime and header dependency closure and applicable notices",
+              "Candidate support and exact raw-byte results against independent oracle",
+              "Empty, binary and stream-boundary behavior; missing or unreadable input",
+              "Ordinary emitter, exact-removal and destination-effect checks"})}})}});
+}
+} // namespace v5

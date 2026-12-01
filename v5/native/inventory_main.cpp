@@ -13,6 +13,9 @@
 // Read only unpacked catalog metadata. A discovered occurrence has no authority
 // to activate a provider, including when its descriptive row matches a trial.
 using namespace v5;
+namespace v5 {
+J discover_digest_family(const Path &policy, const std::string &pin);
+}
 namespace {
 using Locations = std::map<Path, std::set<std::string>>;
 const Strings metadata_names = {"catalog.json", "components.json",
@@ -670,6 +673,11 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--discover-digest-family") {
+    check(argc == 4, "Expected --discover-digest-family POLICY SHA256");
+    std::cout << dump(discover_digest_family(argv[2], argv[3]));
+    return 0;
+  }
   if (action == "--stage-qualified-categories") {
     check(argc == 4, "Expected --stage-qualified-categories PACKAGE SHA256");
     const auto out = stage_qualified_categories(fs::canonical(argv[2]), argv[3]);
@@ -922,6 +930,7 @@ int main(int argc, char **argv) try {
       "--reconcile-active-bindings PACKAGE SHA256 --source-registry FILE SHA256, "
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
+      "--discover-digest-family POLICY SHA256, "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
       "--qualify-numeric-demand PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN, "
