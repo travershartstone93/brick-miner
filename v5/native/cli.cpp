@@ -89,16 +89,22 @@ int main(int argc, char **argv) try {
     std::cout << work.string() << std::endl;
     initialize_queue(work);
   } else if (cmd == "backfill" || cmd == "unattended") {
-    const auto registry = load(v5_root() / "sources.json");
     const auto package = fs::canonical(argv[2]);
-    const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
-        : plan_unattended(registry, package, argv[3], fs::canonical(argv[4]), argv[5],
-                          gap_batch, gap_pin, producer_root, discovery_module);
-    work = fresh_run(cmd == "backfill" ? "v5-backfill" : "v5-unattended");
-    std::cout << work.string() << std::endl;
-    initialize_queue(work, batch);
+    if (cmd == "unattended" && gap_batch.empty() && producer_root.empty()) {
+      work = reserve_exploratory_run(package,argv[3],fs::canonical(argv[4]),argv[5]);
+      std::cout << work.string() << std::endl;
+    } else {
+      const auto registry = load(v5_root() / "sources.json");
+      const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
+          : plan_unattended(registry, package, argv[3], fs::canonical(argv[4]), argv[5],
+                            gap_batch, gap_pin, producer_root, discovery_module);
+      work = fresh_run(cmd == "backfill" ? "v5-backfill" : "v5-unattended");
+      std::cout << work.string() << std::endl;
+      initialize_queue(work, batch);
+    }
   } else
     work = fs::canonical(argv[2]);
+  prepare_exploratory_queue(work);
   advance(work, steps);
   auto state = queue_status(work);
   if (state.isMember("manifest_sha256"))

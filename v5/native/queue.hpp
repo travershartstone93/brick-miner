@@ -16,7 +16,10 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
 J plan_unattended(const J &registry, const Path &package, const std::string &pin,
                   const Path &catalog, const std::string &catalog_pin,
                   const Path &gap_batch, const std::string &gap_pin, const Path &producer_root,
-                  const std::string &discovery_module);
+                  const std::string &discovery_module, const J &cohort = {});
+Path reserve_exploratory_run(const Path &package, const std::string &pin,
+                             const Path &catalog, const std::string &catalog_pin);
+void prepare_exploratory_queue(const Path &work);
 J plan_pickup_update(const Path &work);
 std::vector<Job> backfill_jobs(const J &batch, const J &registry);
 void qualify_batch_member(const J &batch, const std::string &name, const Path &out);

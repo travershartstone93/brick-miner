@@ -1,10 +1,12 @@
 #include "queue.hpp"
+#include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
 #include "gap_batch.hpp"
 #include "utc_family.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <fcntl.h>
 #include <fstream>
@@ -12,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
+#include <QTemporaryDir>
 
 namespace v5 {
 namespace {
@@ -255,7 +258,191 @@ J queue_pins(const J &batch, const J &registry) {
   }
   return pins;
 }
+
+Path exploration_root() { return runs / ".v5-exploration"; }
+
+constexpr auto exploration_schema = "brick-miner.exploratory-survey/1";
+constexpr auto source_checkpoint_schema = "brick-miner.exploratory-source-checkpoint/1";
+constexpr std::size_t source_checkpoint_bytes = 16 * 1024 * 1024;
+
+J survey_request(const Path &package, const std::string &pin, const Path &catalog,
+                 const std::string &catalog_pin) {
+  check_corpus(package);
+  check_corpus(catalog);
+  return object({{"schema",exploration_schema},{"parent",package.string()},{"parent_sha256",pin},
+      {"catalog",catalog.string()},{"catalog_sha256",catalog_pin},
+      {"registry_sha256",digest(v5_root() / "sources.json")},
+      {"miner_sha256",digest(fs::canonical("/proc/self/exe"))},
+      {"scanner_sha256",digest(root / ".build/brick-scan")}});
+}
+
+void ensure_directory(const Path &path) {
+  fs::create_directory(path);
+  check(fs::is_directory(path) && !fs::is_symlink(path), "Unsafe exploration directory");
+}
+
+void write_exploration_checkpoint(const Path &path, const std::string &text) {
+  auto temporary = path;
+  temporary += ".partial";
+  check(!fs::is_symlink(temporary) &&
+        (!fs::exists(temporary) || fs::is_regular_file(temporary)),
+        "Unsafe unfinished exploration checkpoint");
+  save(temporary,text);
+  sync_path(temporary);
+  fs::rename(temporary,path);
+  sync_path(path.parent_path());
+}
+
+unsigned cohort_number(const Path &path) {
+  const auto name = path.filename().string();
+  constexpr std::string_view prefix = "cohort-";
+  check(name.starts_with(prefix), "Expected an exploratory cohort");
+  unsigned number = 0;
+  const auto parsed = std::from_chars(name.data() + prefix.size(),name.data() + name.size(),number);
+  check(parsed.ec == std::errc{} && parsed.ptr == name.data() + name.size() &&
+        number && name == std::string(prefix) + std::to_string(number),
+        "Invalid exploratory cohort number");
+  return number;
+}
+
+J exploration_sources(const J &registry, const Path &survey, const std::string &scope,
+                      const J &previous) {
+  const auto &modules = registry["discovery_modules"], &policy = registry["exploratory_policy"];
+  const auto &limits = registry["queue_policy"]["limits"];
+  check(modules.isObject() && !modules.empty() && policy["max_sources"].isUInt() &&
+        modules.size() <= policy["max_sources"].asUInt() && modules.size() <= 3,
+        "Exploratory source count exceeds the registered budget");
+  check(previous.isNull() || (previous.isArray() && previous.size() == modules.size()),
+        "Previous exploratory cohort has incomplete source pins");
+  auto sources = array();
+  for (const auto &name : modules.getMemberNames()) {
+    const auto module = registered_module(registry,name);
+    const auto file = survey / ("source-" + std::to_string(sources.size() + 1) + ".json");
+    check_queue_space(survey,limits);
+    check(!fs::is_symlink(file) && (!fs::exists(file) || fs::is_regular_file(file)),
+          "Unsafe exploratory source checkpoint path");
+    check(previous.isNull() || fs::exists(file), "Missing committed exploratory source checkpoint");
+    std::string text;
+    if (fs::exists(file)) {
+      check(fs::file_size(file) <= source_checkpoint_bytes, "Exploratory source checkpoint exceeds the read bound");
+      text = bytes(file);
+      const auto saved = parse(text);
+      const auto &packet = saved["packet"];
+      check(saved["schema"] == source_checkpoint_schema && saved["scope_sha256"] == scope &&
+            saved["packet_sha256"] == sha(dump(packet,false)), "Changed exploratory source checkpoint");
+      verify_public_callable_source(module,packet);
+    } else {
+      auto packet = scan_public_callables(module);
+      const auto packet_pin = sha(dump(packet,false));
+      text = dump(object({{"schema",source_checkpoint_schema},{"scope_sha256",scope},
+          {"packet_sha256",packet_pin},{"packet",std::move(packet)}}),false);
+      const auto disk = limits["disk_mib_per_run"].asUInt64() * 1048576;
+      check(text.size() <= source_checkpoint_bytes && text.size() < disk - file_bytes(survey),
+            "Exploratory source checkpoint exceeds the disk or read budget");
+      write_exploration_checkpoint(file,text);
+    }
+    const auto reference = object({{"path",file.lexically_relative(runs).generic_string()},{"sha256",sha(text)}});
+    check(previous.isNull() || previous[sources.size()] == reference, "Committed exploratory source checkpoint pin changed");
+    sources.append(reference);
+  }
+  return sources;
+}
 } // namespace
+
+Path reserve_exploratory_run(const Path &package, const std::string &pin,
+                             const Path &catalog, const std::string &catalog_pin) {
+  Lock lease(runs / ".v5-worker.lock");
+  const auto request = survey_request(package,pin,catalog,catalog_pin);
+  const auto survey = exploration_root() / compact_hash(request);
+  check_corpus(survey);
+  ensure_directory(exploration_root());
+  ensure_directory(survey);
+  const auto request_file = survey / "request.json";
+  if (!fs::exists(request_file)) {
+    write_exploration_checkpoint(request_file,dump(request));
+    sync_path(exploration_root());
+  }
+  check(!fs::is_symlink(request_file) && bytes(request_file) == dump(request),
+        "Exploratory survey inputs changed");
+  unsigned latest = 0, cohorts = 0;
+  for (const auto &entry : fs::directory_iterator(survey))
+    if (entry.path().filename().string().starts_with("cohort-")) {
+      check(entry.is_directory() && !entry.is_symlink(), "Unsafe exploratory cohort directory");
+      latest = std::max(latest,cohort_number(entry.path()));
+      ++cohorts;
+    }
+  check(latest == cohorts, "Exploratory survey has a missing cohort");
+  if (latest) {
+    const auto work = survey / ("cohort-" + std::to_string(latest));
+    if (!fs::exists(work / "queue.sqlite"))
+      return work;
+    validate_location(work);
+    Database db(work / "queue.sqlite", true);
+    const auto batch = frozen_batch(db,work);
+    const auto &state = batch["nomination"]["exploratory"]["cohort"];
+    check(state["number"].isUInt() && state["number"].asUInt() == latest &&
+          state["scope_sha256"] == survey.filename().string() &&
+          sha(setting(db,"environment")) == setting(db,"config_hash"),
+          "Exploratory cohort differs from its committed survey");
+    if (state["state"] == "exhausted" || setting(db,"cancelled") != "0" ||
+        !db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+      return work;
+  }
+  const auto work = survey / ("cohort-" + std::to_string(latest + 1));
+  ensure_directory(work);
+  sync_path(survey);
+  return work;
+}
+
+void prepare_exploratory_queue(const Path &work) {
+  const auto survey = work.parent_path();
+  if (survey.parent_path() != exploration_root() || fs::exists(work / "queue.sqlite"))
+    return;
+  check_corpus(work);
+  Lock lease(runs / ".v5-worker.lock");
+  if (fs::exists(work / "queue.sqlite"))
+    return;
+  check(fs::is_directory(work) && !fs::is_symlink(work) && fs::is_empty(work) &&
+        !fs::is_symlink(survey / "request.json"), "Unsafe unfinished exploratory cohort");
+  const auto number = cohort_number(work);
+  const auto request = load(survey / "request.json");
+  const auto scope = survey.filename().string();
+  const Path parent = request["parent"].asString(), catalog = request["catalog"].asString();
+  const auto pin = request["parent_sha256"].asString(), catalog_pin = request["catalog_sha256"].asString();
+  check(compact_hash(request) == scope && dump(request) == dump(survey_request(parent,pin,catalog,catalog_pin)),
+        "Unfinished exploratory survey inputs or tools changed");
+  verify(parent,pin);
+  if (catalog != parent || catalog_pin != pin)
+    verify(catalog,catalog_pin);
+  const auto registry = registry_config();
+  J previous;
+  if (number > 1) {
+    const auto prior = survey / ("cohort-" + std::to_string(number - 1));
+    validate_location(prior);
+    Database db(prior / "queue.sqlite",true);
+    const auto batch = frozen_batch(db,prior);
+    const auto &cohort = batch["nomination"]["exploratory"]["cohort"];
+    check(cohort["number"].isUInt() && cohort["number"].asUInt() == number - 1 &&
+          cohort["scope_sha256"] == scope &&
+          cohort["state"] == "ready_for_next" && setting(db,"cancelled") == "0" &&
+          db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty() &&
+          sha(setting(db,"environment")) == setting(db,"config_hash"),
+          "Previous exploratory cohort is incomplete or crossed");
+    previous = cohort["source_checkpoints"];
+    check(previous.isArray(), "Previous exploratory cohort has no committed source pins");
+  }
+  const auto sources = exploration_sources(registry,survey,scope,previous);
+  const auto cohort = object({{"number",number},{"scope_sha256",scope},{"source_checkpoints",sources}});
+  const auto batch = plan_unattended(registry,parent,pin,catalog,catalog_pin,{},{},{},{},cohort);
+  QTemporaryDir staging(QString::fromStdString((survey / ".queue-XXXXXXXX").string()));
+  check(staging.isValid(), "Cannot reserve exploratory queue staging directory");
+  const Path ready = staging.path().toStdString();
+  initialize_queue(ready,batch);
+  check_queue_space(survey,registry["queue_policy"]["limits"]);
+  fs::rename(ready,work);
+  sync_path(survey);
+}
+
 J plan_pickup_update(const Path &work) {
   validate_location(work);
   Database db(work / "queue.sqlite", true);

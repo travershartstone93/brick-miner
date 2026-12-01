@@ -652,7 +652,7 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
 J plan_unattended(const J &registry, const Path &package, const std::string &pin,
                   const Path &catalog, const std::string &catalog_pin,
                   const Path &gap_batch, const std::string &gap_pin, const Path &producer_root,
-                  const std::string &discovery_module) {
+                  const std::string &discovery_module, const J &cohort) {
   check_corpus(package);
   check_corpus(catalog);
   verify(package, pin);
@@ -712,6 +712,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   std::set<std::string> discovered, nominated, duplicates, conflicts;
   std::string selected;
   unsigned selected_count = 0;
+  const bool later_cohort = cohort["number"].asUInt() > 1;
   const auto &profiles = registry["qualification_batches"];
   for (const auto &id : profiles.getMemberNames()) {
     const auto &profile = profiles[id];
@@ -756,6 +757,10 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
         row["reason"] = "Exact implementation already qualified in the comparison catalog";
         row["comparison_contract_sha256"] = qualified.at(logical_id);
         removals.append(job);
+      } else if (later_cohort) {
+        row["disposition"] = "outside-exploratory-continuation";
+        row["reason"] = "Foundational work is scheduled only at the start of the same survey";
+        removals.append(job);
       } else {
         ++count;
         control_needed |= jobs.isMember("qualify-control") &&
@@ -792,7 +797,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   if (!pending.empty())
     chosen["nomination"]["pending_families"] = pending;
   auto &nomination = chosen["nomination"];
-  nomination["exploratory"] = exploratory_batch(registry,catalog,catalog_pin);
+  nomination["exploratory"] = exploratory_batch(registry,catalog,catalog_pin,{},cohort);
   if (registry.isMember("exploratory_family_preparation"))
     nomination["family_preparation"] = prepare_registered_utc_family(registry,nomination["exploratory"],catalog_pin);
   return chosen;

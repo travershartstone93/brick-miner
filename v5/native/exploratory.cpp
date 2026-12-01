@@ -229,7 +229,12 @@ struct Family {
   std::map<std::string,J> names;
 };
 
-J shortlist(J packet, const Inventory &inventory, const J &policy, const J &grant, bool dispatch) {
+std::size_t cohort_end(std::size_t total, unsigned limit, unsigned number) {
+  return std::min(total,std::size_t(limit) * number);
+}
+
+J shortlist(J packet, const Inventory &inventory, const J &policy, const J &grant, bool dispatch,
+            unsigned cohort) {
   J calls;
   check(packet.removeMember("scanned_callables", &calls) && calls.isArray(), "Missing exploratory declaration inventory");
   std::set<ApiKey> unique;
@@ -247,7 +252,8 @@ J shortlist(J packet, const Inventory &inventory, const J &policy, const J &gran
       continue;
     }
     if (approved) {
-      replay_rows.append(row);
+      if (cohort <= 1)
+        replay_rows.append(row);
       continue;
     }
     const auto member = row["member"].asString(), owner = row["owner"].asString();
@@ -268,8 +274,10 @@ J shortlist(J packet, const Inventory &inventory, const J &policy, const J &gran
   auto families = array(), samples = duplicate_rows;
   for (const auto &row : replay_rows)
     samples.append(row);
-  const auto lead_limit = std::min<std::size_t>(ranked.size(),policy["families_per_source"].asUInt());
-  for (std::size_t i = 0; i < lead_limit; ++i) {
+  const auto limit = policy["families_per_source"].asUInt();
+  const auto start = cohort ? cohort_end(ranked.size(),limit,cohort - 1) : 0;
+  const auto end = cohort_end(ranked.size(),limit,std::max(cohort,1u));
+  for (auto i = start; i < end; ++i) {
     const auto &group = *ranked[i];
     auto selected = array();
     for (const auto &[name, row] : group.names) {
@@ -296,6 +304,9 @@ J shortlist(J packet, const Inventory &inventory, const J &policy, const J &gran
       row = witnesses[index++];
   packet["families"] = std::move(families);
   packet["duplicates"] = duplicate_evidence(inventory,packet,duplicate_rows);
+  if (cohort)
+    packet["cohort_range"] = object({{"first",Json::UInt64(start)},{"past_last",Json::UInt64(end)},
+        {"remaining",Json::UInt64(ranked.size() - end)}});
   return packet;
 }
 
@@ -311,11 +322,16 @@ J enrich_family(const Inventory &inventory, const J &packet, const J &family) {
 }
 
 J source_result(const DiscoveryModule &module, const Inventory &inventory, const J &policy,
-                const J &grant, bool dispatch, const J &frozen) {
-  auto packet = frozen.isNull() ? shortlist(scan_public_callables(module),inventory,policy,grant,dispatch) : frozen;
+                const J &grant, bool dispatch, const J &frozen, const J &snapshot, unsigned cohort) {
+  auto packet = frozen.isNull()
+      ? shortlist(snapshot.isNull() ? scan_public_callables(module) : snapshot,inventory,policy,grant,dispatch,cohort)
+      : frozen;
   if (!frozen.isNull())
     verify_public_callable_source(module,packet);
   const auto &counts = std::as_const(packet)["counts"];
+  const auto total = counts["multi_callable_families"].asUInt(), limit = policy["families_per_source"].asUInt();
+  const auto start = cohort ? cohort_end(total,limit,cohort - 1) : 0;
+  const auto end = cohort_end(total,limit,std::max(cohort,1u));
   check(counts["multi_callable_families"].isUInt() && counts["callable_sites"].isUInt() &&
             counts["discovered_families"].isUInt() && counts["distinct_symbol_signatures"].isUInt() &&
             counts["redeclaration_sites"].isUInt() && counts["exact_live_api_duplicates"].isUInt() &&
@@ -323,8 +339,7 @@ J source_result(const DiscoveryModule &module, const Inventory &inventory, const
             counts["redeclaration_sites"].asUInt() + counts["distinct_symbol_signatures"].asUInt() == counts["callable_sites"].asUInt() &&
             counts["multi_callable_families"].asUInt() <= counts["discovered_families"].asUInt() &&
             packet["duplicates"].isArray() && packet["duplicates"].size() == counts["exact_live_api_duplicates"].asUInt() &&
-            packet["families"].isArray() && packet["families"].size() ==
-                std::min(counts["multi_callable_families"].asUInt(),policy["families_per_source"].asUInt()),
+            packet["families"].isArray() && packet["families"].size() == end - start,
         "Exploratory source inventory or family budget differs");
   auto sites = array(), duplicates = array(), families = array(), docs = array();
   for (const auto &duplicate : packet["duplicates"]) {
@@ -335,7 +350,7 @@ J source_result(const DiscoveryModule &module, const Inventory &inventory, const
     const auto &replays = std::as_const(packet)["approved_replays"];
     const bool already_covered = std::any_of(duplicates.begin(), duplicates.end(),
         [&](const J &row) { return matches_grant(row, grant); });
-    check(replays.isArray() && replays.size() == (!grant.isNull() && !already_covered ? 1u : 0u),
+    check(replays.isArray() && replays.size() == (cohort <= 1 && !grant.isNull() && !already_covered ? 1u : 0u),
           "Exploratory replay list differs from matched declaration scope");
     for (const auto &replay : replays) {
       check(dump(replay) == dump(replay_record(inventory,packet,replay["declaration"],grant)),
@@ -374,7 +389,8 @@ J source_result(const DiscoveryModule &module, const Inventory &inventory, const
 }
 } // namespace
 
-J exploratory_batch(const J &registry, const Path &catalog, const std::string &pin, const J &frozen) {
+J exploratory_batch(const J &registry, const Path &catalog, const std::string &pin, const J &frozen,
+                    const J &cohort) {
   check_corpus(catalog);
   const auto &policy = registry["exploratory_policy"], &modules = registry["discovery_modules"];
   const auto &ref = policy["detached_review"];
@@ -390,6 +406,11 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
     check(frozen["policy_sha256"] == compact_hash(policy) && frozen["sources"].isArray() &&
               frozen["sources"].size() == modules.size(), "Frozen exploratory policy or source set changed");
   const bool dispatch = frozen.isNull() || frozen.isMember("dispatch_schema");
+  const auto &window = frozen.isNull() ? cohort : frozen["cohort"];
+  const auto number = window.isNull() ? 0u : window["number"].asUInt();
+  check(window.isNull() || (number > 0 && window["source_checkpoints"].isArray() &&
+                            window["source_checkpoints"].size() == modules.size()),
+        "Invalid exploratory cohort checkpoint set");
   const auto inventory = load_inventory(catalog,pin,ref,dispatch);
   std::vector<std::pair<DiscoveryModule, J>> sources;
   for (const auto &name : modules.getMemberNames()) {
@@ -398,11 +419,26 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
     sources.emplace_back(std::move(entry),std::move(grant));
   }
   auto reports = array();
-  unsigned leads = 0, exact = 0, sites = 0, discovered = 0, eligible = 0;
+  unsigned leads = 0, exact = 0, sites = 0, discovered = 0, eligible = 0, seen = 0, remaining = 0;
   for (const auto &[entry, grant] : sources) {
     const auto previous = frozen.isNull() ? J() : frozen["sources"][reports.size()];
     check(frozen.isNull() || previous.isObject(), "Missing frozen exploratory source evidence");
-    auto packet = source_result(entry,inventory,policy,grant,dispatch,previous);
+    J snapshot;
+    if (number) {
+      const auto &checkpoint = window["source_checkpoints"][reports.size()];
+      const auto saved = pinned(runs,checkpoint["path"].asString(),checkpoint["sha256"]);
+      check(saved["schema"] == "brick-miner.exploratory-source-checkpoint/1" &&
+            saved["scope_sha256"] == window["scope_sha256"] &&
+            saved["packet_sha256"] == sha(dump(saved["packet"],false)),
+            "Exploratory source checkpoint crossed its survey scope");
+      snapshot = saved["packet"];
+      verify_public_callable_source(entry,snapshot);
+    }
+    auto packet = source_result(entry,inventory,policy,grant,dispatch,number ? J() : previous,snapshot,number);
+    if (number) {
+      seen += packet["cohort_range"]["past_last"].asUInt();
+      remaining += packet["cohort_range"]["remaining"].asUInt();
+    }
     if (dispatch)
       eligible += packet["approved_replays"].size();
     leads += packet["families"].size();
@@ -424,6 +460,12 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
       {"candidate_executions",0}});
   if (dispatch)
     result["dispatch_schema"] = dispatch_schema;
+  if (number) {
+    result["cohort"] = object({{"number",number},{"scope_sha256",window["scope_sha256"]},
+        {"source_checkpoints",window["source_checkpoints"]},{"seen_families",seen},{"remaining_families",remaining},
+        {"state",remaining ? "ready_for_next" : "exhausted"}});
+    result["counts"]["source_scans"] = number == 1 ? reports.size() : 0;
+  }
   check(eligible <= 1, "Exploratory replay exceeds the one-operation pilot budget");
   check(frozen.isNull() || dump(frozen) == dump(result), "Frozen exploratory nomination differs from reviewed evidence");
   return result;
