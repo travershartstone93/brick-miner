@@ -1657,6 +1657,33 @@
       ]
     }
   },
+  "gap_verifiers": {
+    "desktop-qt": {
+      "schema": "unllm.desktop-gap-verifier/1",
+      "checker": {
+        "path": "v5-h4-desktop-action-gap-jgWct23x/native-build/native/v5-desktop-gap-check",
+        "sha256": "a295b1b5449db71a18c45acbb1fb90296d9c4841cd2a0cd66c10449696fae0cb"
+      },
+      "runtime": [
+        {
+          "path": "v5-h4-desktop-action-gap-jgWct23x/source/.deps/cvc5-native/cvc5-Linux-x86_64-shared/lib/libcvc5.so.1",
+          "sha256": "fdd09ece6d85c0b96cd934777f1dc172f409838cb6924aa3e1ae1ae0937b9a11"
+        },
+        {
+          "path": "v5-h4-desktop-action-gap-jgWct23x/source/.deps/cvc5-native/cvc5-Linux-x86_64-shared/lib/libgmp.so.10",
+          "sha256": "01d1e5eb222c11f5e0368c3677ba260caaf081336e21f93f3d62976790939d9c"
+        },
+        {
+          "path": "v5-h4-desktop-action-gap-jgWct23x/source/.deps/cvc5-native/cvc5-Linux-x86_64-shared/lib/libpoly.so.0",
+          "sha256": "615603d878a9bd57e0bc721c3ee09eefe4aaba8eb62ca4eaeb1ed19e50e4a866"
+        },
+        {
+          "path": "v5-h4-desktop-action-gap-jgWct23x/source/.deps/cvc5-native/cvc5-Linux-x86_64-shared/lib/libpolyxx.so.0",
+          "sha256": "de9c3a8852df73bc7e9b737116d0be5728fd14a67c43dc7a717fb5de049017ff"
+        }
+      ]
+    }
+  },
   "discovery_modules": {
     "qtcore-public": {
       "schema": "unllm.declaration-module-registration/1",

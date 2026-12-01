@@ -3107,3 +3107,9 @@ Main owns read-only desktop consumption. The shortlist provides source leads for
 The shared F3 ID returned to intake on live `1822836c` and yielded one pending shortlist on isolated `5a22465d`. Resumes matched fresh status. A repeated trial export kept the same shortlist, crossed origin and decision references were refused, and a stale checked receipt failed readback. The queue ran zero Qt attempts and produced zero qualified or staged capabilities. Historical directional queue status read back unchanged using its archived registry. [Trial receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-batch-77ucCYBo/receipt.json)
 
 Main owns the desktop export handoff. Qualification and release still require their own approval.
+
+### V5 §3.2 verified desktop action batches
+
+The same `--gap-batch` format now accepts checked Qt desktop exports. The read-only sandbox runs Main's pinned spec/action/job verifier, preserves the resolver's original task digest and decision, and rechecks the historically recovered intake diagnosis. `2bf87e46` returned to intake and `f8277d63` stayed in catalog review. The QtCore search found zero matching `xxh32` declarations and recorded the empty search without adding a pending approval. [Replay and proof scope](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-desktop-gap-batch-BFtR8euz/REPLAY.md)
+
+Fresh and resumed status matched for both desktop-only and mixed submissions. The mixed batch preserved the file-to-file F3 routes and shortlist, and the historical file-only status read back byte-identically. Crossed report and action controls refused. Qt candidate execution, qualification, staging and release stayed at zero. [Trial receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-desktop-gap-batch-BFtR8euz/receipt.json)
