@@ -2987,3 +2987,11 @@ package="$miner_root/v5-reviewed-local-batch-XXXWCWK2/package"
   "$miner_root/v5-numeric-demand-XXPP3Ge2/package" v5/fixtures/reviewed-local-reader.json \
   b1ded64dc811d7c0f69db65b72a9c52cbeb905903ef5774eb9800d94b3db4b56
 ~~~
+
+### H5b sort permutation evidence readback
+
+On catalog `0a744907`, the exact x09 `sort_lines` binding still hashes to `2a58ba60` and uses the same `text_ops.hpp` as the H2b order review. The current `daac60f1` contract differs from the reviewed `ddbee7c0` record only in `source.source_registry_sha256`. The archived source registries match `0c7abfb` and `26031ca`. Within the retained text source entry, the later registry adds the literal-prefix symbol and its tests. The sort implementation, suite, standalone sort record and ordinary sort-to-JSON record match across the two packages. [Readback](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-sort-permutation-readback-PCSYfpLv/first.json)
+
+Both readbacks matched byte for byte. The stored outputs retain every record count in seven fixed and 121 bounded cases, including five and 105 duplicate-bearing cases respectively. The exact binding check refused the same-header `read_lines` row. Removing one duplicate from a fixed output failed the stored pin and the multiset check. An independent comparison also matched the seven fixed output hashes to the archived ordinary JSON probes. [Replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-sort-permutation-readback-PCSYfpLv/REPLAY.md) · [Artifact pins](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-sort-permutation-readback-PCSYfpLv/SHA256SUMS)
+
+The historical permutation rule derives from the old order review and still requires its exact contract hash. No reviewed current-contract link was established in the pinned materials. The Guided resolver reports `missing_evidence` before selection on goal `b78c3207`. Main and the evaluator can review a current binding, contract and evidence link using this receipt. The stored sort-to-JSON probes cover the transform on their original scope. Guided ordering and LF output remain separate checks.
