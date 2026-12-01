@@ -6,7 +6,8 @@ using namespace v5;
 int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
-    std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | resume DIR [--steps N] | status "
+    std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--steps N] | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
   }
@@ -32,8 +33,9 @@ int main(int argc, char **argv) try {
     std::cout << dump(queue_status(p));
     return 0;
   }
-  check(cmd == "pilot" || cmd == "backfill" || cmd == "resume", "unknown command " + cmd);
-  int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : 3;
+  check(cmd == "pilot" || cmd == "backfill" || cmd == "unattended" || cmd == "resume",
+        "unknown command " + cmd);
+  int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : cmd == "unattended" ? 6 : 3;
   std::string profile = "path-parts";
   if (cmd == "backfill" && argc >= offset + 2 &&
       std::string(argv[offset]) == "--profile") {
@@ -56,10 +58,12 @@ int main(int argc, char **argv) try {
     work = fresh_run("v5-queue");
     std::cout << work.string() << std::endl;
     initialize_queue(work);
-  } else if (cmd == "backfill") {
-    const auto batch = plan_backfill(load(v5_root() / "sources.json"),
-                                     fs::canonical(argv[2]), argv[3], profile);
-    work = fresh_run("v5-backfill");
+  } else if (cmd == "backfill" || cmd == "unattended") {
+    const auto registry = load(v5_root() / "sources.json");
+    const auto package = fs::canonical(argv[2]);
+    const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
+        : plan_unattended(registry, package, argv[3], fs::canonical(argv[4]), argv[5]);
+    work = fresh_run(cmd == "backfill" ? "v5-backfill" : "v5-unattended");
     std::cout << work.string() << std::endl;
     initialize_queue(work, batch);
   } else

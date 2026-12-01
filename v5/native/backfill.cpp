@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <climits>
 #include <regex>
+#include <set>
 
 namespace v5 {
 namespace {
@@ -508,10 +509,9 @@ J apply_legacy_pilot_api_evidence(J contract, const Path &package, const J &row)
   return contract;
 }
 
-J plan_backfill(const J &registry, const Path &package, const std::string &pin,
-                const std::string &profile_id) {
-  check_corpus(package);
-  verify(package, pin);
+namespace {
+J plan_verified_backfill(const J &registry, const Path &package, const std::string &pin,
+                         const std::string &profile_id, bool require_members) {
   const auto profile = registry["qualification_batches"][profile_id];
   const bool acquired = profile["origin"] == "acquired";
   const bool tar_alias = profile["probe_schema"] == tar_alias_probes;
@@ -632,9 +632,145 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
                               {"origin", acquired ? "acquired" : "retained"},
                               {"reason", reason}}));
   }
-  check(!inventory.empty(), "No catalog bindings match the reviewed batch source");
+  check(!require_members || !inventory.empty(), "No catalog bindings match the reviewed batch source");
   return object({{"schema", schema}, {"parent", package.string()}, {"parent_sha256", pin},
                  {"profile", profile}, {"inventory", inventory}, {"candidates", candidates}});
+}
+} // namespace
+
+J plan_backfill(const J &registry, const Path &package, const std::string &pin,
+                const std::string &profile_id) {
+  check_corpus(package);
+  verify(package, pin);
+  return plan_verified_backfill(registry, package, pin, profile_id, true);
+}
+
+J plan_unattended(const J &registry, const Path &package, const std::string &pin,
+                  const Path &catalog, const std::string &catalog_pin) {
+  check_corpus(package);
+  check_corpus(catalog);
+  verify(package, pin);
+  if (catalog != package || catalog_pin != pin)
+    verify(catalog, catalog_pin);
+  const auto bundle = catalog / "bundle";
+  const auto rows = load(bundle / "providers/contracts.json")["providers"];
+  std::map<std::string, J> catalog_rows;
+  std::map<std::string, std::string> qualified;
+  for (const auto &row : rows) {
+    auto record = file_binding_identity(row, bundle);
+    check(catalog_rows.emplace(record["logical_id"].asString(), record).second,
+          "Duplicate comparison catalog binding identity");
+  }
+  for (const auto &contract : load(catalog / "contracts.json")) {
+    if (contract["qualification"]["level"] != "ordinary-emission-tested")
+      continue;
+    const auto &iface = contract["interface"];
+    const auto row = select_binding(rows, contract["capability_id"].asString(),
+        contract["provider_id"].asString(), iface["structural_input"].asString(),
+        iface["structural_output"].asString());
+    check(iface["callable"] == row["call"], "Comparison catalog callable differs");
+    const auto record = file_binding_identity(row, bundle);
+    check(qualified.emplace(record["logical_id"].asString(), sha(dump(contract))).second,
+          "Ambiguous comparison catalog contract");
+  }
+  const auto exact_file = catalog / "qualified-bindings.json";
+  if (fs::is_regular_file(exact_file)) {
+    const auto exact = load(exact_file);
+    for (const auto &entry : exact["records"]) {
+      const auto &binding = entry["binding"];
+      const auto &id = binding["logical_id"].asString();
+      check(binding["qualification"] == "ordinary-emission-tested" &&
+                catalog_rows.contains(id) &&
+                binding["binding_sha256"] == catalog_rows.at(id)["binding_sha256"] &&
+                binding["header_sha256"] == catalog_rows.at(id)["header_sha256"] &&
+                qualified.emplace(id, binding["contract_sha256"].asString()).second,
+            "Comparison catalog exact binding differs");
+    }
+  }
+
+  J chosen = object({{"schema", schema}, {"parent", package.string()}, {"parent_sha256", pin},
+                     {"profile", object()}, {"inventory", array()}, {"candidates", object()}});
+  auto scans = object();
+  std::set<std::string> discovered, nominated, duplicates, conflicts;
+  std::string selected;
+  unsigned selected_count = 0;
+  const auto &profiles = registry["qualification_batches"];
+  for (const auto &id : profiles.getMemberNames()) {
+    const auto &profile = profiles[id];
+    auto scan = object({{"source", profile["source"]}, {"preselected_rules", profile["rules"]},
+                        {"probe_schema", profile["probe_schema"]}, {"probes", profile["probes"]},
+                        {"client", profile["client"]}, {"frozen_review", profile["reconciliation"]}});
+    if (profile["origin"] != "acquired") {
+      const auto &ref = profile["reconciliation"];
+      const auto content = bytes(project_file(runs, ref["path"].asString()));
+      check(sha(content) == ref["sha256"].asString(), "Backfill reconciliation changed");
+      const auto review_pin = parse(content)["catalog_sha256"].asString();
+      scan["reviewed_parent_sha256"] = review_pin;
+      if (review_pin != pin) {
+        scan["state"] = "different-reviewed-parent";
+        scans[id] = scan;
+        continue;
+      }
+    }
+    auto plan = plan_verified_backfill(registry, package, pin, id, false);
+    auto &jobs = plan["candidates"];
+    auto removals = array();
+    unsigned count = 0;
+    bool control_needed = false;
+    for (auto &row : plan["inventory"]) {
+      const auto logical_id = compact_hash(row["binding"]);
+      discovered.insert(logical_id);
+      if (row["disposition"] != "scheduled")
+        continue;
+      nominated.insert(logical_id);
+      const auto job = "qualify-" + row["binding"]["binding_id"].asString();
+      const auto &record = jobs[job]["record"];
+      const auto current = catalog_rows.find(logical_id);
+      check(record["logical_id"] == logical_id, "Nomination differs from the scheduled binding");
+      if (current != catalog_rows.end() && current->second != record) {
+        conflicts.insert(logical_id);
+        row["disposition"] = "catalog-identity-conflict";
+        row["reason"] = "Current raw binding or implementation differs";
+        removals.append(job);
+      } else if (qualified.contains(logical_id)) {
+        duplicates.insert(logical_id);
+        row["disposition"] = "catalog-duplicate";
+        row["reason"] = "Exact implementation already qualified in the comparison catalog";
+        row["comparison_contract_sha256"] = qualified.at(logical_id);
+        removals.append(job);
+      } else {
+        ++count;
+        control_needed |= jobs.isMember("qualify-control") &&
+            jobs["qualify-control"]["record"]["logical_id"] == logical_id;
+      }
+    }
+    for (const auto &job : removals)
+      jobs.removeMember(job.asString());
+    if (!control_needed)
+      jobs.removeMember("qualify-control");
+    scan["state"] = count ? "eligible" : "no-eligible-bindings-after-filtering";
+    scan["eligible_bindings"] = count;
+    scan["inventory"] = plan["inventory"];
+    scans[id] = scan;
+    if (count > selected_count) {
+      selected_count = count;
+      selected = id;
+      chosen = plan;
+    }
+  }
+  chosen["nomination"] = object({
+      {"schema", "unllm.unattended-nomination/1"},
+      {"comparison_package", catalog.string()}, {"comparison_manifest_sha256", catalog_pin},
+      {"selection_policy", "One reviewed family per batch. Most eligible bindings, then ascending profile ID."},
+      {"profiles", scans}, {"selected_profile", selected.empty() ? J() : J(selected)},
+      {"counts", object({{"discovered_bindings", Json::UInt64(discovered.size())},
+                         {"approved_nominations", Json::UInt64(nominated.size())},
+                         {"catalog_duplicates", Json::UInt64(duplicates.size())},
+                         {"catalog_identity_conflicts", Json::UInt64(conflicts.size())},
+                         {"scheduled_bindings", selected_count},
+                         {"deferred_bindings", Json::UInt64(nominated.size() - duplicates.size() -
+                                                           conflicts.size() - selected_count)}})}});
+  return chosen;
 }
 
 std::vector<Job> backfill_jobs(const J &batch) {

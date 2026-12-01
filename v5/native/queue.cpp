@@ -201,6 +201,20 @@ J queue_pins(const J &batch) {
   auto pins = environment_pins();
   if (!batch.isNull())
     pins["batch_sha256"] = sha(dump(batch));
+  if (batch.isMember("nomination")) {
+    const auto &nomination = batch["nomination"];
+    const Path catalog = nomination["comparison_package"].asString();
+    check_corpus(catalog);
+    const auto content = bytes(catalog / "manifest.json");
+    check(sha(content) == nomination["comparison_manifest_sha256"].asString(),
+          "Unattended comparison manifest changed");
+    const auto files = parse(content)["files"];
+    for (const auto *name : {"bundle/providers/contracts.json", "contracts.json",
+                             "qualified-bindings.json"})
+      if (files.isMember(name))
+        check(digest(catalog / name) == files[name].asString(),
+              "Unattended comparison inventory changed: " + std::string(name));
+  }
   return pins;
 }
 } // namespace
@@ -380,8 +394,10 @@ J queue_status(const Path &work) {
                         {"sources", object()},
                         {"jobs", array()},
                         {"stream_service", object()}});
-  if (fs::exists(work / "batch.json"))
-    status["batch"] = load(work / "batch.json")["inventory"];
+  const auto batch = fs::exists(work / "batch.json") ? load(work / "batch.json") : J{};
+  if (!batch.isNull())
+    status["batch"] = batch["inventory"];
+  unsigned qualified = 0, staged = 0;
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -398,12 +414,24 @@ J queue_status(const Path &work) {
                                   {"state", r[4]},
                                   {"attempts", std::stoi(r[5])},
                                   {"receipt_sha256", r[6]}});
-    if (r[0].starts_with("qualify-") && r[4] == "done")
+    if (r[0].starts_with("qualify-") && r[4] == "done") {
       job["qualification"] = load(work / r[0] / "result.json");
+      const auto &result = job["qualification"];
+      if (!result["control"].asBool() && result["disposition"] == "qualified") {
+        ++qualified;
+        staged += result["manifest_sha256"].isString();
+      }
+    }
     status["jobs"].append(job);
     if (r[0] == "stage" && r[4] == "done")
       status["manifest_sha256"] =
           load(work / "stage/checkpoint.json")["manifest_sha256"];
+  }
+  if (batch.isMember("nomination")) {
+    status["nomination"] = batch["nomination"];
+    status["outcomes"] = object({{"qualified_known_bindings", qualified},
+        {"staged_known_bindings", staged}, {"new_distinct_capabilities", 0},
+        {"production_activation", false}});
   }
   db.script("COMMIT");
   return status;
