@@ -15,6 +15,7 @@ Path experiment_root() { return volume / "unllm/experiments"; }
 constexpr auto batch_schema = "unllm.verified-gap-batch/1";
 constexpr auto pickup_schema = "brick-miner.verified-gap-pickup/1";
 constexpr auto module_schema = "unllm.declaration-module-registration/1";
+constexpr auto source_selection_schema = "brick-miner.registered-gap-discovery/1";
 constexpr auto links_v1 = "unllm.desktop-requirement-links/1";
 constexpr auto links_v2 = "unllm.desktop-requirement-links/2";
 constexpr auto verifier_v1 = "unllm.desktop-requirement-gap-verifier/1";
@@ -198,9 +199,18 @@ Export verified_export(const J &registry, const J &entry, bool pickup, bool reco
   return {entry, gap, checked, verification, array(), vocabulary["roles"], compact_hash(keys)};
 }
 
-struct Batch {
-  J module, source, summary;
+struct DiscoveryModule {
+  std::string name;
+  J registration, source;
   Path policy;
+};
+
+enum class SourceSelection { producer, registered_sources };
+enum class SearchReplay { incremental, revalidate_v1, verify };
+
+struct Batch {
+  J summary;
+  std::vector<DiscoveryModule> modules;
   std::vector<Export> exports;
 };
 
@@ -313,8 +323,64 @@ std::vector<Export> checked_producer_exports(const J &registry, const J &input, 
   return rows;
 }
 
+DiscoveryModule registered_module(const J &registry, const std::string &name) {
+  const auto &module = registry["discovery_modules"][name];
+  check(module["schema"] == module_schema, "Unknown discovery-only module: " + name);
+  const auto path = reference_path(runs, module["policy"]);
+  const auto policy = pinned_json(runs, module["policy"]);
+  check(policy["source_id"] == module["source"] && policy["approval"] == "discovery-only",
+        "Gap-batch policy differs from its registered source");
+  J source;
+  if (policy.isMember("public_header")) {
+    const auto approved = approved_source_entry(registry, module["source"]);
+    const auto &header = policy["public_header"];
+    check(module["declaration_scope"] == "signed-public-header" && approved["method"] == "signed-local-package" &&
+              policy["package"]["path"] == approved["archive"] && policy["package"]["sha256"] == approved["sha256"] &&
+              policy["signature"]["path"] == approved["archive"].asString() + ".sig" &&
+              header["member"].isString() && header["sha256"].isString() &&
+              approved["files"]["/" + header["member"].asString()] == header["sha256"],
+          "Public header discovery differs from the registered signed package or member pin");
+    source = object({{"id",approved["id"]},{"approval","discovery-only"}});
+  } else {
+    source = discovery_source(registry, module["source"]);
+    if (policy.isMember("public_headers")) {
+      check(module["declaration_scope"] == "signed-package-headers" && source["method"] == "signed-local-package" &&
+                policy["package"]["path"] == source["archive"] &&
+                policy["package"]["sha256"] == source["sha256"] &&
+                policy["signature"]["path"] == source["archive"].asString() + ".sig",
+            "Public header package discovery differs from the registered signed package pin");
+    } else
+      check(!module.isMember("declaration_scope"), "Declaration policy lacks its registered public headers");
+  }
+  return {name, module, source, path};
+}
+
+void select_registered_modules(const J &registry, Batch &batch) {
+  const auto &policy = registry["gap_discovery_policy"];
+  const auto &modules = registry["discovery_modules"];
+  check(policy.isObject() && policy.size() == 3 && policy["schema"] == source_selection_schema &&
+            policy["max_modules"].isUInt() && policy["max_searches"].isUInt() &&
+            modules.isObject() && !modules.empty() && modules.size() <= policy["max_modules"].asUInt() &&
+            batch.exports.size() <= policy["max_searches"].asUInt() / modules.size(),
+        "Registered discovery exceeds its module or search budget");
+  auto pins = array();
+  std::set<std::pair<std::string, std::string>> scopes;
+  for (const auto &name : modules.getMemberNames()) {
+    auto entry = registered_module(registry, name);
+    const auto &pin = entry.registration["policy"]["sha256"];
+    check(scopes.emplace(entry.source["id"].asString(), pin.asString()).second,
+          "Duplicate registered discovery scope");
+    pins.append(object({{"module",name},{"source",entry.source["id"]},
+        {"registration_sha256",compact_hash(entry.registration)},{"policy_sha256",pin}}));
+    batch.modules.push_back(std::move(entry));
+  }
+  batch.summary["source_selection"] = object({{"policy",policy},{"policy_sha256",compact_hash(policy)},
+      {"modules",pins},{"planned_searches",Json::UInt(batch.exports.size() * batch.modules.size())}});
+}
+
 Batch checked_batch(const J &registry, const J &reference, bool pickup,
-                    const std::string &discovery_module = {}, bool recorded_v1_provenance = false) {
+                    const std::string &discovery_module = {},
+                    SourceSelection selection = SourceSelection::producer, bool recorded_v1_provenance = false) {
   J module_name;
   std::vector<Export> rows;
   if (pickup) {
@@ -326,52 +392,22 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
     for (const auto &entry : input["exports"])
       rows.push_back(verified_export(registry, entry, false, recorded_v1_provenance));
   }
-  const auto producer_module = module_name;
-  if (!discovery_module.empty()) {
-    check(rows.empty() || registry["discovery_modules"][producer_module.asString()]["schema"] == module_schema,
-          "Discovery module selection requires a verified producer batch with a registered module");
-    module_name = discovery_module;
-  }
-  Batch result{{}, {}, object({{"schema",pickup ? pickup_schema : batch_schema},{"input",reference},
+  Batch result{object({{"schema",pickup ? pickup_schema : batch_schema},{"input",reference},
       {"module",module_name},{"submitted",Json::UInt(rows.size())},{"duplicates",0},
       {"exports",array()},{"eligible",0}}), {}, {}};
-  if (rows.empty() && discovery_module.empty())
-    return result;
-  result.module = registry["discovery_modules"][module_name.asString()];
-  check(result.module["schema"] == module_schema, "Unknown discovery-only module");
-  if (!discovery_module.empty()) {
-    check(result.module["declaration_scope"] == "signed-package-headers",
+  if (selection == SourceSelection::producer && (!rows.empty() || !discovery_module.empty())) {
+    if (!discovery_module.empty()) {
+      check(rows.empty() || registry["discovery_modules"][module_name.asString()]["schema"] == module_schema,
+            "Discovery module selection requires a verified producer batch with a registered module");
+      result.summary["producer_module"] = module_name;
+      result.summary["module"] = discovery_module;
+    }
+    auto module = registered_module(registry, result.summary["module"].asString());
+    check(discovery_module.empty() || module.registration["declaration_scope"] == "signed-package-headers",
           "Independent discovery selection requires a signed package header policy");
-    result.summary["producer_module"] = producer_module;
+    result.summary["module_sha256"] = compact_hash(module.registration);
+    result.modules.push_back(std::move(module));
   }
-  result.policy = reference_path(runs, result.module["policy"]);
-  const auto policy = pinned_json(runs, result.module["policy"]);
-  check(policy["source_id"] == result.module["source"],
-        "Gap-batch policy differs from its registered source");
-  if (policy.isMember("public_header")) {
-    const auto source = approved_source_entry(registry, result.module["source"]);
-    const auto &header = policy["public_header"];
-    check(result.module["declaration_scope"] == "signed-public-header" &&
-              policy["approval"] == "discovery-only" && source["method"] == "signed-local-package" &&
-              policy["package"]["path"] == source["archive"] && policy["package"]["sha256"] == source["sha256"] &&
-              policy["signature"]["path"] == source["archive"].asString() + ".sig" &&
-              header["member"].isString() && header["sha256"].isString() &&
-              source["files"]["/" + header["member"].asString()] == header["sha256"],
-          "Public header discovery differs from the registered signed package or member pin");
-    result.source = object({{"id",source["id"]},{"approval","discovery-only"}});
-  } else {
-    result.source = discovery_source(registry, result.module["source"]);
-    if (policy.isMember("public_headers")) {
-      check(result.module["declaration_scope"] == "signed-package-headers" &&
-                policy["approval"] == "discovery-only" && result.source["method"] == "signed-local-package" &&
-                policy["package"]["path"] == result.source["archive"] &&
-                policy["package"]["sha256"] == result.source["sha256"] &&
-                policy["signature"]["path"] == result.source["archive"].asString() + ".sig",
-            "Public header package discovery differs from the registered signed package pin");
-    } else
-      check(!result.module.isMember("declaration_scope"), "Declaration policy lacks its registered public headers");
-  }
-  result.summary["module_sha256"] = compact_hash(result.module);
 
   std::map<std::pair<std::string, std::string>, Export> unique;
   unsigned duplicates = 0;
@@ -405,20 +441,22 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
       result.exports.push_back(std::move(row));
   }
   result.summary["eligible"] = eligible;
+  if (selection == SourceSelection::registered_sources)
+    select_registered_modules(registry, result);
   return result;
 }
 
-std::string search_id(const Batch &batch, const Export &row) {
+std::string search_id(const DiscoveryModule &module, const Export &row) {
   return compact_hash(array({row.gap["gap_id"],row.gap["catalog_sha256"],
-                            batch.source["id"],batch.module["policy"]["sha256"]}));
+                            module.source["id"],module.registration["policy"]["sha256"]}));
 }
 
-J search_record(const Batch &batch, const Export &row, const J &packet) {
-  const auto &policy = batch.module["policy"];
+J search_record(const DiscoveryModule &module, const Export &row, const J &packet) {
+  const auto &policy = module.registration["policy"];
   const auto &ranking = packet["ranking"];
   check(packet["schema"] == "unllm.upstream-declaration-ranking/2" &&
-            packet["source"]["source_id"] == batch.source["id"] &&
-            packet["source"]["approval"] == batch.source["approval"] &&
+            packet["source"]["source_id"] == module.source["id"] &&
+            packet["source"]["approval"] == module.source["approval"] &&
             packet["policy_sha256"] == policy["sha256"] &&
             packet["demand_sha256"] == row.entry["gap"]["sha256"] &&
             packet["gap_id"] == row.gap["gap_id"] && packet["catalog_sha256"] == row.gap["catalog_sha256"] &&
@@ -426,10 +464,10 @@ J search_record(const Batch &batch, const Export &row, const J &packet) {
             ranking["direct_matches"].isUInt() && ranking["ranked"].isArray() &&
             (ranking["direct_matches"].asUInt() == 0) == ranking["ranked"].empty(),
         "Ranked shortlist differs from its verified gap export");
-  auto record = object({{"id",search_id(batch,row)},{"family",batch.summary["module"]},
+  auto record = object({{"id",search_id(module,row)},{"family",module.name},
       {"state",ranking["ranked"].empty() ? "no_source_lead" : "pending_approval"},
       {"stream","demand-driven"},{"scope","verified_catalog_gap"},
-      {"registration_sha256",batch.summary["module_sha256"]},{"packet_sha256",sha(dump(packet))},
+      {"registration_sha256",compact_hash(module.registration)},{"packet_sha256",sha(dump(packet))},
       {"export_evidence_sha256",row.evidence_key},{"packet",packet}});
   if (row.verification["schema"] == verifier_v2 &&
       (packet["source"].isMember("public_headers") || packet["source"].isMember("public_header"))) {
@@ -447,43 +485,54 @@ J search_record(const Batch &batch, const Export &row, const J &packet) {
   return record;
 }
 
-void record_empty_search(Batch &batch, const Export &row) {
-  for (auto &disposition : batch.summary["exports"])
-    if (disposition["evidence_sha256"] == row.evidence_key)
-      disposition["disposition"] = "no_source_lead";
-}
-
-J plan_verified_nominations(Batch verified, const J &previous = {}, bool revalidate_v1 = false) {
+J plan_verified_nominations(Batch verified, const J &previous = {},
+                            SearchReplay replay = SearchReplay::incremental) {
   const auto experiments = experiment_root();
   std::map<std::string, const J *> searches;
   for (const auto *group : {"pending_families", "empty_searches"})
     for (const auto &record : previous[group])
-      check(searches.emplace(record[revalidate_v1 ? "id" : "export_evidence_sha256"].asString(), &record).second,
+      check(searches.emplace(record["id"].asString(), &record).second,
             "Duplicate prior discovery evidence");
   auto pending = array(), empty = array();
-  for (const auto &row : verified.exports) {
-    const auto cached = searches.find(revalidate_v1 ? search_id(verified,row) : row.evidence_key);
-    J record;
-    if (cached != searches.end()) {
-      record = search_record(verified, row, (*cached->second)["packet"]);
-      auto prior = *cached->second;
-      // A revalidation processes only the predecessor's frozen inputs. Only the proof identity changes.
-      if (revalidate_v1)
-        prior["export_evidence_sha256"] = record["export_evidence_sha256"];
-      check(dump(record) == dump(prior), "Prior search differs from the updated pickup evidence");
-    } else {
-      check(!revalidate_v1, "Revalidated queue has no matching frozen declaration search");
-      const auto &gap = row.entry["gap"];
-      const auto packet = rank_upstream_declarations(verified.policy, verified.module["policy"]["sha256"].asString(),
-          reference_path(experiments, gap), gap["sha256"].asString());
-      record = search_record(verified, row, packet);
+  auto row_it = verified.exports.begin();
+  for (auto &disposition : verified.summary["exports"]) {
+    if (disposition["route"] != "catalog_review")
+      continue;
+    const auto &row = *row_it++;
+    const auto &gap = row.entry["gap"];
+    const auto gap_path = reference_path(experiments, gap);
+    const auto gap_pin = gap["sha256"].asString();
+    bool found_lead = false;
+    for (const auto &module : verified.modules) {
+      const auto policy_pin = module.registration["policy"]["sha256"].asString();
+      const auto cached = searches.find(search_id(module, row));
+      J record;
+      if (cached != searches.end()) {
+        auto prior = *cached->second;
+        const auto &packet = prior["packet"];
+        if (replay == SearchReplay::verify)
+          verify_declaration_ranking(module.policy, policy_pin, gap_path, gap_pin, packet);
+        record = search_record(module, row, packet);
+        // For the frozen v1 revalidation, only the export's proof identity changes.
+        if (replay == SearchReplay::revalidate_v1)
+          prior["export_evidence_sha256"] = record["export_evidence_sha256"];
+        check(dump(record) == dump(prior), "Prior search differs from the updated pickup evidence");
+        searches.erase(cached);
+      } else {
+        check(replay == SearchReplay::incremental, "Queue has no matching frozen declaration search");
+        record = search_record(module, row, rank_upstream_declarations(module.policy, policy_pin, gap_path, gap_pin));
+      }
+      if (record["state"] == "no_source_lead")
+        empty.append(std::move(record));
+      else {
+        found_lead = true;
+        pending.append(std::move(record));
+      }
     }
-    if (record["state"] == "no_source_lead") {
-      record_empty_search(verified, row);
-      empty.append(std::move(record));
-    } else
-      pending.append(std::move(record));
+    if (!found_lead)
+      disposition["disposition"] = "no_source_lead";
   }
+  check(searches.empty(), "Frozen queue contains unexpected declaration searches");
   auto nomination = object({{"gap_batch",verified.summary},{"pending_families",pending}});
   if (!empty.empty())
     nomination["empty_searches"] = std::move(empty);
@@ -565,6 +614,12 @@ std::string discovery_override(const J &summary) {
   return summary.isMember("producer_module") ? summary["module"].asString() : std::string();
 }
 
+Batch checked_frozen_batch(const J &registry, const J &summary, const J &input, bool recorded_v1 = false) {
+  return checked_batch(registry, input, summary["schema"] == pickup_schema, discovery_override(summary),
+      summary.isMember("source_selection") ? SourceSelection::registered_sources : SourceSelection::producer,
+      recorded_v1);
+}
+
 J replace_gap_plan(J successor, J fields) {
   successor.removeMember("empty_searches");
   for (const auto &key : fields.getMemberNames())
@@ -582,7 +637,8 @@ J plan_gap_nominations(const J &registry, const Path &batch, const std::string &
 }
 
 J plan_producer_gap_nominations(const J &registry, const Path &root, const std::string &discovery_module) {
-  return plan_verified_nominations(checked_batch(registry, discover_producer_reports(root), true, discovery_module));
+  return plan_verified_nominations(checked_batch(registry, discover_producer_reports(root), true, discovery_module,
+      discovery_module.empty() ? SourceSelection::registered_sources : SourceSelection::producer));
 }
 
 J plan_producer_gap_update(const J &registry, const J &previous) {
@@ -596,8 +652,8 @@ J plan_producer_gap_update(const J &registry, const J &previous) {
           "Frozen producer report is missing or changed: " + report["path"].asString());
   if (current == original)
     return {};
-  return replace_gap_plan(previous, plan_verified_nominations(
-      checked_batch(registry, current, true, discovery_override(summary)), previous));
+  return replace_gap_plan(previous,
+      plan_verified_nominations(checked_frozen_batch(registry, summary, current), previous));
 }
 
 void attach_gap_comparison_coverage(J &nomination) {
@@ -618,33 +674,17 @@ bool has_recorded_desktop_v1_verifier(const J &registry, const J &nomination) {
 J revalidate_desktop_v1_nominations(const J &registry, const J &previous) {
   check(has_recorded_desktop_v1_verifier(registry, previous), "Queue lacks recorded legacy verifier provenance");
   const auto &summary = previous["gap_batch"];
-  return replace_gap_plan(previous, plan_verified_nominations(checked_batch(registry, summary["input"],
-      summary["schema"] == pickup_schema, discovery_override(summary)), previous, true));
+  return replace_gap_plan(previous, plan_verified_nominations(checked_frozen_batch(registry, summary, summary["input"]),
+      previous, SearchReplay::revalidate_v1));
 }
 
 void verify_gap_nominations(const J &registry, const J &nomination) {
   const auto &summary = nomination["gap_batch"];
-  auto verified = checked_batch(registry, summary["input"], summary["schema"] == pickup_schema,
-      discovery_override(summary), has_recorded_desktop_v1_verifier(registry, nomination));
-  const auto &pending = nomination["pending_families"];
-  const auto &empty = nomination["empty_searches"];
-  check(pending.isArray() && (empty.isNull() || (empty.isArray() && !empty.empty())) &&
-            pending.size() + empty.size() == verified.exports.size(), "Frozen gap batch differs from verified exports");
-  Json::ArrayIndex next_pending = 0, next_empty = 0;
-  for (const auto &row : verified.exports) {
-    const auto &gap = row.entry["gap"];
-    const bool missed = next_empty < empty.size() && empty[next_empty]["export_evidence_sha256"] == row.evidence_key;
-    const auto &record = missed ? empty[next_empty++] : pending[next_pending++];
-    const auto &packet = record["packet"];
-    verify_declaration_ranking(verified.policy, verified.module["policy"]["sha256"].asString(),
-        reference_path(experiment_root(), gap), gap["sha256"].asString(), packet);
-    check(dump(record) == dump(search_record(verified, row, packet)) &&
-              (record["state"] == "no_source_lead") == missed, "Frozen gap nomination evidence changed");
-    if (missed)
-      record_empty_search(verified, row);
-  }
-  check(next_empty == empty.size() && next_pending == pending.size() &&
-            dump(nomination["gap_batch"]) == dump(verified.summary), "Frozen gap batch differs from verified exports");
+  const auto verified = plan_verified_nominations(checked_frozen_batch(registry, summary, summary["input"],
+      has_recorded_desktop_v1_verifier(registry, nomination)), nomination, SearchReplay::verify);
+  for (const auto *field : {"gap_batch", "pending_families", "empty_searches"})
+    check(nomination.isMember(field) == verified.isMember(field) && dump(nomination[field]) == dump(verified[field]),
+          "Frozen gap batch differs from verified exports: " + std::string(field));
   const auto coverage = header_comparison_coverage(nomination);
   check(coverage.empty() ? !nomination.isMember("comparison_coverage")
                          : dump(nomination["comparison_coverage"]) == dump(coverage),

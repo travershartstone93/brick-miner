@@ -1720,6 +1720,11 @@
       ]
     }
   },
+  "gap_discovery_policy": {
+    "schema": "brick-miner.registered-gap-discovery/1",
+    "max_modules": 3,
+    "max_searches": 24
+  },
   "discovery_modules": {
     "openssl-public-headers": {
       "schema": "unllm.declaration-module-registration/1",
