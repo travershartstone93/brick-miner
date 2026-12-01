@@ -350,7 +350,7 @@ J prepare_utc_family(const Path &batch_path, const std::string &batch_pin,
             !nomination.isMember("gap_batch"), "Expected a frozen ordinary exploratory batch");
   const auto catalog_pin = nomination["comparison_manifest_sha256"].asString();
   const auto checked = exploratory_batch(load(v5_root() / "sources.json"),
-      nomination["comparison_package"].asString(), catalog_pin, exploration);
+      nomination["comparison_package"].asString(), catalog_pin, exploration,{},batch);
   const auto family = family_contract(checked,policy);
   check(!family.isNull(), "No documented bidirectional fixed-width UTC family was found");
   const auto prior = prior_plan.empty() ? J() : pinned(prior_plan,prior_pin,1024 * 1024);

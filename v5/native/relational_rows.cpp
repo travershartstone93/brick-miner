@@ -489,34 +489,6 @@ J observe(const Path &work, const Path &stage, const Path &bundle,
                  {"visits_per_comparison", 2},
                  {"observations", first}});
 }
-J detached_manifest(const Path &stage, const std::string &pin,
-                    const std::string &parent, const std::string &schema) {
-  const auto raw = bytes(stage / "manifest.json");
-  const auto manifest = parse(raw);
-  check(sha(raw) == pin && manifest["schema"] == schema.c_str() &&
-            manifest["catalog_sha256"].asString() == parent &&
-            manifest["active_manifest_sha256"] == base_hash.c_str() &&
-            manifest["files"].isObject() && !manifest["files"].empty(),
-        "detached evidence manifest or catalog changed");
-  for (const auto &member : manifest["files"].getMemberNames())
-    check(digest(project_file(stage, member)) ==
-              manifest["files"][member].asString(),
-          "detached evidence file changed: " + member);
-  return manifest;
-}
-
-void check_test_receipt(const Path &stage, const J &files) {
-  check(files.isMember("tested-programs.json"),
-        "missing sealed predecessor member: tested-programs.json");
-  const auto tested = load(stage / "tested-programs.json");
-  for (const auto *name : {"standalone", "integration", "environment", "spec"}) {
-    const auto file = std::string(name) + ".json";
-    check(files.isMember(file) && tested[std::string(name) + "_sha256"] == files[file],
-          "detached test receipt differs from sealed " + file);
-  }
-  check(tested["verdict"] == "passed", "detached evidence has no passing receipt");
-}
-
 J ranked_parent_binding(const J &raw, const Path &bundle, const J &ranked) {
   const auto rows = load(bundle / "providers/contracts.json")["providers"];
   check(std::count(rows.begin(), rows.end(), raw) == 1,

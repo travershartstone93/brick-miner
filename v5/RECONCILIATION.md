@@ -3227,3 +3227,9 @@ The cohort cap permits two reference plans. Deterministic byte spans provide six
 The ordinary cohort joins registered scouts to local-pilot source and archive pins. It records source selectors, operation registrations, reusable batch rules, scoped test references and the comparison queue's budget. Live and detached coverage retain their binding identities and distinguish exact target-and-callable joins from target-only leads. An existing replay uses the same verified worker grant as dispatch.
 
 On active `1822836c`, 40 source grants supplied 78 operation registrations. The single scout overlap was the live XXH32 duplicate. The historical comparison retained the exact approved replay with zero attempts; a crossed Qt grant refused. The local QSaveFile proposal pins the adjacent catalog coverage and requests approval for one byte-preserving file replacement operation. [Replay, receipt and proposal](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-exploratory-grant-batch-Kc8a7JTO/REPLAY.md)
+
+### V5 §4.13 scoped retained replay and novelty decisions
+
+The ordinary grant review derives new eligibility from binding decisions. Reviewed batch candidates use their pinned parent, registered fixture and client, and comparison budget. Exact live registrations, witnessed live duplicates, known detached bindings, historical replays and unscouted grants have separate dispositions.
+
+The existing `write_tsv_lines` grant joins the original detached manifest, binding, fixture and passing receipts. It is ready for archived readback on `d15aee96`. The same exact implementation has a detached duplicate on `1822836c` for acquisition accounting. Its recorded TSV domain and parent continue to govern the evidence. The historical controls preserve zero growth. [Replay and checkpoint](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-exploratory-scoped-eligibility-7Ju1q1nt/REPLAY.md)

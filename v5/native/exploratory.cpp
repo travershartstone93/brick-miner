@@ -425,8 +425,116 @@ J registered_test(const J &locator, const J &pin, const Path &base) {
   return object({{"locator",locator},{"sha256",pin},{"state",verifies ? "verified_pin" : "pin_unavailable_or_changed"}});
 }
 
+struct Eligibility {
+  bool exact_authority, matching_budget, live, detached, historical;
+  bool existing_registration = false;
+
+  const char *state() const {
+    if (!exact_authority)
+      return "missing_exact_grant_or_test";
+    if (!matching_budget)
+      return "budget_mismatch";
+    if (live)
+      return "live_duplicate";
+    if (existing_registration)
+      return "existing_live_registration";
+    if (detached)
+      return "detached_duplicate";
+    if (historical)
+      return "replay_ready";
+    return "novel_eligible";
+  }
+};
+
+bool same_binding_bytes(const J &a, const J &b) {
+  return a["key"] == b["key"] && a["binding_sha256"] == b["binding_sha256"] &&
+      a["header_sha256"] == b["header_sha256"] && a["call"] == b["call"];
+}
+
+J retained_nominations(const J &registry, const Inventory &inventory, const Path &bundle,
+                       const J &grants, const J &qualification, bool budget_matches) {
+  auto decisions = array();
+  const auto &limits = registry["queue_policy"]["limits"];
+  const auto &comparison = inventory.comparison["live_manifest_sha256"];
+  const auto pinned_grant = [&](const J &source) {
+    return std::any_of(grants.begin(),grants.end(),[&](const J &grant) {
+      return grant["source"] == source && grant["archive_pin_verified"] == true;
+    });
+  };
+  const auto exact_live = [&](const J &binding) {
+    return std::any_of(inventory.live.begin(),inventory.live.end(),[&](const J &row) {
+      return row["id"] == binding["key"]["binding_id"] &&
+          same_binding_bytes(binding,file_binding_identity(row,bundle));
+    });
+  };
+  const auto &registrations = registry["exploratory_scoped_registrations"];
+  check(registrations.isArray(), "Expected registered scoped exploratory evidence");
+  std::map<std::string,J> scoped;
+  for (const auto &scope : registrations) {
+    const auto proof = review_scoped_file_registration(registry,scope);
+    const auto &binding = proof["binding"];
+    check(scoped.emplace(binding["logical_id"].asString(),binding).second,
+          "Duplicate registered scoped exploratory identity");
+    const bool historical = proof["parent_sha256"] == comparison;
+    const auto implementation = binding_header(bundle,binding["header"].asString());
+    const bool same_implementation = fs::is_regular_file(implementation) &&
+        digest(implementation) == binding["header_sha256"].asString();
+    const auto evidence = Eligibility{pinned_grant(proof["source"]) && same_implementation,
+        budget_matches && proof["budget"] == limits,exact_live(binding),!historical,true};
+    decisions.append(object({{"source",proof["source"]},{"binding",binding["key"]},
+        {"state",evidence.state()},{"kind","scoped_archive_readback"},{"evidence",proof},
+        {"historical_parent",historical},{"ordinary_execution_scheduled",false}}));
+  }
+
+  const auto &candidates = qualification["candidates"], &profile = qualification["profile"];
+  for (const auto &name : candidates.getMemberNames()) {
+    const auto &candidate = candidates[name];
+    if (candidate["control"].asBool())
+      continue;
+    const auto &binding = candidate["record"];
+    const auto rule = candidate["rule"].asString();
+    const bool approved_profile = std::any_of(registry["qualification_batches"].begin(),
+      registry["qualification_batches"].end(),[&](const J &approved) { return approved == profile; });
+    const bool scheduled = std::any_of(qualification["inventory"].begin(),qualification["inventory"].end(),
+      [&](const J &row) { return row["disposition"] == "scheduled" && row["binding"] == binding["key"]; });
+    check(approved_profile && scheduled && name == "qualify-" + rule &&
+          binding["key"]["binding_id"] == rule &&
+          std::find(profile["rules"].begin(),profile["rules"].end(),J(rule)) != profile["rules"].end(),
+          "Exploratory candidate differs from the scheduled reviewed profile");
+    const Path parent = qualification["parent"].asString();
+    const auto parent_pin = qualification["parent_sha256"].asString();
+    check_corpus(parent);
+    const auto manifest = pinned(parent,"manifest.json",parent_pin);
+    const auto rows = pinned(parent,"bundle/providers/contracts.json",
+        manifest["files"]["bundle/providers/contracts.json"])["providers"];
+    const auto &raw = candidate["binding"];
+    check(std::count(rows.begin(),rows.end(),raw) == 1 &&
+          file_binding_identity(raw,parent / "bundle") == binding,
+          "Exploratory candidate source bytes differ from its pinned parent");
+    const auto probes = project_file(v5_root(),profile["probes"].asString());
+    const auto client = project_file(v5_root(),profile["client"].asString());
+    const auto reviewed = scoped.find(binding["logical_id"].asString());
+    const bool conflict = reviewed != scoped.end() && !same_binding_bytes(binding,reviewed->second);
+    const bool archived = (reviewed != scoped.end() && !conflict) ||
+        std::any_of(inventory.detached_evidence.begin(),inventory.detached_evidence.end(),[&](const J &row) {
+          return same_binding_bytes(binding,row["binding"]);
+        });
+    const J probes_pin = fs::is_regular_file(probes) ? J(digest(probes)) : J();
+    const J client_pin = fs::is_regular_file(client) ? J(digest(client)) : J();
+    const auto evidence = Eligibility{!conflict && pinned_grant(profile["source"]) && probes_pin.isString() &&
+        client_pin.isString(),budget_matches,false,archived,candidate["acquired_contract"].isObject(),
+        exact_live(binding)};
+    decisions.append(object({{"source",profile["source"]},{"binding",binding["key"]},{"state",evidence.state()},
+        {"kind","reviewed_batch_candidate"},{"ordinary_execution_scheduled",true},{"profile_sha256",compact_hash(profile)},
+        {"binding_sha256",binding["binding_sha256"]},{"header_sha256",binding["header_sha256"]},
+        {"probes_sha256",probes_pin},{"client_sha256",client_pin}}));
+  }
+  return decisions;
+}
+
 J grant_review(const J &registry, const Inventory &inventory, const Path &bundle,
-               const J &reports, const J &matched_grants, unsigned number) {
+               const J &reports, const J &matched_grants, unsigned number,
+               const J &qualification, bool decisions_enabled) {
   const auto annotations = load(v5_root() / "fixtures/annotations.json");
   const auto &limits = registry["queue_policy"]["limits"];
   const bool budget_matches = limits == inventory.limits && limits["workers"] == 1 && limits["download_bytes"] == 0;
@@ -515,16 +623,46 @@ J grant_review(const J &registry, const Inventory &inventory, const Path &bundle
         {"package_sha256",report["source"]["package"]["sha256"]},
         {"disposition",grant == audited.end() ? J("discovery_only_without_local_grant") : (*grant)["disposition"]}}));
   }
-  return object({{"schema",grant_schema},{"scouts",scouts},{"grants",audited},
+  auto decisions = decisions_enabled
+      ? retained_nominations(registry,inventory,bundle,audited,qualification,budget_matches) : array();
+  if (decisions_enabled)
+    for (const auto &grant : audited)
+      if (grant.isMember("verified_worker_grant")) {
+        const auto &proof = grant["verified_worker_grant"];
+        const auto &disposition = grant["disposition"];
+        if (disposition == "approved_existing_replay" || disposition == "exact_live_duplicate")
+          decisions.append(object({{"source",grant["source"]},{"operation",proof["operation"]},
+              {"state",disposition == "exact_live_duplicate" ? "live_duplicate" : "replay_ready"},
+              {"kind","reviewed_api_replay"},{"ordinary_execution_scheduled",disposition == "approved_existing_replay"}}));
+      }
+  const auto count = [&](const char *state) {
+    return Json::UInt(std::count_if(decisions.begin(),decisions.end(),[&](const J &row) {
+      return row["state"] == state;
+    }));
+  };
+  auto result = object({{"schema",grant_schema},{"scouts",scouts},{"grants",audited},
       {"budget",limits},{"comparison_budget_matches",budget_matches},
       {"counts",object({{"local_pilot_grants",audited.size()},{"operation_registrations",operation_rows},
           {"exact_scout_overlaps",overlaps},{"exact_live_api_duplicates",duplicates},
-          {"approved_replays",eligible},{"novel_eligible_candidates",0}})}});
+          {"approved_replays",eligible},{"novel_eligible_candidates",count("novel_eligible")}})}});
+  if (decisions_enabled) {
+    std::set<std::string> evaluated;
+    for (const auto &row : decisions)
+      evaluated.insert(row["source"].asString());
+    auto unscouted = array();
+    for (const auto &grant : audited)
+      if (!grant.isMember("scout") && !evaluated.contains(grant["source"].asString()))
+        unscouted.append(grant["source"]);
+    result["operation_eligibility"] = object({{"decisions",decisions},{"unscouted_sources",unscouted},
+        {"replay_ready",count("replay_ready")},{"live_duplicates",count("live_duplicate")},
+        {"detached_duplicates",count("detached_duplicate")}});
+  }
+  return result;
 }
 } // namespace
 
 J exploratory_batch(const J &registry, const Path &catalog, const std::string &pin, const J &frozen,
-                    const J &cohort) {
+                    const J &cohort, const J &qualification) {
   check_corpus(catalog);
   const auto &policy = registry["exploratory_policy"], &modules = registry["discovery_modules"];
   const auto &ref = policy["detached_review"];
@@ -602,7 +740,8 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
         {"state",remaining ? "ready_for_next" : "exhausted"}});
     result["counts"]["source_scans"] = number == 1 ? reports.size() : 0;
     if (frozen.isNull() || frozen.isMember("grant_review"))
-      result["grant_review"] = grant_review(registry,inventory,catalog / "bundle",reports,matched_grants,number);
+      result["grant_review"] = grant_review(registry,inventory,catalog / "bundle",reports,matched_grants,number,
+          qualification,frozen.isNull() || frozen["grant_review"].isMember("operation_eligibility"));
   }
   check(eligible <= 1, "Exploratory replay exceeds the one-operation pilot budget");
   check(frozen.isNull() || dump(frozen) == dump(result), "Frozen exploratory nomination differs from reviewed evidence");

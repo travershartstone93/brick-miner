@@ -218,7 +218,8 @@ J frozen_batch(Database &db, const Path &work) {
   return batch;
 }
 
-void verify_discovery(const J &registry, const J &nomination) {
+void verify_discovery(const J &registry, const J &batch) {
+  const auto &nomination = batch["nomination"];
   if (nomination.isMember("gap_batch"))
     verify_gap_nominations(registry, nomination);
   else
@@ -234,7 +235,7 @@ void verify_discovery(const J &registry, const J &nomination) {
           "Invalid exploratory evidence for this queue");
     const auto pin = nomination["comparison_manifest_sha256"].asString();
     const auto discovery = exploratory_batch(registry, nomination["comparison_package"].asString(),
-                                             pin, nomination["exploratory"]);
+                                             pin, nomination["exploratory"],{},batch);
     if (nomination.isMember("family_preparation"))
       prepare_registered_utc_family(registry,discovery,pin,nomination["family_preparation"]);
     if (nomination.isMember("digest_reference_preparation"))
@@ -259,7 +260,7 @@ J queue_pins(const J &batch, const J &registry) {
       if (files.isMember(name))
         check(digest(catalog / name) == files[name].asString(),
               "Unattended comparison inventory changed: " + std::string(name));
-    verify_discovery(registry, nomination);
+    verify_discovery(registry, batch);
   }
   return pins;
 }
@@ -666,7 +667,7 @@ J queue_status(const Path &work) {
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
   if (batch["nomination"].isObject())
-    verify_discovery(registry_config(), batch["nomination"]);
+    verify_discovery(registry_config(), batch);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0, exploratory_tests = 0;

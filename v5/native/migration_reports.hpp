@@ -187,6 +187,10 @@ miner::J review_ranked_stages(const miner::Path &package, const std::string &pin
                              const miner::Strings &manifests);
 miner::J review_binding_stage(const miner::Path &package, const std::string &pin,
                               const miner::J &scope, const miner::J &binding);
+miner::J review_scoped_file_registration(const miner::J &registry, const miner::J &scope);
+miner::J detached_manifest(const miner::Path &stage, const std::string &pin,
+                            const std::string &parent, const std::string &schema);
+void check_test_receipt(const miner::Path &stage, const miner::J &files);
 miner::J review_scoped_json_writer(const miner::Path &package, const std::string &pin,
                                    const miner::J &scope);
 void verify_scoped_json_records(const miner::J &records, const miner::J &writer);

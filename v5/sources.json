@@ -1750,6 +1750,16 @@
       "sha256": "945e92213e9236a6e68c0b76cbd1439024dbf46941f51abd11e459e4aa12a962"
     }
   },
+  "exploratory_scoped_registrations": [
+    {
+      "manifest": "v5-tsv-writer-XXAf0x0y/stage/manifest.json",
+      "sha256": "0047b47009df08f7ee228729eb46b4438ec9d59eadd7c44647ec6761eeabb994",
+      "parent": {
+        "manifest": "v5-queue-XXH5XMi9/stage/package/manifest.json",
+        "sha256": "d15aee96917ff440f58f76270e3ca48575268dcfcf2bce951805c865aae3af63"
+      }
+    }
+  ],
   "gap_discovery_policy": {
     "schema": "brick-miner.registered-gap-discovery/1",
     "max_modules": 3,

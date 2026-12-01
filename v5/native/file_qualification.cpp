@@ -1,12 +1,127 @@
 #include "bundle.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "retained_import.hpp"
 #include <QStandardPaths>
 #include <QString>
+#include <algorithm>
 #include <charconv>
 #include <sstream>
 #include <sys/stat.h>
 namespace v5 {
+
+J detached_manifest(const Path &stage, const std::string &pin,
+                    const std::string &parent, const std::string &schema) {
+  const auto raw = bytes(stage / "manifest.json");
+  const auto manifest = parse(raw);
+  check(sha(raw) == pin && manifest["schema"] == schema.c_str() &&
+            manifest["catalog_sha256"].asString() == parent &&
+            manifest["active_manifest_sha256"] == base_hash.c_str() &&
+            manifest["files"].isObject() && !manifest["files"].empty(),
+        "detached evidence manifest or catalog changed");
+  for (const auto &member : manifest["files"].getMemberNames())
+    check(digest(project_file(stage, member)) ==
+              manifest["files"][member].asString(),
+          "detached evidence file changed: " + member);
+  return manifest;
+}
+
+void check_test_receipt(const Path &stage, const J &files) {
+  check(files.isMember("tested-programs.json"),
+        "missing sealed predecessor member: tested-programs.json");
+  const auto tested = load(stage / "tested-programs.json");
+  for (const auto *name : {"standalone", "integration", "environment", "spec"}) {
+    const auto file = std::string(name) + ".json";
+    check(files.isMember(file) && tested[std::string(name) + "_sha256"] == files[file],
+          "detached test receipt differs from sealed " + file);
+  }
+  check(tested["verdict"] == "passed", "detached evidence has no passing receipt");
+}
+
+J review_scoped_file_registration(const J &registry, const J &scope) {
+  const auto path = project_file(runs,scope["manifest"].asString());
+  const auto parent = project_file(runs,scope["parent"]["manifest"].asString());
+  const auto parent_pin = scope["parent"]["sha256"].asString();
+  check(path.filename() == "manifest.json" && parent.filename() == "manifest.json" &&
+        digest(parent) == parent_pin, "Scoped file registration parent pin differs");
+  const auto stage = path.parent_path(), parent_dir = parent.parent_path();
+  const auto sealed = detached_manifest(stage,scope["sha256"].asString(),parent_pin,
+                                        "unllm.scoped-file-evidence/1");
+  const auto &pins = sealed["files"];
+  check_test_receipt(stage,pins);
+  const auto material = load(stage / "source.json"), archived_registry = load(stage / "sources.json");
+  const auto domain = load(stage / "domain.json"), contract = load(stage / "contract.json");
+  const auto &raw = material["binding"];
+  const auto binding = file_binding_identity(raw,stage / "bundle");
+  const auto &key = binding["key"];
+  const auto id = key["binding_id"].asString();
+  const auto active_job = retained_binding_job(v5_root() / "sources.json",id);
+  const auto archived_job = retained_binding_job(stage / "sources.json",id);
+  const auto source = approved_source_entry(registry,material["source_id"]);
+  check(active_job == archived_job && active_job["source"] == source["id"] &&
+        active_job["route"] == "direct" && active_job["approval_reference"].isString() &&
+        !active_job["approval_reference"].asString().empty() &&
+        active_job["historical_bundle_sha256"] == material["historical_bundle_sha256"] &&
+        source == approved_source_entry(archived_registry,material["source_id"]) &&
+        source["sha256"] == material["archive_sha256"] && source["revision"] == material["revision"],
+        "Scoped file registration differs from its original grant");
+  const auto fixture = project_file(root,active_job["tests"].asString());
+  const auto spec = load(stage / "spec.json");
+  const auto direct = load(stage / "standalone.json"), ordinary = load(stage / "integration.json");
+  const auto passed = [](const J &cases) {
+    return cases.isArray() && !cases.empty() && std::all_of(cases.begin(),cases.end(),[](const J &item) {
+      return item["passed"] == true;
+    });
+  };
+  check(digest(fixture) == pins["spec.json"].asString() && spec["binding"] == key &&
+        direct["binding"] == id && direct["client_sha256"] == pins["client.cpp"] &&
+        direct["cases"].size() == spec["standalone"].size() && passed(direct["cases"]) &&
+        ordinary["staged"]["cases"].size() == spec["ordinary"].size() && passed(ordinary["staged"]["cases"]) &&
+        ordinary["removed"]["typed_gaps"].size() == 1 &&
+        ordinary["removed"]["typed_gaps"][0]["from"] == key["from"] &&
+        ordinary["removed"]["typed_gaps"][0]["to"] == key["to"],
+        "Scoped file registration fixture or exact-removal evidence differs");
+  const auto &iface = contract["interface"], &origin = contract["source"];
+  const Path header = origin["header"].asString();
+  const auto parent_manifest = load(parent);
+  check(pins["sources.json"] == origin["source_registry_sha256"] && origin["id"] == source["id"] &&
+        origin["archive_sha256"] == source["sha256"] && origin["revision"] == source["revision"] &&
+        origin["implementation_sha256"] == binding["header_sha256"] &&
+        source["members"][header.string()][1u] == binding["header_sha256"] &&
+        parent_manifest["files"]["bundle/" + header.string()] == binding["header_sha256"] &&
+        pins["original/" + header.string()] == binding["header_sha256"] &&
+        contract["provider_id"] == key["component_id"] && contract["capability_id"] == id &&
+        iface["structural_input"] == key["from"] && iface["structural_output"] == key["to"] &&
+        iface["callable"] == binding["call"] && contract["qualification"]["level"] == "ordinary-emission-tested" &&
+        domain["schema"] == "unllm.scoped-file-evidence-domain/1" && domain["binding_key"] == key &&
+        domain["logical_id"] == binding["logical_id"] && sealed["binding_id"] == binding["logical_id"] &&
+        domain["raw_binding_sha256"] == binding["binding_sha256"] &&
+        domain["implementation_sha256"] == binding["header_sha256"] &&
+        domain["contract_sha256"] == pins["contract.json"] && domain["environment_sha256"] == pins["environment.json"] &&
+        domain["call"] == binding["call"] && domain["all_of"].isArray() && !domain["all_of"].empty(),
+        "Scoped file registration identity, source or domain differs");
+  const auto base = parent_dir / "bundle";
+  check(digest(base / "SHA256SUMS") == parent_manifest["files"]["bundle/SHA256SUMS"].asString() &&
+        digest(base / "providers/contracts.json") == parent_manifest["files"]["bundle/providers/contracts.json"].asString() &&
+        material["candidate_bundle_sha256"] == pins["bundle/SHA256SUMS"] &&
+        material["parent_bundle_sha256"] == parent_manifest["files"]["bundle/SHA256SUMS"] &&
+        ordinary["removed"]["bundle_sha256"] == material["parent_bundle_sha256"],
+        "Scoped file registration bundle lineage differs");
+  auto defs = load(base / "providers/contracts.json");
+  check(std::none_of(defs["providers"].begin(),defs["providers"].end(),[&](const J &row) {
+    return row["id"] == id || (row["from"] == raw["from"] && row["to"] == raw["to"]);
+  }), "Scoped file registration was already present on its historical parent");
+  defs["providers"].append(raw);
+  check(dump(defs) == dump(load(stage / "bundle/providers/contracts.json")),
+        "Scoped file registration differs outside the appended row");
+  return object({{"binding",binding},{"manifest",scope["manifest"]},{"manifest_sha256",scope["sha256"]},
+      {"parent_sha256",parent_pin},{"source",source["id"]},{"source_sha256",source["sha256"]},
+      {"job_sha256",compact_hash(active_job)},{"fixture_sha256",pins["spec.json"]},
+      {"tested_programs_sha256",pins["tested-programs.json"]},{"contract_sha256",pins["contract.json"]},
+      {"domain_sha256",pins["domain.json"]},{"budget",archived_registry["queue_policy"]["limits"]},
+      {"standalone_cases",direct["cases"].size()},{"ordinary_cases",ordinary["staged"]["cases"].size()}});
+}
+
 Strings duckdb_sandbox(const Path &exe, const Path &directory, const Path &bundle) {
   auto args = sandbox(exe, directory);
   args.pop_back();
