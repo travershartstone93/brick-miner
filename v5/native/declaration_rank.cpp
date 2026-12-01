@@ -1,4 +1,5 @@
 #include "database.hpp"
+#include "declaration_rank.hpp"
 #include "pilot.hpp"
 #include <QTemporaryDir>
 #include <archive.h>
@@ -148,15 +149,72 @@ std::string words(const Terms &set, const std::string &separator = " ") {
   return join(Strings(set.begin(), set.end()), separator);
 }
 
-Terms anchors(const J &output) {
+Terms literal_anchors(const J &output) {
   const auto port = terms(output["port"].asString()), role = terms(output["role"].asString());
   auto focus = overlap(port, role);
   if (focus.empty())
     focus = role.empty() ? port : role;
   for (const auto *common : {"text","bytes","string","strings","value","values","output","result","singleton","sequence"})
     focus.erase(common);
-  check(!focus.empty() && focus.size() <= 32, "Typed demand has no bounded output anchor");
+  check(focus.size() <= 32, "Typed demand exceeds the literal query bound");
   return focus;
+}
+
+Terms operation_terms(const J &port) {
+  auto tokens = terms(port["port"].asString() + " " + port["role"].asString());
+  for (const auto *word : {"array","byte","bytes","text","string","strings","raw","binary","data",
+          "value","values","input","output","result","sequence","singleton","standard","whole",
+          "file","record","records","hex","encoded","encoding","encode","decoded","decoding","decode"})
+    tokens.erase(word);
+  return tokens;
+}
+
+struct DirectionQuery {
+  Terms anchors, context, input_only, output_only;
+  std::string direction;
+};
+
+DirectionQuery request_direction(const J &task) {
+  const auto input = operation_terms(task["input"]), output = operation_terms(task["output"]);
+  DirectionQuery query;
+  std::set_difference(input.begin(), input.end(), output.begin(), output.end(),
+                      std::inserter(query.input_only, query.input_only.end()));
+  std::set_difference(output.begin(), output.end(), input.begin(), input.end(),
+                      std::inserter(query.output_only, query.output_only.end()));
+  query.anchors = query.input_only;
+  query.anchors.insert(query.output_only.begin(), query.output_only.end());
+  if (query.anchors.empty())
+    query.anchors = overlap(input, output);
+  Terms mixed;
+  for (const auto &token : query.anchors)
+    if (std::any_of(token.begin(), token.end(), [](unsigned char ch) { return std::isdigit(ch); }) &&
+        std::any_of(token.begin(), token.end(), [](unsigned char ch) { return std::isalpha(ch); }))
+      mixed.insert(token);
+  if (!mixed.empty())
+    query.anchors = mixed;
+  check(query.anchors.size() <= 32, "Typed demand exceeds the operation query bound");
+  const auto input_anchor = !overlap(query.anchors, query.input_only).empty();
+  const auto output_anchor = !overlap(query.anchors, query.output_only).empty();
+  query.direction = input_anchor == output_anchor ? "undetermined" : input_anchor ? "from" : "to";
+  query.context = terms(task["input"]["role"].asString() + " " + task["input"]["port"].asString() +
+      " " + task["output"]["role"].asString() + " " + task["output"]["port"].asString());
+  return query;
+}
+
+J direction_evidence(const J &row, const Terms &name_hits, const std::string &requested) {
+  if (row["signature"].asString().empty())
+    return object({{"state", "non_callable_declaration"}});
+  auto name = lower(row["name"].asString());
+  std::erase(name, '_');
+  for (const auto &[marker, direction] : std::map<std::string, std::string>{
+          {"to", "to"}, {"from", "from"}, {"encode", "to"}, {"decode", "from"},
+          {"serialize", "to"}, {"deserialize", "from"}})
+    for (const auto &anchor : name_hits)
+      if (name.starts_with(marker + anchor) || name == anchor + marker)
+        return object({{"state", requested == "undetermined" ? "request_direction_undetermined" :
+                                  requested == direction ? "direction_consistent_name" : "opposes_requested_direction"},
+                       {"marker", marker}, {"anchor", anchor}, {"lexical_direction", direction}});
+  return object({{"state", "no_direction_marker"}});
 }
 
 J task_from(const J &input) {
@@ -210,7 +268,7 @@ std::string source_line(const std::string &content, unsigned line) {
 }
 
 J rank(const J &declarations, const Module &module, const std::string &scope,
-       const J &pins, const Terms &focus, const Terms &context) {
+       const J &pins, const DirectionQuery &query) {
   Database index(":memory:");
   index.script("CREATE VIRTUAL TABLE declarations USING fts5(name,scope,signature,documentation); BEGIN;");
   for (const auto &row : declarations)
@@ -222,7 +280,7 @@ J rank(const J &declarations, const Module &module, const std::string &scope,
   index.script("COMMIT");
   auto direct = array(), related = array();
   std::set<std::string> owners, direct_ids;
-  unsigned candidates = 0, top_name_matches = 0;
+  unsigned name_matches = 0, consistent = 0, opposite = 0;
   auto evidence = [&](const J &row, const std::string &id) {
     const auto name = row["member"].asString(), member = scope + "/" + name;
     const auto line = row["line"].asUInt();
@@ -232,34 +290,46 @@ J rank(const J &declarations, const Module &module, const std::string &scope,
     item["inventory_row"] = Json::UInt64(std::stoul(id));
     return item;
   };
-  // A name match takes priority over weaker signature, scope and comment matches.
-  const auto hits = index.query(
-      "SELECT rowid,bm25(declarations,12.0,3.0,2.0,1.0),"
-      " highlight(declarations,0,'[',']')!=name FROM declarations WHERE declarations MATCH ?"
-      " ORDER BY 3 DESC,2 ASC,rowid ASC", {words(focus, " OR ")});
+  const auto hits = query.anchors.empty() ? std::vector<Strings>() : index.query(
+      "SELECT rowid,bm25(declarations,12.0,3.0,2.0,1.0) FROM declarations WHERE declarations MATCH ?"
+      " ORDER BY 2 ASC,rowid ASC", {words(query.anchors, " OR ")});
+  struct Lead { std::string id, score; Terms names; J direction; unsigned priority; };
+  std::vector<Lead> leads;
   for (const auto &hit : hits) {
     const auto &row = declarations[static_cast<Json::ArrayIndex>(std::stoul(hit[0]) - 1)];
-    const auto name_hits = overlap(focus, terms(row["name"].asString()));
-    if (!name_hits.empty()) {
-      ++top_name_matches;
+    auto names = overlap(query.anchors, terms(row["name"].asString()));
+    auto direction = direction_evidence(row, names, query.direction);
+    const bool supports = direction["state"] == "direction_consistent_name";
+    const bool conflicts = direction["state"] == "opposes_requested_direction";
+    consistent += supports;
+    opposite += conflicts;
+    name_matches += !names.empty();
+    const unsigned priority = supports ? 3 : conflicts ? 0 : names.empty() ? 1 : 2;
+    leads.push_back({hit[0], hit[1], std::move(names), std::move(direction), priority});
+  }
+  std::stable_sort(leads.begin(), leads.end(), [](const Lead &a, const Lead &b) { return a.priority > b.priority; });
+  for (const auto &lead : leads) {
+    const auto &row = declarations[static_cast<Json::ArrayIndex>(std::stoul(lead.id) - 1)];
+    if (!lead.names.empty() && lead.priority != 0) {
       if (owners.size() < 4 && !row["owner"].asString().empty())
         owners.insert(row["owner"].asString());
     }
-    ++candidates;
-    direct_ids.insert(hit[0]);
+    direct_ids.insert(lead.id);
     if (direct.size() < result_limit) {
-      auto item = evidence(row, hit[0]);
-      item["name_anchors"] = string_array(Strings(name_hits.begin(),name_hits.end()));
-      item["bm25"] = hit[1];
+      auto item = evidence(row, lead.id);
+      item["name_anchors"] = string_array(Strings(lead.names.begin(), lead.names.end()));
+      item["bm25"] = lead.score;
+      item["direction_evidence"] = lead.direction;
       direct.append(item);
     }
   }
 
   std::map<std::size_t, std::string> context_scores;
-  for (const auto &hit : index.query(
+  if (!owners.empty())
+    for (const auto &hit : index.query(
        "SELECT rowid,bm25(declarations,12.0,3.0,2.0,1.0) FROM declarations WHERE declarations MATCH ?",
-       {words(context, " OR ")}))
-    context_scores.emplace(std::stoul(hit[0]), hit[1]);
+       {words(query.context, " OR ")}))
+      context_scores.emplace(std::stoul(hit[0]), hit[1]);
   std::vector<std::pair<double, Json::ArrayIndex>> neighbors;
   for (Json::ArrayIndex i = 0; i < declarations.size(); ++i) {
     const auto &row = declarations[i];
@@ -278,17 +348,25 @@ J rank(const J &declarations, const Module &module, const std::string &scope,
     item["context_bm25"] = score;
     related.append(item);
   }
-  return object({{"state",candidates == 0 ? "no_match_in_scanned_declarations" : "review_leads"},
-      {"direct_matches",candidates},{"exact_name_matches",top_name_matches},
-      {"review_ambiguity", top_name_matches > 1 ? "multiple_exact_name_leads" :
-          top_name_matches == 1 ? "single_exact_name_lead_behavior_unverified" :
-          candidates > 0 ? "no_exact_name_lead" : "no_lead"},
+  return object({{"state",query.anchors.empty() ? "no_operation_anchor" :
+                          leads.empty() ? "no_match_in_scanned_declarations" : "review_leads"},
+      {"direct_matches",static_cast<unsigned>(leads.size())},{"exact_name_matches",name_matches},
+      {"direction_consistent_callables",consistent},{"opposite_direction_callables",opposite},
+      {"review_ambiguity", consistent > 1 ? "multiple_direction_consistent_callables" :
+          consistent == 1 ? "single_directional_lead_behavior_unverified" :
+          name_matches > 1 ? "multiple_exact_name_leads_direction_unresolved" :
+          name_matches == 1 ? "single_exact_name_lead_direction_unresolved" :
+          leads.empty() ? "no_lead" : "no_exact_name_lead"},
       {"related_count",static_cast<unsigned>(neighbors.size())},{"ranked",direct},{"same_owner_context",related}});
 }
-} // namespace
+struct Request {
+  J policy, input, task, tools;
+  Path archive, signature, keyring, scanner;
+  std::string scope;
+};
 
-J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
-                             const Path &demand_path, const std::string &demand_pin) {
+Request read_request(const Path &policy_path, const std::string &policy_pin,
+                     const Path &demand_path, const std::string &demand_pin) {
   const auto policy_text = bytes(policy_path), demand_text = bytes(demand_path);
   check(sha(policy_text) == policy_pin && sha(demand_text) == demand_pin, "Discovery policy or typed demand pin mismatch");
   const auto policy = parse(policy_text), input = parse(demand_text);
@@ -301,27 +379,49 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
         "Unsupported discovery policy or typed task");
   const auto scope = policy["public_module"].asString();
   check(safe_member(scope) && scope.starts_with("usr/include/"), "Invalid public module directory");
-  const auto focus = anchors(task["output"]);
-  const auto context = terms(task["input"]["role"].asString() + " " + task["input"]["port"].asString() +
-      " " + task["output"]["role"].asString() + " " + task["output"]["port"].asString());
-
   const auto source = verified_path(policy["package"]), signature = verified_path(policy["signature"]),
              keyring = verified_path(policy["keyring"]);
+  const auto scanner = root / ".build/brick-scan";
+  const auto tools = object({{"scanner", digest(scanner)}, {"gpgv", digest("/usr/bin/gpgv")},
+                             {"prlimit", digest("/usr/bin/prlimit")}});
+  return {policy, input, task, tools, source, signature, keyring, scanner, scope};
+}
+} // namespace
+
+void verify_declaration_ranking(const Path &policy, const std::string &policy_pin,
+                                const Path &demand, const std::string &demand_pin, const J &report) {
+  const auto request = read_request(policy, policy_pin, demand, demand_pin);
+  check(report["schema"] == "unllm.upstream-declaration-ranking/2" && report["source"] == request.policy &&
+            report["policy_sha256"] == policy_pin && report["demand_sha256"] == demand_pin &&
+            report["gap_id"] == request.input["gap_id"] && report["catalog_sha256"] == request.input["catalog_sha256"] &&
+            report["typed_task"] == request.task && report["tools"] == request.tools &&
+            report["scanner_sha256"] == request.tools["scanner"] && report["libarchive"] == archive_version_string() &&
+            report["sqlite"] == sqlite3_libversion() && report["qualification_authorized"] == false &&
+            report["staging_authorized"] == false && report["candidate_executions"].isUInt() &&
+            report["candidate_executions"].asUInt() == 0,
+        "Frozen upstream declaration evidence differs from the pinned request or scanner");
+}
+
+J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
+                             const Path &demand_path, const std::string &demand_pin) {
+  const auto request = read_request(policy_path, policy_pin, demand_path, demand_pin);
+  const auto &policy = request.policy, &input = request.input, &task = request.task;
+  const auto &scope = request.scope;
+  const auto query = request_direction(task);
+  const auto baseline = literal_anchors(task["output"]);
   const auto signer = policy["signer"].asString();
   check(std::regex_match(signer, std::regex("[0-9A-F]{40}")), "Missing reviewed package signer");
-  const auto signed_status = run({"/usr/bin/gpgv", "--homedir", keyring.parent_path(), "--keyring", keyring,
-      "--status-fd", "1", signature, source}, {.seconds = 12, .max_output_bytes = 65536});
+  const auto signed_status = run({"/usr/bin/gpgv", "--homedir", request.keyring.parent_path(), "--keyring", request.keyring,
+      "--status-fd", "1", request.signature, request.archive}, {.seconds = 12, .max_output_bytes = 65536});
   check(signed_status.find("[GNUPG:] VALIDSIG " + signer + " ") != std::string::npos,
         "Pinned package signature differs");
-  const auto scanner = root / ".build/brick-scan";
-  const auto scanner_pin = digest(scanner);
   const auto pattern = runs / "v5-public-module-XXXXXX";
   check_corpus(pattern);
   QTemporaryDir scratch(QString::fromStdString(pattern.string()));
   check(scratch.isValid(), "Cannot reserve public-header discovery scratch");
   const Path work = scratch.path().toStdString(), include = work / scope;
-  const auto module = unpack_module(source, scope, include);
-  const auto inventory = scanner_inventory(work, include, scanner);
+  const auto module = unpack_module(request.archive, scope, include);
+  const auto inventory = scanner_inventory(work, include, request.scanner);
   const auto seen = strings(inventory["entered"]);
   const auto &declarations = inventory["declarations"];
   check(!seen.empty() && declarations.isArray() && !declarations.empty(), "Empty compiler declaration inventory");
@@ -339,19 +439,24 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
       unentered.append(scope + "/" + name);
   }
   check(entered.size() + unentered.size() == module.headers.size(), "Unexpected or duplicated header visitation");
-  return object({{"schema","unllm.upstream-declaration-ranking/1"},
+  return object({{"schema","unllm.upstream-declaration-ranking/2"},
       {"result_scope","Static, access-public declarations in the host configuration reachable from the packaged module umbrella."},
-      {"policy_sha256",policy_pin},{"demand_sha256",demand_pin},{"gap_id",input["gap_id"]},{"typed_task",task},
-      {"source",policy},{"scanner_sha256",scanner_pin},{"libarchive",archive_version_string()},
-      {"sqlite",sqlite3_libversion()},{"output_anchors",string_array(Strings(focus.begin(),focus.end()))},
-      {"context_terms",string_array(Strings(context.begin(),context.end()))},
+      {"policy_sha256",policy_pin},{"demand_sha256",demand_pin},{"gap_id",input["gap_id"]},
+      {"catalog_sha256",input["catalog_sha256"]},{"typed_task",task},
+      {"source",policy},{"scanner_sha256",request.tools["scanner"]},{"tools",request.tools},{"libarchive",archive_version_string()},
+      {"sqlite",sqlite3_libversion()},{"output_anchors",string_array(Strings(baseline.begin(),baseline.end()))},
+      {"direction_query",object({{"requested",query.direction},
+          {"operation_anchors",string_array(Strings(query.anchors.begin(),query.anchors.end()))},
+          {"input_only",string_array(Strings(query.input_only.begin(),query.input_only.end()))},
+          {"output_only",string_array(Strings(query.output_only.begin(),query.output_only.end()))}})},
+      {"context_terms",string_array(Strings(query.context.begin(),query.context.end()))},
       {"coverage",object({{"scope",scope},{"module_umbrella",scope + "/" + include.filename().string()},
           {"module_bytes",Json::UInt64(module.bytes)},{"flat_header_members",static_cast<unsigned>(module.headers.size())},
           {"entered_headers",static_cast<unsigned>(entered.size())},{"headers_with_declarations",static_cast<unsigned>(producing.size())},
           {"outside_umbrella",unentered},{"flat_non_h_members",module.flat_forwarders},{"nested_members",module.nested_files},
           {"ranked_declaration_inventory",declarations.size()},{"declaration_inventory_sha256",compact_hash(declarations)},
           {"header_sha256",pins}})},
-      {"literal",literal_search(module,scope,pins,focus)},{"ranking",rank(declarations,module,scope,pins,focus,context)},
+      {"literal",literal_search(module,scope,pins,baseline)},{"ranking",rank(declarations,module,scope,pins,query)},
       {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false},{"qualified",0}});
 }
 } // namespace v5

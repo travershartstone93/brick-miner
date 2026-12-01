@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "migration_assets.hpp"
 #include "migration_reports.hpp"
@@ -14,10 +15,6 @@
 // Read only unpacked catalog metadata. A discovered occurrence has no authority
 // to activate a provider, including when its descriptive row matches a trial.
 using namespace v5;
-namespace v5 {
-J rank_upstream_declarations(const Path &policy, const std::string &policy_pin,
-                             const Path &demand, const std::string &demand_pin);
-}
 namespace {
 using Locations = std::map<Path, std::set<std::string>>;
 const Strings metadata_names = {"catalog.json", "components.json",

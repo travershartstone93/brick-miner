@@ -1,5 +1,6 @@
 #include "pilot.hpp"
 #include "digest_nomination.hpp"
+#include "declaration_rank.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -482,19 +483,43 @@ J discover_digest_family(const Path &policy_path, const std::string &pin) {
 }
 
 namespace {
+constexpr auto module_registration = "unllm.declaration-family-registration/1";
+
 Path registered_policy(const J &entry) {
-  check(entry["schema"] == "unllm.digest-family-registration/1" &&
+  check((entry["schema"] == "unllm.digest-family-registration/1" || entry["schema"] == module_registration) &&
             entry["policy"]["path"].isString() && entry["policy"]["sha256"].isString(),
         "Invalid discovery family registration");
   return project_file(runs, entry["policy"]["path"].asString());
 }
 
-std::string nomination_id(const J &packet) {
+Path registered_demand(const J &entry) {
+  check(entry["demand"]["path"].isString() && entry["demand"]["sha256"].isString(),
+        "Invalid registered declaration demand");
+  return project_file(volume / "unllm/experiments", entry["demand"]["path"].asString());
+}
+
+std::string nomination_id(const J &entry, const J &packet) {
+  if (entry["schema"] == module_registration)
+    return compact_hash(array({entry["source"], entry["comparison_manifest_sha256"],
+                               packet["policy_sha256"], packet["demand_sha256"]}));
   return compact_hash(array({packet["source_id"], packet["gap_id"], packet["policy_sha256"],
                             packet["input_references"]["live_manifest"]["sha256"]}));
 }
 
 void verify_packet_scope(const J &entry, const J &source, const J &packet) {
+  if (entry["schema"] == module_registration) {
+    const bool evaluation = entry["scope"] == "public_evaluation";
+    const bool live_gap = entry["scope"] == "catalog_gap" && packet["gap_id"].isString() &&
+                          packet["catalog_sha256"] == entry["comparison_manifest_sha256"];
+    check(packet["schema"] == "unllm.upstream-declaration-ranking/2" &&
+              packet["source"]["source_id"] == source["id"] && packet["source"]["approval"] == source["approval"] &&
+              packet["policy_sha256"] == entry["policy"]["sha256"] &&
+              packet["demand_sha256"] == entry["demand"]["sha256"] &&
+              (live_gap || (evaluation && packet["gap_id"].isNull() && packet["catalog_sha256"].isNull())) &&
+              packet["qualification_authorized"] == false && packet["staging_authorized"] == false,
+          "Declaration shortlist differs from its registered source, demand or scope");
+    return;
+  }
   check(packet["schema"] == "unllm.digest-family-preflight/1" &&
             packet["source_id"] == source["id"] && packet["source_rights"] == source["rights"] &&
             packet["source_approval"] == source["approval"] && packet["source_upstream"] == source["upstream"] &&
@@ -546,13 +571,20 @@ J plan_discovery_families(const J &registry, const std::string &catalog_pin) {
     if (entry["comparison_manifest_sha256"] != catalog_pin)
       continue;
     const auto source = discovery_source(registry, entry["source"]);
-    const auto packet = discover_digest_family(registered_policy(entry), entry["policy"]["sha256"].asString());
+    const auto policy = registered_policy(entry);
+    const auto pin = entry["policy"]["sha256"].asString();
+    const auto packet = entry["schema"] == module_registration
+        ? rank_upstream_declarations(policy, pin, registered_demand(entry), entry["demand"]["sha256"].asString())
+        : discover_digest_family(policy, pin);
     verify_packet_scope(entry, source, packet);
-    const auto id = nomination_id(packet);
+    const auto id = nomination_id(entry, packet);
     check(ids.insert(id).second, "Duplicate pending family nomination");
-    pending.append(object({{"id", id}, {"family", family}, {"state", "pending_approval"},
+    auto nomination = object({{"id", id}, {"family", family}, {"state", "pending_approval"},
                            {"stream", "demand-driven"}, {"registration_sha256", compact_hash(entry)},
-                           {"packet_sha256", sha(dump(packet))}, {"packet", packet}}));
+                           {"packet_sha256", sha(dump(packet))}, {"packet", packet}});
+    if (entry["schema"] == module_registration)
+      nomination["scope"] = entry["scope"];
+    pending.append(std::move(nomination));
   }
   return pending;
 }
@@ -569,11 +601,17 @@ void verify_pending_families(const J &registry, const J &nomination) {
     check(entry.isObject() && compact_hash(entry) == record["registration_sha256"].asString() &&
               entry["comparison_manifest_sha256"] == nomination["comparison_manifest_sha256"] &&
               record["state"] == "pending_approval" && record["stream"] == "demand-driven" &&
-              record["id"] == nomination_id(packet) && ids.insert(record["id"].asString()).second &&
+              record["id"] == nomination_id(entry, packet) && ids.insert(record["id"].asString()).second &&
               record["packet_sha256"] == sha(dump(packet)),
           "Pending family nomination changed; start a new unattended run");
     verify_packet_scope(entry, discovery_source(registry, entry["source"]), packet);
-    recheck_inputs(registered_policy(entry), entry["policy"]["sha256"].asString());
+    const auto policy = registered_policy(entry);
+    const auto pin = entry["policy"]["sha256"].asString();
+    if (entry["schema"] == module_registration) {
+      check(record["scope"] == entry["scope"], "Frozen declaration nomination scope differs");
+      verify_declaration_ranking(policy, pin, registered_demand(entry), entry["demand"]["sha256"].asString(), packet);
+    } else
+      recheck_inputs(policy, pin);
   }
 }
 } // namespace v5

@@ -1658,13 +1658,18 @@
     }
   },
   "discovery_families": {
-    "qtcore-digest": {
-      "schema": "unllm.digest-family-registration/1",
+    "qtcore-file-integrity": {
+      "schema": "unllm.declaration-family-registration/1",
       "source": "qtbase",
+      "scope": "catalog_gap",
       "comparison_manifest_sha256": "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff",
       "policy": {
-        "path": "v5-digest-family-di6IxYOC/policy.json",
-        "sha256": "d61ac5fb47d42c1cd79ebcf41b044761b05632cee7f9d92e86529d4acfd9a3ff"
+        "path": "v5-upstream-rank-T4HyK9TX/source.json",
+        "sha256": "582836553e59e664a32e8b96a315d9f6e7938c77119d4eec224ea6f6f0af9644"
+      },
+      "demand": {
+        "path": "v5-h4-integrity-current-report-pwdk6IAc/gap-first/job/gap.json",
+        "sha256": "77748eddc29f19b3f17aef264875611d952a5bf334896cc346373c0a7c6fde15"
       }
     }
   },
