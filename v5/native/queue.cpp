@@ -9,6 +9,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace v5 {
 namespace {
@@ -251,9 +252,29 @@ J plan_pickup_update(const Path &work) {
   const auto registry = registry_config();
   check(batch["nomination"].isMember("gap_batch") && batch["candidates"].empty(),
         "Pickup requires a discovery queue");
-  check(sha(dump(queue_pins(batch, registry))) == setting(db, "config_hash"),
+  const auto pins = queue_pins(batch, registry);
+  const auto &previous = std::as_const(batch)["nomination"];
+  if (has_recorded_desktop_v1_verifier(registry, previous)) {
+    const auto environment = setting(db, "environment");
+    check(sha(environment) == setting(db, "config_hash") &&
+              db.query("SELECT 1 FROM job LIMIT 1").empty() && db.query("SELECT 1 FROM attempt LIMIT 1").empty(),
+          "Verifier revalidation requires an intact discovery ledger with no runnable work or attempts");
+    const Path parent = batch["parent"].asString();
+    check_corpus(parent);
+    verify(parent, batch["parent_sha256"].asString());
+    auto successor = revalidate_desktop_v1_nominations(registry, previous);
+    const auto &verifiers = registry["gap_verifiers"];
+    successor["source_verifier_revalidation"] = object({{"previous_queue",work.lexically_relative(runs).generic_string()},
+        {"previous_batch_sha256",parse(environment)["batch_sha256"]},
+        {"previous_checker_sha256",verifiers["desktop-qt-requirements"]["checker"]["sha256"]},
+        {"current_checker_sha256",verifiers["desktop-qt-requirements-v2"]["checker"]["sha256"]},
+        {"source_searches_repeated",0}});
+    batch["nomination"] = std::move(successor);
+    return batch;
+  }
+  check(sha(dump(pins)) == setting(db, "config_hash"),
         "Inputs or executable environment changed; use a new pickup run");
-  auto successor = plan_producer_gap_update(registry, batch["nomination"]);
+  auto successor = plan_producer_gap_update(registry, previous);
   if (successor.isNull())
     return {};
   batch["nomination"] = std::move(successor);
@@ -333,6 +354,8 @@ void advance(const Path &work, unsigned max_steps) {
   const auto batch = frozen_batch(db, work);
   const auto registry = registry_config();
   auto pins = queue_pins(batch, registry);
+  check(!has_recorded_desktop_v1_verifier(registry, batch["nomination"]),
+        "Use v5-miner pickup DIR to preserve this legacy discovery queue and resume its revalidated successor");
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
   const auto limits = registry["queue_policy"]["limits"];

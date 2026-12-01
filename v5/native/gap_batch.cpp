@@ -17,6 +17,7 @@ constexpr auto pickup_schema = "brick-miner.verified-gap-pickup/1";
 constexpr auto module_schema = "unllm.declaration-module-registration/1";
 constexpr auto links_v1 = "unllm.desktop-requirement-links/1";
 constexpr auto links_v2 = "unllm.desktop-requirement-links/2";
+constexpr auto verifier_v1 = "unllm.desktop-requirement-gap-verifier/1";
 constexpr auto verifier_v2 = "unllm.desktop-requirement-gap-verifier/2";
 constexpr unsigned max_exports = 32;
 constexpr unsigned max_pickup_entries = 4096;
@@ -46,7 +47,7 @@ Path pinned_verifier_file(const J &reference) {
 }
 
 J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J &checked,
-                        const J &decision) {
+                        const J &decision, bool recorded_v1_provenance) {
   const auto &action = checked["action"];
   const bool linked = checked.isMember("requirement_source");
   const auto &source = checked["requirement_source"];
@@ -77,11 +78,19 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
   check(singleton["schema"] == "unllm.desktop-gap-verifier/1" && singleton["runtime"].isArray() &&
             !singleton["runtime"].empty(), "Missing registered desktop gap verifier runtime");
   auto policy = singleton;
+  J active_checker;
   if (linked) {
-    policy = verifiers[revised ? "desktop-qt-requirements-v2" : "desktop-qt-requirements"];
-    check(policy.isObject() && policy.size() == 2 &&
-              policy["schema"] == (revised ? verifier_v2 : "unllm.desktop-requirement-gap-verifier/1"),
+    policy = verifiers["desktop-qt-requirements-v2"];
+    check(policy.isObject() && policy.size() == 2 && policy["schema"] == verifier_v2,
           "Missing registered desktop requirement gap verifier");
+    active_checker = policy["checker"];
+    // Recorded provenance for readback never chooses the checker used for admission.
+    if (!revised && recorded_v1_provenance) {
+      policy = verifiers["desktop-qt-requirements"];
+      check(policy.isObject() && policy.size() == 2 && policy["schema"] == verifier_v1,
+            "Missing recorded v1 desktop verifier provenance");
+    } else if (!revised)
+      policy["schema"] = verifier_v1;
     policy["runtime"] = singleton["runtime"];
   } else if (per_action) {
     policy = verifiers["desktop-qt-actions"];
@@ -89,7 +98,7 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
           "Missing registered multi-action desktop gap verifier");
     policy["runtime"] = singleton["runtime"];
   }
-  auto command = sandbox(pinned_verifier_file(policy["checker"]));
+  auto command = sandbox(pinned_verifier_file(linked ? active_checker : policy["checker"]));
   command.pop_back(); // Add the read-only proof mounts before launching the pinned checker.
   append(command, {"--ro-bind", job, "/job", "--setenv", "LD_LIBRARY_PATH", "/proof-lib"});
   for (const auto &library : policy["runtime"]) {
@@ -129,7 +138,7 @@ struct Export {
   std::string evidence_key;
 };
 
-Export verified_export(const J &registry, const J &entry, bool pickup) {
+Export verified_export(const J &registry, const J &entry, bool pickup, bool recorded_v1_provenance) {
   check(entry.isObject() && entry.size() == 4 &&
             entry["origin"].isObject() && entry["origin"].size() == 2,
         "Invalid verified gap export references");
@@ -159,7 +168,7 @@ Export verified_export(const J &registry, const J &entry, bool pickup) {
   const bool desktop = gap["environment"]["artifact"] == "desktop-qt";
   J verification;
   if (desktop)
-    verification = verify_desktop_action(registry, entry, gap, checked, decision);
+    verification = verify_desktop_action(registry, entry, gap, checked, decision, recorded_v1_provenance);
   else
     check(!checked.isMember("action") && decision["task_sha256"] == compact_hash(task),
           "File gap differs from its admitted lookup task");
@@ -244,7 +253,8 @@ J discover_producer_reports(const Path &configured) {
   return input;
 }
 
-std::vector<Export> checked_producer_exports(const J &registry, const J &input, J &module_name) {
+std::vector<Export> checked_producer_exports(const J &registry, const J &input, J &module_name,
+                                             bool recorded_v1_provenance) {
   check(input.isObject() && input.size() == 2 && input["root"].isString() && input["reports"].isArray() &&
             input["reports"].size() <= max_exports, "Invalid frozen producer pickup");
   const auto root = checked_producer_root(input["root"].asString());
@@ -292,7 +302,7 @@ std::vector<Export> checked_producer_exports(const J &registry, const J &input, 
                     ? job / "reviewed" / (action + ".gap.json") : job / "gap.json") &&
                 reference_path(experiments, entry["decision"]) == job / "reviewed" / (action + ".decision.json"),
             "Crossed desktop producer action evidence");
-      auto row = verified_export(registry, entry, true);
+      auto row = verified_export(registry, entry, true, recorded_v1_provenance);
       check(!row.verification.isNull() && row.verification["job_report_sha256"] == reference["sha256"],
             "Desktop producer report changed during verification");
       row.producer_proofs.append(object({{"report",reference},{"batch",batch_ref},
@@ -304,17 +314,17 @@ std::vector<Export> checked_producer_exports(const J &registry, const J &input, 
 }
 
 Batch checked_batch(const J &registry, const J &reference, bool pickup,
-                    const std::string &discovery_module = {}) {
+                    const std::string &discovery_module = {}, bool recorded_v1_provenance = false) {
   J module_name;
   std::vector<Export> rows;
   if (pickup) {
-    rows = checked_producer_exports(registry, reference, module_name);
+    rows = checked_producer_exports(registry, reference, module_name, recorded_v1_provenance);
   } else {
     const auto input = pinned_json(experiment_root(), reference);
     check_envelope(input);
     module_name = input["module"];
     for (const auto &entry : input["exports"])
-      rows.push_back(verified_export(registry, entry, false));
+      rows.push_back(verified_export(registry, entry, false, recorded_v1_provenance));
   }
   const auto producer_module = module_name;
   if (!discovery_module.empty()) {
@@ -398,6 +408,11 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
   return result;
 }
 
+std::string search_id(const Batch &batch, const Export &row) {
+  return compact_hash(array({row.gap["gap_id"],row.gap["catalog_sha256"],
+                            batch.source["id"],batch.module["policy"]["sha256"]}));
+}
+
 J search_record(const Batch &batch, const Export &row, const J &packet) {
   const auto &policy = batch.module["policy"];
   const auto &ranking = packet["ranking"];
@@ -411,9 +426,7 @@ J search_record(const Batch &batch, const Export &row, const J &packet) {
             ranking["direct_matches"].isUInt() && ranking["ranked"].isArray() &&
             (ranking["direct_matches"].asUInt() == 0) == ranking["ranked"].empty(),
         "Ranked shortlist differs from its verified gap export");
-  const auto id = compact_hash(array({row.gap["gap_id"],row.gap["catalog_sha256"],
-                                      batch.source["id"],policy["sha256"]}));
-  auto record = object({{"id",id},{"family",batch.summary["module"]},
+  auto record = object({{"id",search_id(batch,row)},{"family",batch.summary["module"]},
       {"state",ranking["ranked"].empty() ? "no_source_lead" : "pending_approval"},
       {"stream","demand-driven"},{"scope","verified_catalog_gap"},
       {"registration_sha256",batch.summary["module_sha256"]},{"packet_sha256",sha(dump(packet))},
@@ -437,21 +450,26 @@ void record_empty_search(Batch &batch, const Export &row) {
       disposition["disposition"] = "no_source_lead";
 }
 
-J plan_verified_nominations(Batch verified, const J &previous = {}) {
+J plan_verified_nominations(Batch verified, const J &previous = {}, bool revalidate_v1 = false) {
   const auto experiments = experiment_root();
   std::map<std::string, const J *> searches;
   for (const auto *group : {"pending_families", "empty_searches"})
     for (const auto &record : previous[group])
-      check(searches.emplace(record["export_evidence_sha256"].asString(), &record).second,
+      check(searches.emplace(record[revalidate_v1 ? "id" : "export_evidence_sha256"].asString(), &record).second,
             "Duplicate prior discovery evidence");
   auto pending = array(), empty = array();
   for (const auto &row : verified.exports) {
-    const auto cached = searches.find(row.evidence_key);
+    const auto cached = searches.find(revalidate_v1 ? search_id(verified,row) : row.evidence_key);
     J record;
     if (cached != searches.end()) {
       record = search_record(verified, row, (*cached->second)["packet"]);
-      check(dump(record) == dump(*cached->second), "Prior search differs from the updated pickup evidence");
+      auto prior = *cached->second;
+      // A revalidation processes only the predecessor's frozen inputs. Only the proof identity changes.
+      if (revalidate_v1)
+        prior["export_evidence_sha256"] = record["export_evidence_sha256"];
+      check(dump(record) == dump(prior), "Prior search differs from the updated pickup evidence");
     } else {
+      check(!revalidate_v1, "Revalidated queue has no matching frozen declaration search");
       const auto &gap = row.entry["gap"];
       const auto packet = rank_upstream_declarations(verified.policy, verified.module["policy"]["sha256"].asString(),
           reference_path(experiments, gap), gap["sha256"].asString());
@@ -539,6 +557,18 @@ J header_comparison_coverage(const J &nomination) {
     }
   return results;
 }
+
+std::string discovery_override(const J &summary) {
+  return summary.isMember("producer_module") ? summary["module"].asString() : std::string();
+}
+
+J replace_gap_plan(J successor, J fields) {
+  successor.removeMember("empty_searches");
+  for (const auto &key : fields.getMemberNames())
+    successor[key] = std::move(fields[key]);
+  attach_gap_comparison_coverage(successor);
+  return successor;
+}
 } // namespace
 
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,
@@ -563,14 +593,8 @@ J plan_producer_gap_update(const J &registry, const J &previous) {
           "Frozen producer report is missing or changed: " + report["path"].asString());
   if (current == original)
     return {};
-  auto fields = plan_verified_nominations(checked_batch(registry, current, true,
-      summary.isMember("producer_module") ? summary["module"].asString() : std::string()), previous);
-  auto successor = previous;
-  successor.removeMember("empty_searches");
-  for (const auto &key : fields.getMemberNames())
-    successor[key] = std::move(fields[key]);
-  attach_gap_comparison_coverage(successor);
-  return successor;
+  return replace_gap_plan(previous, plan_verified_nominations(
+      checked_batch(registry, current, true, discovery_override(summary)), previous));
 }
 
 void attach_gap_comparison_coverage(J &nomination) {
@@ -579,10 +603,26 @@ void attach_gap_comparison_coverage(J &nomination) {
     nomination["comparison_coverage"] = std::move(coverage);
 }
 
+bool has_recorded_desktop_v1_verifier(const J &registry, const J &nomination) {
+  const auto &legacy = registry["gap_verifiers"]["desktop-qt-requirements"]["checker"]["sha256"];
+  const auto &exports = nomination["gap_batch"]["exports"];
+  return legacy.isString() && std::any_of(exports.begin(), exports.end(), [&](const auto &row) {
+    const auto &proof = row["desktop_verification"];
+    return proof["schema"] == verifier_v1 && proof["checker_sha256"] == legacy;
+  });
+}
+
+J revalidate_desktop_v1_nominations(const J &registry, const J &previous) {
+  check(has_recorded_desktop_v1_verifier(registry, previous), "Queue lacks recorded legacy verifier provenance");
+  const auto &summary = previous["gap_batch"];
+  return replace_gap_plan(previous, plan_verified_nominations(checked_batch(registry, summary["input"],
+      summary["schema"] == pickup_schema, discovery_override(summary)), previous, true));
+}
+
 void verify_gap_nominations(const J &registry, const J &nomination) {
   const auto &summary = nomination["gap_batch"];
   auto verified = checked_batch(registry, summary["input"], summary["schema"] == pickup_schema,
-      summary.isMember("producer_module") ? summary["module"].asString() : std::string());
+      discovery_override(summary), has_recorded_desktop_v1_verifier(registry, nomination));
   const auto &pending = nomination["pending_families"];
   const auto &empty = nomination["empty_searches"];
   check(pending.isArray() && (empty.isNull() || (empty.isArray() && !empty.empty())) &&
