@@ -14,6 +14,10 @@
 // Read only unpacked catalog metadata. A discovered occurrence has no authority
 // to activate a provider, including when its descriptive row matches a trial.
 using namespace v5;
+namespace v5 {
+J rank_upstream_declarations(const Path &policy, const std::string &policy_pin,
+                             const Path &demand, const std::string &demand_pin);
+}
 namespace {
 using Locations = std::map<Path, std::set<std::string>>;
 const Strings metadata_names = {"catalog.json", "components.json",
@@ -671,6 +675,11 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--rank-upstream-declarations") {
+    check(argc == 6, "Expected --rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256");
+    std::cout << dump(rank_upstream_declarations(argv[2], argv[3], argv[4], argv[5]));
+    return 0;
+  }
   if (action == "--discover-digest-family") {
     check(argc == 4, "Expected --discover-digest-family POLICY SHA256");
     std::cout << dump(discover_digest_family(argv[2], argv[3]));
@@ -929,6 +938,7 @@ int main(int argc, char **argv) try {
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-digest-family POLICY SHA256, "
+      "--rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256, "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
       "--qualify-numeric-demand PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN, "

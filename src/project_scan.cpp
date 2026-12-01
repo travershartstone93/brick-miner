@@ -126,6 +126,17 @@ std::vector<std::string> namespaces(const Decl &fn) {
     return parts;
 }
 
+std::string source_member(const SourceManager &sm, SourceLocation loc, const fs::path &root) {
+    if (loc.isInvalid()) return {};
+    auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(loc)));
+    if (!file) return {};
+    auto real = file->getFileEntry().tryGetRealPathName();
+    if (real.empty()) return {};
+    auto relative = fs::path(real.str()).lexically_relative(root);
+    if (relative.empty() || *relative.begin() == "..") return {};
+    return relative.generic_string();
+}
+
 struct Unit {
     ASTContext &ctx;
     SourceManager &sm;
@@ -133,14 +144,7 @@ struct Unit {
     const MacroOffsets &macros;
 
     std::string project_file(SourceLocation loc) const {
-        if (loc.isInvalid()) return {};
-        auto file = sm.getFileEntryRefForID(sm.getFileID(sm.getExpansionLoc(loc)));
-        if (!file) return {};
-        auto real = file->getFileEntry().tryGetRealPathName();
-        if (real.empty()) return {};
-        auto relative = fs::path(real.str()).lexically_relative(root);
-        if (relative.empty() || *relative.begin() == "..") return {};
-        return relative.generic_string();
+        return source_member(sm, loc, root);
     }
 
     std::string header(const FunctionDecl &fn) const {
@@ -445,10 +449,98 @@ struct Factory : tooling::FrontendActionFactory {
     explicit Factory(Inventory &inventory) : inventory(inventory) {}
     std::unique_ptr<FrontendAction> create() override { return std::make_unique<ScanAction>(inventory); }
 };
+
+struct PublicInventory : MatchFinder::MatchCallback {
+    fs::path root;
+    std::string module_prefix;
+    std::set<std::string> entered;
+    std::map<std::tuple<std::string,unsigned,unsigned,std::string,std::string>,json::Object> records;
+    explicit PublicInventory(const fs::path &path) : root(path), module_prefix(path.string() + "/") {}
+
+    // Clang prints locations of anonymous types in spellings and owning scopes.
+    std::string member_relative(std::string text) const {
+        constexpr llvm::StringLiteral marker = "<module>/";
+        std::size_t start = 0;
+        while ((start = text.find(module_prefix, start)) != std::string::npos) {
+            text.replace(start, module_prefix.size(), marker.data(), marker.size());
+            start += marker.size();
+        }
+        return text;
+    }
+
+    void run(const MatchFinder::MatchResult &match) override {
+        const auto &decl = *match.Nodes.getNodeAs<NamedDecl>("public");
+        if (decl.isImplicit() || decl.isInvalidDecl() || decl.getDeclName().isEmpty() ||
+            decl.getAccess() == AS_private || decl.getAccess() == AS_protected) return;
+        auto &ctx = *match.Context;
+        auto &sm = ctx.getSourceManager();
+        const auto loc = sm.getExpansionLoc(decl.getLocation());
+        const auto member = source_member(sm, loc, root);
+        if (member.empty() || fs::path(member).has_parent_path() || fs::path(member).extension() != ".h") return;
+        std::string owner;
+        for (auto *scope = decl.getDeclContext(); !scope->isTranslationUnit(); scope = scope->getParent()) {
+            if (scope->isFunctionOrMethod()) return;
+            if (const auto *ns = dyn_cast<NamespaceDecl>(scope); ns && ns->isAnonymousNamespace()) return;
+            if (const auto *record = dyn_cast<CXXRecordDecl>(scope)) {
+                if (record->getAccess() == AS_private || record->getAccess() == AS_protected) return;
+                if (owner.empty()) owner = record->getQualifiedNameAsString();
+            }
+        }
+        std::string signature;
+        const char *category = decl.getDeclKindName();
+        if (const auto *fn = dyn_cast<FunctionDecl>(&decl)) {
+            if (fn->isTemplateInstantiation()) return;
+            signature = fn->getType().getAsString(ctx.getPrintingPolicy());
+        }
+        const auto line = sm.getSpellingLineNumber(loc), column = sm.getSpellingColumnNumber(loc);
+        const auto symbol = member_relative(decl.getQualifiedNameAsString());
+        signature = member_relative(std::move(signature));
+        json::Object row{{"member",member},{"line",line},{"column",column},{"symbol",symbol},
+            {"name",member_relative(decl.getNameAsString())},{"owner",member_relative(std::move(owner))},
+            {"kind",category},{"signature",signature}};
+        if (const auto *doc = ctx.getRawCommentForAnyRedecl(&decl)) {
+            const auto doc_member = source_member(sm, doc->getBeginLoc(), root);
+            if (doc_member == member)
+                row["documentation"] = json::fixUTF8(doc->getRawText(sm).take_front(2048));
+        }
+        records.emplace(std::make_tuple(member,line,column,symbol,signature), std::move(row));
+    }
+};
+
+struct HeaderVisits : PPCallbacks {
+    const SourceManager &sm;
+    PublicInventory &inventory;
+    HeaderVisits(const SourceManager &sm, PublicInventory &inventory) : sm(sm), inventory(inventory) {}
+    void FileChanged(SourceLocation loc, FileChangeReason reason, SrcMgr::CharacteristicKind, FileID) override {
+        if (reason != EnterFile) return;
+        auto member = source_member(sm, loc, inventory.root);
+        if (!member.empty() && !fs::path(member).has_parent_path() && fs::path(member).extension() == ".h")
+            inventory.entered.insert(std::move(member));
+    }
+};
+
+struct PublicAction : ASTFrontendAction {
+    PublicInventory &inventory;
+    MatchFinder finder;
+    explicit PublicAction(PublicInventory &inventory) : inventory(inventory) {}
+    std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance &ci, llvm::StringRef) override {
+        ci.getPreprocessor().addPPCallbacks(std::make_unique<HeaderVisits>(ci.getSourceManager(), inventory));
+        finder.addMatcher(namedDecl(anyOf(functionDecl(), cxxRecordDecl(isDefinition()), enumDecl(isDefinition()),
+                                         enumConstantDecl())).bind("public"), &inventory);
+        return finder.newASTConsumer();
+    }
+};
+struct PublicFactory : tooling::FrontendActionFactory {
+    PublicInventory &inventory;
+    explicit PublicFactory(PublicInventory &inventory) : inventory(inventory) {}
+    std::unique_ptr<FrontendAction> create() override { return std::make_unique<PublicAction>(inventory); }
+};
 }
 
 int main(int argc, char **argv) try {
-    if (argc != 4) throw Reject("Usage: brick-scan DB_DIRECTORY ABSOLUTE_TU ABSOLUTE_SOURCE_ROOT");
+    const bool public_headers = argc == 5 && std::string_view(argv[1]) == "--public-declarations";
+    if (public_headers) { --argc; ++argv; }
+    if (argc != 4) throw Reject("Usage: brick-scan [--public-declarations] DB_DIRECTORY ABSOLUTE_TU ABSOLUTE_SOURCE_ROOT");
     auto root = fs::canonical(argv[3]), file = fs::canonical(argv[2]);
     auto relative = file.lexically_relative(root);
     if (relative.empty() || *relative.begin() == "..") throw Reject("translation unit is outside the source root");
@@ -462,6 +554,16 @@ int main(int argc, char **argv) try {
     tooling::ClangTool tool(*db, {file.string()});
     tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster("-resource-dir=" MINER_RESOURCE_DIR));
     tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster("-fparse-all-comments"));
+    if (public_headers) {
+        PublicInventory inventory(root);
+        PublicFactory factory(inventory);
+        if (tool.run(&factory) != 0) throw Reject("public-header translation unit could not be parsed");
+        json::Array result;
+        for (auto &entry : inventory.records) result.push_back(std::move(entry.second));
+        llvm::outs() << llvm::formatv("{0}\n", json::Value(json::Object{
+            {"entered",json::Array(inventory.entered)},{"declarations",std::move(result)}}));
+        return 0;
+    }
     Inventory inventory(root);
     Factory factory(inventory);
     if (tool.run(&factory) != 0) throw Reject("translation unit could not be parsed");
