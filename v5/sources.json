@@ -1673,6 +1673,13 @@
     }
   },
   "gap_verifiers": {
+    "desktop-qt-requirements-v2": {
+      "schema": "unllm.desktop-requirement-gap-verifier/2",
+      "checker": {
+        "path": "v5-h4-integrity-full-source-2sTbIbTR/native-build/native/v5-desktop-gap-check",
+        "sha256": "5bb861743f68fd126fa8b5b1ceb4c13a6660fa8c11644f9473e95bd3694e6d2b"
+      }
+    },
     "desktop-qt-requirements": {
       "schema": "unllm.desktop-requirement-gap-verifier/1",
       "checker": {

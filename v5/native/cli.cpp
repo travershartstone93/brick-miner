@@ -7,7 +7,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--discovery-module ID] | --producer-root DIR] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR] [--discovery-module ID] [--steps N] | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
@@ -60,15 +60,16 @@ int main(int argc, char **argv) try {
     gap_batch = fs::canonical(argv[offset + 1]);
     gap_pin = argv[offset + 2];
     offset += 3;
-    if (argc >= offset + 2 && std::string_view(argv[offset]) == "--discovery-module") {
-      discovery_module = argv[offset + 1];
-      check(!discovery_module.empty(), "Expected a registered discovery module ID");
-      offset += 2;
-    }
   }
   if (cmd == "unattended" && gap_batch.empty() && argc >= offset + 2 &&
       std::string_view(argv[offset]) == "--producer-root") {
     producer_root = fs::absolute(argv[offset + 1]).lexically_normal();
+    offset += 2;
+  }
+  if ((!gap_batch.empty() || !producer_root.empty()) && argc >= offset + 2 &&
+      std::string_view(argv[offset]) == "--discovery-module") {
+    discovery_module = argv[offset + 1];
+    check(!discovery_module.empty(), "Expected a registered discovery module ID");
     offset += 2;
   }
   check(argc == offset || argc == offset + 2, "invalid pilot options");
