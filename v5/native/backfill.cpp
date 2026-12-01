@@ -649,7 +649,8 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
 
 J plan_unattended(const J &registry, const Path &package, const std::string &pin,
                   const Path &catalog, const std::string &catalog_pin,
-                  const Path &gap_batch, const std::string &gap_pin, const Path &producer_root) {
+                  const Path &gap_batch, const std::string &gap_pin, const Path &producer_root,
+                  const std::string &discovery_module) {
   check_corpus(package);
   check_corpus(catalog);
   verify(package, pin);
@@ -658,7 +659,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   J chosen = object({{"schema", schema}, {"parent", package.string()}, {"parent_sha256", pin},
                      {"profile", object()}, {"inventory", array()}, {"candidates", object()}});
   if (!gap_batch.empty() || !producer_root.empty()) {
-    auto nomination = producer_root.empty() ? plan_gap_nominations(registry, gap_batch, gap_pin)
+    auto nomination = producer_root.empty() ? plan_gap_nominations(registry, gap_batch, gap_pin, discovery_module)
                                            : plan_producer_gap_nominations(registry, producer_root);
     nomination["schema"] = "unllm.unattended-nomination/1";
     nomination["comparison_package"] = catalog.string();

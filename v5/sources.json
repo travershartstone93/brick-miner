@@ -227,6 +227,21 @@
       "reason": "Resolve the original package and review its dependency, harness and licensing scope before execution."
     },
     {
+      "id": "openssl",
+      "family": "Official Arch packages",
+      "upstream": "https://www.openssl.org",
+      "release": "4.1.0-1",
+      "revision": "sha256:424dd78c9225ffdc45d9862694a1bad83a404b73585cc1a7e6f78e1ef0eadfd4",
+      "method": "signed-local-package",
+      "archive": "/var/cache/pacman/pkg/openssl-4.1.0-1-x86_64.pkg.tar.zst",
+      "sha256": "424dd78c9225ffdc45d9862694a1bad83a404b73585cc1a7e6f78e1ef0eadfd4",
+      "approval": "discovery-only",
+      "rights": {"scope": "discovery", "license": "Apache-2.0", "redistribute": "outside this discovery review"},
+      "license_member": {"path": "usr/share/licenses/openssl/LICENSE.txt", "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"},
+      "metadata_sha256": "312321b2a2c4d5a87bf4c03f5fe563604cd5a5f87d0e21d360973d6a2b730334",
+      "reason": "Bounded static discovery of packaged public C headers. Candidate execution and staging require separate review."
+    },
+    {
       "id": "qtbase",
       "family": "Qt6",
       "upstream": "https://code.qt.io/cgit/qt/qtbase.git/",
@@ -1699,6 +1714,15 @@
     }
   },
   "discovery_modules": {
+    "openssl-public-headers": {
+      "schema": "unllm.declaration-module-registration/1",
+      "source": "openssl",
+      "declaration_scope": "signed-package-headers",
+      "policy": {
+        "path": "v5-openssl-header-discovery-oeZ0oxby/source.json",
+        "sha256": "11feda08c6573f1cf6838ef0c80aa1253d7563ed77bbc3a3307f7281005c9ca3"
+      }
+    },
     "xxhash-public-header": {
       "schema": "unllm.declaration-module-registration/1",
       "source": "xxhash",

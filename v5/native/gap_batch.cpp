@@ -294,7 +294,8 @@ std::vector<Export> checked_producer_exports(const J &registry, const J &input, 
   return rows;
 }
 
-Batch checked_batch(const J &registry, const J &reference, bool pickup) {
+Batch checked_batch(const J &registry, const J &reference, bool pickup,
+                    const std::string &discovery_module = {}) {
   J module_name;
   std::vector<Export> rows;
   if (pickup) {
@@ -306,6 +307,12 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup) {
     for (const auto &entry : input["exports"])
       rows.push_back(verified_export(registry, entry, false));
   }
+  const auto producer_module = module_name;
+  if (!discovery_module.empty()) {
+    check(!pickup && registry["discovery_modules"][producer_module.asString()]["schema"] == module_schema,
+          "Discovery module selection requires a verified producer batch with a registered module");
+    module_name = discovery_module;
+  }
   Batch result{{}, {}, object({{"schema",pickup ? pickup_schema : batch_schema},{"input",reference},
       {"module",module_name},{"submitted",Json::UInt(rows.size())},{"duplicates",0},
       {"exports",array()},{"eligible",0}}), {}, {}};
@@ -313,6 +320,11 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup) {
     return result;
   result.module = registry["discovery_modules"][module_name.asString()];
   check(result.module["schema"] == module_schema, "Unknown discovery-only module");
+  if (!discovery_module.empty()) {
+    check(result.module["declaration_scope"] == "signed-package-headers",
+          "Independent discovery selection requires a signed package header policy");
+    result.summary["producer_module"] = producer_module;
+  }
   result.policy = reference_path(runs, result.module["policy"]);
   const auto policy = pinned_json(runs, result.module["policy"]);
   check(policy["source_id"] == result.module["source"],
@@ -329,8 +341,16 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup) {
           "Public header discovery differs from the registered signed package or member pin");
     result.source = object({{"id",source["id"]},{"approval","discovery-only"}});
   } else {
-    check(!result.module.isMember("declaration_scope"), "Declaration policy lacks its registered public header");
     result.source = discovery_source(registry, result.module["source"]);
+    if (policy.isMember("public_headers")) {
+      check(result.module["declaration_scope"] == "signed-package-headers" &&
+                policy["approval"] == "discovery-only" && result.source["method"] == "signed-local-package" &&
+                policy["package"]["path"] == result.source["archive"] &&
+                policy["package"]["sha256"] == result.source["sha256"] &&
+                policy["signature"]["path"] == result.source["archive"].asString() + ".sig",
+            "Public header package discovery differs from the registered signed package pin");
+    } else
+      check(!result.module.isMember("declaration_scope"), "Declaration policy lacks its registered public headers");
   }
   result.summary["module_sha256"] = compact_hash(result.module);
 
@@ -445,7 +465,7 @@ J header_comparison_coverage(const J &nomination) {
   for (const auto *group : {"pending_families", "empty_searches"})
     for (const auto &search : nomination[group]) {
       const auto &packet = search["packet"], &policy = packet["source"];
-      if (!policy.isMember("public_header"))
+      if (!policy.isMember("public_header") && !policy.isMember("public_headers"))
         continue;
       const Path package = nomination["comparison_package"].asString();
       const auto manifest_bytes = bytes(package / "manifest.json");
@@ -501,10 +521,11 @@ J header_comparison_coverage(const J &nomination) {
 }
 } // namespace
 
-J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin) {
+J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,
+                       const std::string &discovery_module) {
   const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiment_root()));
   return plan_verified_nominations(checked_batch(registry,
-      object({{"path",relative.generic_string()},{"sha256",pin}}), false));
+      object({{"path",relative.generic_string()},{"sha256",pin}}), false, discovery_module));
 }
 
 J plan_producer_gap_nominations(const J &registry, const Path &root) {
@@ -539,7 +560,8 @@ void attach_gap_comparison_coverage(J &nomination) {
 
 void verify_gap_nominations(const J &registry, const J &nomination) {
   const auto &summary = nomination["gap_batch"];
-  auto verified = checked_batch(registry, summary["input"], summary["schema"] == pickup_schema);
+  auto verified = checked_batch(registry, summary["input"], summary["schema"] == pickup_schema,
+      summary.isMember("producer_module") ? summary["module"].asString() : std::string());
   const auto &pending = nomination["pending_families"];
   const auto &empty = nomination["empty_searches"];
   check(pending.isArray() && (empty.isNull() || (empty.isArray() && !empty.empty())) &&

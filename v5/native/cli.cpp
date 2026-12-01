@@ -7,7 +7,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--discovery-module ID] | --producer-root DIR] [--steps N] | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
@@ -50,7 +50,7 @@ int main(int argc, char **argv) try {
   int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : cmd == "unattended" ? 6 : 3;
   std::string profile = "path-parts";
   Path gap_batch, producer_root;
-  std::string gap_pin;
+  std::string gap_pin, discovery_module;
   if (cmd == "backfill" && argc >= offset + 2 &&
       std::string(argv[offset]) == "--profile") {
     profile = argv[offset + 1];
@@ -60,6 +60,11 @@ int main(int argc, char **argv) try {
     gap_batch = fs::canonical(argv[offset + 1]);
     gap_pin = argv[offset + 2];
     offset += 3;
+    if (argc >= offset + 2 && std::string_view(argv[offset]) == "--discovery-module") {
+      discovery_module = argv[offset + 1];
+      check(!discovery_module.empty(), "Expected a registered discovery module ID");
+      offset += 2;
+    }
   }
   if (cmd == "unattended" && gap_batch.empty() && argc >= offset + 2 &&
       std::string_view(argv[offset]) == "--producer-root") {
@@ -87,7 +92,7 @@ int main(int argc, char **argv) try {
     const auto package = fs::canonical(argv[2]);
     const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
         : plan_unattended(registry, package, argv[3], fs::canonical(argv[4]), argv[5],
-                          gap_batch, gap_pin, producer_root);
+                          gap_batch, gap_pin, producer_root, discovery_module);
     work = fresh_run(cmd == "backfill" ? "v5-backfill" : "v5-unattended");
     std::cout << work.string() << std::endl;
     initialize_queue(work, batch);

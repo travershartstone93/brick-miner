@@ -16,6 +16,7 @@ constexpr unsigned result_limit = 20;
 constexpr std::size_t module_byte_limit = 16 * 1024 * 1024;
 struct Module {
   std::map<std::string, std::string> headers;
+  std::set<std::string> nonregular_headers;
   unsigned flat_forwarders = 0, nested_files = 0;
   std::size_t bytes = 0;
 };
@@ -36,13 +37,16 @@ bool safe_member(const Path &path) {
 }
 
 Module unpack_module(const Path &archive_file, const std::string &scope, const Path &dest,
-                     const J &header) {
+                     const J &header, const J &package_headers) {
   std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(), archive_read_free);
   check(bool(reader) && archive_read_support_filter_zstd(reader.get()) == ARCHIVE_OK &&
             archive_read_support_format_tar(reader.get()) == ARCHIVE_OK &&
             archive_read_open_filename(reader.get(), archive_file.c_str(), 65536) == ARCHIVE_OK,
         "Cannot open pinned package as zstd tar");
   const auto prefix = scope + "/";
+  const bool package = !package_headers.isNull();
+  const auto max_members = package ? package_headers["max_headers"].asUInt() : 2048;
+  const auto max_bytes = package ? package_headers["max_bytes"].asUInt() : module_byte_limit;
   std::set<std::string> included;
   Module module;
   archive_entry *entry = nullptr;
@@ -54,11 +58,18 @@ Module unpack_module(const Path &archive_file, const std::string &scope, const P
     if (!name.starts_with(prefix) || archive_entry_filetype(entry) == AE_IFDIR)
       continue;
     const auto relative = name.substr(prefix.size());
-    check(safe_member(relative) && archive_entry_filetype(entry) == AE_IFREG &&
-              !archive_entry_hardlink(entry) && included.insert(relative).second && included.size() <= 2048,
+    const Path member(relative);
+    if (package && member.extension() != ".h")
+      continue;
+    check(safe_member(relative) && included.insert(relative).second && included.size() <= max_members,
           "Unsafe or oversized public module member inventory: " + name);
+    if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry)) {
+      check(package, "Unsafe public module member: " + name);
+      module.nonregular_headers.insert(name);
+      continue;
+    }
     const auto size = archive_entry_size(entry);
-    check(size >= 0 && size <= 1024 * 1024 && module.bytes + size <= module_byte_limit,
+    check(size >= 0 && size <= 1024 * 1024 && module.bytes + size <= max_bytes,
           "Public module exceeds the discovery byte bound");
     std::string content(static_cast<std::size_t>(size), '\0');
     std::size_t offset = 0;
@@ -71,16 +82,34 @@ Module unpack_module(const Path &archive_file, const std::string &scope, const P
       check(header["sha256"] == sha(content), "Public header member pin mismatch: " + name);
     save(dest / relative, content);
     module.bytes += content.size();
-    const Path member(relative);
     if (member.has_parent_path())
       ++module.nested_files;
-    else if (member.extension() == ".h")
+    if (package || (!member.has_parent_path() && member.extension() == ".h"))
       module.headers.emplace(relative, std::move(content));
-    else
+    else if (!member.has_parent_path())
       ++module.flat_forwarders;
   }
   check(status == ARCHIVE_EOF && !module.headers.empty(), "Incomplete or empty public module archive scan");
   return module;
+}
+
+J scan_public_unit(const Path &work, const Path &module, const Path &search,
+                   const Path &scanner, const std::string &includes, bool c_mode) {
+  const auto source = module / (c_mode ? ".public-inventory.c" : ".public-inventory.cpp");
+  check(!fs::exists(source), "Generated inventory input conflicts with package member");
+  save(source, includes);
+  write(work / "compile_commands.json", array({object({
+    {"directory", work.string()}, {"file", source.string()},
+    {"arguments", array({c_mode ? "/usr/bin/clang" : "/usr/bin/clang++",
+       c_mode ? "-std=c17" : "-std=c++20", "-fPIC",
+       "-I", search.string(), "-I", module.string(), "-fsyntax-only", source.string()})}})}));
+  const auto result = execute({"/usr/bin/prlimit", "--as=2147483648", "--cpu=35", "--core=0", "--",
+                              scanner, "--public-declarations", work, source, module},
+      {.environment = {{"LC_ALL","C"},{"CPATH",""},{"CPLUS_INCLUDE_PATH",""}},
+       .wall_ms = 45000, .max_output_bytes = 24 * 1024 * 1024, .own_process_group = true});
+  check(!result.status && !result.timed_out && !result.output_exhausted,
+        "Public declaration scan failed: " + result.err);
+  return parse(result.out);
 }
 
 J scanner_inventory(const Path &work, const Path &module, const Path &scanner, const J &header) {
@@ -89,21 +118,31 @@ J scanner_inventory(const Path &work, const Path &module, const Path &scanner, c
                               : module.filename().string();
   check(fs::is_regular_file(module / include), single ? "Missing packaged declaration entry header: " + include
                                                        : "Package module has no conventional umbrella header: " + include);
-  const auto source = module / (single ? ".public-inventory.c" : ".public-inventory.cpp");
-  check(!fs::exists(source), "Generated inventory input conflicts with package member");
-  save(source, "#include <" + (single ? include : include + "/" + include) + ">\n");
-  write(work / "compile_commands.json", array({object({
-    {"directory", work.string()}, {"file", source.string()},
-    {"arguments", array({single ? "/usr/bin/clang" : "/usr/bin/clang++",
-       single ? "-std=c17" : "-std=c++20", "-fPIC",
-       "-I", module.parent_path().string(), "-I", module.string(), "-fsyntax-only", source.string()})}})}));
-  const auto result = execute({"/usr/bin/prlimit", "--as=2147483648", "--cpu=35", "--core=0", "--",
-                              scanner, "--public-declarations", work, source, module},
-      {.environment = {{"LC_ALL","C"},{"CPATH",""},{"CPLUS_INCLUDE_PATH",""}},
-       .wall_ms = 45000, .max_output_bytes = 24 * 1024 * 1024, .own_process_group = true});
-  check(!result.status && !result.timed_out && !result.output_exhausted,
-        "Public declaration scan failed: " + result.err);
-  return parse(result.out);
+  return scan_public_unit(work, module, module.parent_path(), scanner,
+      "#include <" + (single ? include : include + "/" + include) + ">\n", single);
+}
+
+J package_inventory(const Path &work, const Path &include, const Path &scanner,
+                    const Module &module, unsigned directory_limit) {
+  std::map<Path, std::string> units;
+  for (const auto &[member, content] : module.headers)
+    units[Path(member).parent_path()] += "#include <" + member + ">\n";
+  check(units.size() <= directory_limit, "Public header package exceeds the directory scan bound");
+  auto inventory = object({{"entered",array()},{"declarations",array()},{"directories",array()}});
+  for (const auto &[directory, includes] : units) {
+    const auto root = directory.empty() ? include : include / directory;
+    auto part = scan_public_unit(work, root, include, scanner, includes, true);
+    inventory["directories"].append(directory.empty() ? "." : directory.generic_string());
+    for (const auto &entry : part["entered"])
+      inventory["entered"].append((directory / entry.asString()).generic_string());
+    for (auto &row : part["declarations"]) {
+      row["member"] = (directory / row["member"].asString()).generic_string();
+      for (const auto *name : {"symbol", "signature", "owner", "name"})
+        row[name] = replace(row[name].asString(), include.string() + "/", "<headers>/");
+      inventory["declarations"].append(std::move(row));
+    }
+  }
+  return inventory;
 }
 
 using Terms = std::set<std::string>;
@@ -387,7 +426,9 @@ Request read_request(const Path &policy_path, const std::string &policy_pin,
             task["output"]["port"].isString() && task["output"]["role"].isString(),
         "Unsupported discovery policy or typed task");
   const auto &header = policy["public_header"];
-  check(policy.isMember("public_module") != policy.isMember("public_header"),
+  const auto &package_headers = policy["public_headers"];
+  check(int(policy.isMember("public_module")) + int(policy.isMember("public_header")) +
+            int(policy.isMember("public_headers")) == 1,
         "Expected one public declaration scan entry");
   auto scope = policy["public_module"].asString();
   if (policy.isMember("public_header")) {
@@ -397,6 +438,15 @@ Request read_request(const Path &policy_path, const std::string &policy_pin,
               header["sha256"].isString() && std::regex_match(header["sha256"].asString(), std::regex("[0-9a-f]{64}")),
           "Invalid exact public header pin");
     scope = member.parent_path().generic_string();
+  } else if (policy.isMember("public_headers")) {
+    check(package_headers.isObject() && package_headers.size() == 4 && package_headers["root"] == "usr/include" &&
+              package_headers["max_headers"].isUInt() && package_headers["max_headers"].asUInt() > 0 &&
+              package_headers["max_headers"].asUInt() <= 256 && package_headers["max_directories"].isUInt() &&
+              package_headers["max_directories"].asUInt() > 0 && package_headers["max_directories"].asUInt() <= 8 &&
+              package_headers["max_bytes"].isUInt() && package_headers["max_bytes"].asUInt() > 0 &&
+              package_headers["max_bytes"].asUInt() <= module_byte_limit,
+          "Invalid bounded public header package policy");
+    scope = package_headers["root"].asString();
   } else
     check(safe_member(scope) && scope.starts_with("usr/include/"), "Invalid public module directory");
   const auto source = verified_path(policy["package"]), signature = verified_path(policy["signature"]),
@@ -427,6 +477,16 @@ void verify_declaration_ranking(const Path &policy, const std::string &policy_pi
               coverage["header_sha256"] == object({{header["member"].asString(),header["sha256"]}}) &&
               coverage["entered_headers"].isUInt() && coverage["entered_headers"].asUInt() == 1,
           "Frozen public header discovery differs from the pinned entry");
+  } else if (request.policy.isMember("public_headers")) {
+    const auto &policy = request.policy["public_headers"], &coverage = report["coverage"];
+    const auto &pins = coverage["header_sha256"];
+    const auto &directories = coverage["directories_scanned"];
+    check(coverage["public_headers"] == policy && pins.isObject() && !pins.empty() &&
+              pins.size() <= policy["max_headers"].asUInt() && directories.isArray() && !directories.empty() &&
+              directories.size() <= policy["max_directories"].asUInt() &&
+              coverage["archive_bytes_extracted"].isUInt64() &&
+              coverage["archive_bytes_extracted"].asUInt64() <= policy["max_bytes"].asUInt() &&
+              coverage["skipped_headers"].isArray(), "Frozen package header discovery differs from the pinned policy");
   }
 }
 
@@ -449,8 +509,10 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
   check(scratch.isValid(), "Cannot reserve public-header discovery scratch");
   const Path work = scratch.path().toStdString(), include = work / scope;
   const auto &header = policy["public_header"];
-  const auto module = unpack_module(request.archive, scope, include, header);
-  const auto inventory = scanner_inventory(work, include, request.scanner, header);
+  const auto &package_headers = policy["public_headers"];
+  const auto module = unpack_module(request.archive, scope, include, header, package_headers);
+  const auto inventory = package_headers.isNull() ? scanner_inventory(work, include, request.scanner, header)
+      : package_inventory(work, include, request.scanner, module, package_headers["max_directories"].asUInt());
   const auto seen = strings(inventory["entered"]);
   const auto &declarations = inventory["declarations"];
   check(!seen.empty() && declarations.isArray() && !declarations.empty(), "Empty compiler declaration inventory");
@@ -493,6 +555,21 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
     coverage.removeMember("module_umbrella");
     coverage.removeMember("outside_umbrella");
     coverage["public_header"] = header;
+  } else if (!package_headers.isNull()) {
+    auto skipped = array();
+    for (const auto &name : module.nonregular_headers)
+      skipped.append(object({{"member",name},{"reason","non-regular archive header"}}));
+    for (const auto &[name, content] : module.headers)
+      if (!producing.contains(name))
+        skipped.append(object({{"member",scope + "/" + name},
+          {"reason",entered.contains(name) ? "entered with no indexable declarations" : "not entered by the C17 scanner"}}));
+    report["result_scope"] = "Static packaged C public declarations in the host C17 configuration, one include unit per directory.";
+    report["coverage"] = object({{"scope",scope},{"public_headers",package_headers},
+        {"archive_header_members",Json::UInt(module.headers.size() + module.nonregular_headers.size())},
+        {"eligible_headers",Json::UInt(module.headers.size())},{"entered_headers",Json::UInt(entered.size())},
+        {"headers_with_declarations",Json::UInt(producing.size())},{"directories_scanned",inventory["directories"]},
+        {"archive_bytes_extracted",Json::UInt64(module.bytes)},{"ranked_declaration_inventory",declarations.size()},
+        {"declaration_inventory_sha256",compact_hash(declarations)},{"header_sha256",pins},{"skipped_headers",skipped}});
   }
   return report;
 }
