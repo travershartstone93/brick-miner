@@ -13,8 +13,9 @@ void verify_public_callable_source(const DiscoveryModule &module, const miner::J
 miner::J declaration_sites(const miner::J &source, const miner::J &rows);
 
 miner::J rank_upstream_declarations(const miner::Path &policy, const std::string &policy_pin,
-                                   const miner::Path &demand, const std::string &demand_pin);
+                                   const miner::Path &demand, const std::string &demand_pin,
+                                   const miner::J &measurement = {});
 void verify_declaration_ranking(const miner::Path &policy, const std::string &policy_pin,
                                 const miner::Path &demand, const std::string &demand_pin,
-                                const miner::J &report);
+                                const miner::J &report, const miner::J &measurement = {});
 }

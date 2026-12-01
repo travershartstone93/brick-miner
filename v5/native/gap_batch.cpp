@@ -3,6 +3,7 @@
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "gap_admission.hpp"
+#include "measurement_discovery.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
 #include "retained_import.hpp"
@@ -134,7 +135,7 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
 }
 
 struct Export {
-  J entry, gap, checked, verification, producer_proofs, roles;
+  J entry, gap, checked, verification, producer_proofs, vocabulary;
   std::string evidence_key;
 };
 
@@ -195,7 +196,7 @@ Export verified_export(const J &registry, const J &entry, bool pickup, bool reco
       equivalence.removeMember("job_report_sha256");
     keys.append(equivalence);
   }
-  return {entry, gap, checked, verification, array(), vocabulary["roles"], compact_hash(keys)};
+  return {entry, gap, checked, verification, array(), vocabulary, compact_hash(keys)};
 }
 
 enum class SourceSelection { producer, registered_sources };
@@ -429,10 +430,13 @@ J search_record(const DiscoveryModule &module, const Export &row, const J &packe
       {"stream","demand-driven"},{"scope","verified_catalog_gap"},
       {"registration_sha256",compact_hash(module.registration)},{"packet_sha256",sha(dump(packet))},
       {"export_evidence_sha256",row.evidence_key},{"packet",packet}});
+  if (packet.isMember("measurement_screen"))
+    record["state"] = packet["measurement_screen"]["state"] == "plausible_unit_lead"
+        ? "pending_review" : "measurement_evidence_gap";
   if (row.verification["schema"] == verifier_v2 &&
       (packet["source"].isMember("public_headers") || packet["source"].isMember("public_header"))) {
     const auto &documentation = packet["upstream_documentation"];
-    auto assessment = assess_file_digest_adapters(row.gap["typed_task"], row.roles, ranking["ranked"], documentation);
+    auto assessment = assess_file_digest_adapters(row.gap["typed_task"], row.vocabulary["roles"], ranking["ranked"], documentation);
     if (!assessment.isNull()) {
       assessment["evidence"] = object({{"gap_sha256",row.entry["gap"]["sha256"]},
           {"checked_sha256",row.entry["checked"]["sha256"]},{"checker_sha256",row.verification["checker_sha256"]},
@@ -467,6 +471,9 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
     const auto &gap = row.entry["gap"];
     const auto gap_path = reference_path(experiments, gap);
     const auto gap_pin = gap["sha256"].asString();
+    const auto measurement = verified.summary.isMember("measurement_discovery")
+        ? measurement_request(row.gap["typed_task"],row.vocabulary,
+                              row.entry["origin"]["vocabulary"]["sha256"].asString()) : J();
     bool found_lead = false;
     for (const auto &module : verified.modules) {
       const auto policy_pin = module.registration["policy"]["sha256"].asString();
@@ -476,7 +483,7 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
         auto prior = *cached->second;
         const auto &packet = prior["packet"];
         if (replay == SearchReplay::verify)
-          verify_declaration_ranking(module.policy, policy_pin, gap_path, gap_pin, packet);
+          verify_declaration_ranking(module.policy, policy_pin, gap_path, gap_pin, packet, measurement);
         record = search_record(module, row, packet);
         // For the frozen v1 revalidation, only the export's proof identity changes.
         if (replay == SearchReplay::revalidate_v1)
@@ -485,9 +492,10 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
         searches.erase(cached);
       } else {
         check(replay == SearchReplay::incremental, "Queue has no matching frozen declaration search");
-        record = search_record(module, row, rank_upstream_declarations(module.policy, policy_pin, gap_path, gap_pin));
+        record = search_record(module, row,
+            rank_upstream_declarations(module.policy, policy_pin, gap_path, gap_pin, measurement));
       }
-      if (record["state"] == "no_source_lead")
+      if (record["state"] == "no_source_lead" || record["state"] == "measurement_evidence_gap")
         empty.append(std::move(record));
       else {
         found_lead = true;
@@ -495,7 +503,7 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
       }
     }
     if (!found_lead)
-      disposition["disposition"] = "no_source_lead";
+      disposition["disposition"] = measurement.isNull() ? "no_source_lead" : "measurement_evidence_gap";
   }
   check(searches.empty(), "Frozen queue contains unexpected declaration searches");
   auto nomination = object({{"gap_batch",verified.summary},{"pending_families",pending}});
@@ -725,6 +733,10 @@ Batch checked_frozen_batch(const J &registry, const J &nomination, const J &inpu
   const auto registered = summary.isMember("source_selection");
   auto batch = checked_batch(registry, input, summary["schema"] == pickup_schema, discovery_override(summary),
       registered ? SourceSelection::registered_sources : SourceSelection::producer, recorded_v1);
+  if (summary.isMember("measurement_discovery")) {
+    check(summary["measurement_discovery"] == measurement_screen_schema, "Unknown frozen measured discovery schema");
+    batch.summary["measurement_discovery"] = measurement_screen_schema;
+  }
   if (summary.isMember("desktop_provider_review")) {
     check(registered && summary["schema"] == pickup_schema, "Desktop return requires registered producer pickup");
     attach_desktop_returns(registry, nomination["comparison_package"].asString(),
@@ -748,8 +760,10 @@ J replace_gap_plan(J successor, J fields) {
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,
                        const std::string &discovery_module) {
   const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiment_root()));
-  return plan_verified_nominations(checked_batch(registry,
-      object({{"path",relative.generic_string()},{"sha256",pin}}), false, discovery_module, SourceSelection::producer, false));
+  auto verified = checked_batch(registry, object({{"path",relative.generic_string()},{"sha256",pin}}),
+                                false, discovery_module, SourceSelection::producer, false);
+  verified.summary["measurement_discovery"] = measurement_screen_schema;
+  return plan_verified_nominations(std::move(verified));
 }
 
 J plan_producer_gap_nominations(const J &registry, const Path &root, const std::string &discovery_module,
@@ -757,6 +771,7 @@ J plan_producer_gap_nominations(const J &registry, const Path &root, const std::
   const auto automatic = discovery_module.empty();
   auto batch = checked_batch(registry, discover_producer_reports(root), true, discovery_module,
       automatic ? SourceSelection::registered_sources : SourceSelection::producer, false);
+  batch.summary["measurement_discovery"] = measurement_screen_schema;
   if (automatic) {
     attach_desktop_returns(registry, comparison, comparison_pin, batch);
     select_registered_modules(registry, batch);

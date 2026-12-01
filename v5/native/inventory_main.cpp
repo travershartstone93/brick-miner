@@ -1,6 +1,7 @@
 #include "queue.hpp"
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
+#include "measurement_discovery.hpp"
 #include "migration_assets.hpp"
 #include "migration_reports.hpp"
 #include "numeric_demand.hpp"
@@ -681,8 +682,20 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (action == "--rank-upstream-declarations") {
-    check(argc == 6, "Expected --rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256");
-    std::cout << dump(rank_upstream_declarations(argv[2], argv[3], argv[4], argv[5]));
+    check(argc == 6 || argc == 8,
+          "Expected --rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256 [VOCABULARY SHA256]");
+    J measurement;
+    if (argc == 8) {
+      check(fs::file_size(argv[4]) <= 1024 * 1024 && fs::file_size(argv[6]) <= 1024 * 1024,
+            "Measured API control input exceeds the read bound");
+      const auto demand = bytes(argv[4]), vocabulary = bytes(argv[6]);
+      check(sha(demand) == argv[5] && sha(vocabulary) == argv[7], "Measured API control input pin mismatch");
+      const auto parsed = parse(demand);
+      measurement = measurement_request(parsed["schema"] == "unllm.capability-gap/1" ? parsed["typed_task"] : parsed,
+                                        parse(vocabulary),argv[7]);
+      check(!measurement.isNull(), "Unsupported measured API control task");
+    }
+    std::cout << dump(rank_upstream_declarations(argv[2], argv[3], argv[4], argv[5], measurement));
     return 0;
   }
   if (action == "--discover-digest-family") {
@@ -943,7 +956,7 @@ int main(int argc, char **argv) try {
       "--dispatch-active-inventory PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-digest-family POLICY SHA256, "
-      "--rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256, "
+      "--rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256 [VOCABULARY SHA256], "
       "--prepare-utc-family BATCH SHA256 POLICY SHA256 [PLAN SHA256], "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
