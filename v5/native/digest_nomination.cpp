@@ -1,4 +1,5 @@
 #include "pilot.hpp"
+#include "digest_nomination.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -80,22 +81,29 @@ J package_metadata(const std::string &contents) {
   return result;
 }
 
-J source_evidence(const J &policy, const Path &header) {
+J signed_input_pins(const J &policy) {
   const auto &reference = policy["package_pins"];
   const auto pins = checksum_list(pinned(input_path(reference), reference["sha256"]));
   const auto &locations = policy["package_paths"];
-  check(locations.isObject() && locations.size() == 4 && pins.size() == 4 &&
-            locations["header"] == header.string(), "Unexpected package pin scope");
+  check(locations.isObject() && locations.size() == 4 && pins.size() == 4,
+        "Unexpected package pin scope");
   for (const auto *role : {"archive", "signature", "header", "runtime"}) {
     const Path path = locations[role].asString();
     check(path.is_absolute() && pins.isMember(path.string()) &&
               digest(path) == pins[path.string()].asString(),
           "Pinned package member changed: " + std::string(role));
   }
+  const auto &keyring = policy["keyring"];
+  check(keyring["sha256"] == digest(input_path(keyring)), "Signature keyring pin mismatch");
+  return pins;
+}
+
+J source_evidence(const J &policy, const Path &header) {
+  const auto pins = signed_input_pins(policy);
+  const auto &locations = policy["package_paths"];
   const auto archive = locations["archive"].asString();
   const auto &keyring = policy["keyring"];
   const auto key = input_path(keyring);
-  check(keyring["sha256"] == digest(key), "Signature keyring pin mismatch");
   const auto status = inspect({"/usr/bin/gpgv", "--homedir", key.parent_path(), "--keyring",
       key, "--status-fd", "1", locations["signature"].asString(), archive});
   const auto signer = policy["signer"].asString();
@@ -317,41 +325,49 @@ J inventory_comparison(const Path &catalog, const J &manifest, const J &detached
                  {"structural_query", object({{"inputs", array({from, task["input"]["port"]})}, {"output", to}})},
                  {"scope", "Exact structural joins and lexical identifiers only; no semantic equivalence inferred."}});
 }
-} // namespace
-
-J discover_digest_family(const Path &policy_path, const std::string &pin) {
+J read_policy(const Path &policy_path, const std::string &pin) {
   const auto policy = parse(pinned(policy_path, pin));
   check(policy["schema"] == "unllm.digest-family-discovery-policy/1", "Unknown digest family policy");
   const auto &tools = policy["tool_sha256"];
   for (const auto *path : {"/usr/bin/bsdtar", "/usr/bin/gpgv", "/usr/bin/clang++", "/usr/bin/jq", "/usr/bin/prlimit",
                            "/usr/bin/readelf", "/usr/bin/nettle-hash", "/usr/lib/libnettle.so.9"})
     check(tools[path].isString() && tools[path] == digest(path), "Discovery tool pin mismatch: " + std::string(path));
+  return policy;
+}
 
-  const auto load_reference = [&](const char *key) {
-    const auto &ref = policy[key];
-    return parse(pinned(input_path(ref), ref["sha256"]));
-  };
-  const auto registry = load_reference("registry");
+J read_reference(const J &reference) {
+  return parse(pinned(input_path(reference), reference["sha256"]));
+}
+
+J discovery_source(const J &registry, const J &id) {
   check(registry["schema"] == "unllm.source-registry/1" && registry["jobs"].isArray() &&
             registry["sources"].isArray(),
         "Unknown acquisition authority registry");
   J source;
   for (const auto &row : registry["sources"])
-    if (row["id"] == policy["source_id"]) {
+    if (row["id"] == id) {
       check(source.isNull(), "Duplicate acquisition source");
       source = row;
     }
-  check(source["approval"] == "discovery-only" && source["rights"]["scope"] == "discovery",
+  check(id.isString() && !id.asString().empty() && source["approval"] == "discovery-only" &&
+            source["rights"]["scope"] == "discovery" && !source.isMember("jobs"),
         "Digest discovery requires a discovery-only source entry");
   for (const auto &job : registry["jobs"])
     check(job["source"] != source["id"], "Source queue already has a job; recheck review scope");
+  return source;
+}
+} // namespace
 
+J discover_digest_family(const Path &policy_path, const std::string &pin) {
+  const auto policy = read_policy(policy_path, pin);
+  const auto &tools = policy["tool_sha256"];
+  const auto source = discovery_source(read_reference(policy["registry"]), policy["source_id"]);
   const auto &catalog_pin = policy["live_manifest"];
   const auto catalog_file = input_path(catalog_pin);
   check_corpus(catalog_file);
   const auto catalog = fs::canonical(catalog_file).parent_path();
-  const auto manifest = load_reference("live_manifest");
-  const auto gap = load_reference("demand_gap");
+  const auto manifest = read_reference(catalog_pin);
+  const auto gap = read_reference(policy["demand_gap"]);
   const auto &task = gap["typed_task"];
   const auto identity = object({{"goal_id", gap["goal_id"]}, {"obligation_ids", gap["obligation_ids"]},
                                 {"typed_task", task}});
@@ -428,7 +444,7 @@ J discover_digest_family(const Path &policy_path, const std::string &pin) {
   }
   check(requested_groups.size() == 1 && reviewable.size() == 1,
         "Demand lacks a unique oracle-backed digest parameter");
-  const auto matches = inventory_comparison(catalog, manifest, load_reference("detached_review"),
+  const auto matches = inventory_comparison(catalog, manifest, read_reference(policy["detached_review"]),
                                             task, requested);
   check(matches["live"]["exact_structural_matches"].empty() &&
             matches["detached"]["exact_structural_matches"].empty(),
@@ -463,5 +479,101 @@ J discover_digest_family(const Path &policy_path, const std::string &pin) {
               "Candidate support and exact raw-byte results against independent oracle",
               "Empty, binary and stream-boundary behavior; missing or unreadable input",
               "Ordinary emitter, exact-removal and destination-effect checks"})}})}});
+}
+
+namespace {
+Path registered_policy(const J &entry) {
+  check(entry["schema"] == "unllm.digest-family-registration/1" &&
+            entry["policy"]["path"].isString() && entry["policy"]["sha256"].isString(),
+        "Invalid discovery family registration");
+  return project_file(runs, entry["policy"]["path"].asString());
+}
+
+std::string nomination_id(const J &packet) {
+  return compact_hash(array({packet["source_id"], packet["gap_id"], packet["policy_sha256"],
+                            packet["input_references"]["live_manifest"]["sha256"]}));
+}
+
+void verify_packet_scope(const J &entry, const J &source, const J &packet) {
+  check(packet["schema"] == "unllm.digest-family-preflight/1" &&
+            packet["source_id"] == source["id"] && packet["source_rights"] == source["rights"] &&
+            packet["source_approval"] == source["approval"] && packet["source_upstream"] == source["upstream"] &&
+            packet["policy_sha256"] == entry["policy"]["sha256"] &&
+            packet["input_references"]["live_manifest"]["sha256"] == entry["comparison_manifest_sha256"] &&
+            packet["approval_request"]["status"] == "requires_scoped_approval" &&
+            packet["approval_request"]["acquisition_authorized"] == false &&
+            packet["approval_request"]["queue_jobs_created"].isUInt() &&
+            packet["approval_request"]["queue_jobs_created"].asUInt() == 0 &&
+            packet["approval_request"]["staging_authorized"] == false &&
+            packet["approval_request"]["activation_authorized"] == false,
+        "Pending discovery packet differs from its registered source or scope");
+}
+
+void recheck_inputs(const Path &path, const std::string &pin) {
+  // The frozen receipt records the signature, declarations and oracle results.
+  // On resume we only verify their inputs, without rerunning those tools.
+  const auto policy = read_policy(path, pin);
+  signed_input_pins(policy);
+  for (const auto *name : {"registry", "demand_gap", "detached_review"}) {
+    const auto &ref = policy[name];
+    pinned(input_path(ref), ref["sha256"]);
+  }
+  const auto &manifest = policy["live_manifest"];
+  const auto members = read_reference(manifest)["files"];
+  const std::string raw = "bundle/providers/contracts.json";
+  pinned(project_file(input_path(manifest).parent_path(), raw), members[raw]);
+  const auto &fixture = policy["public_fixture"];
+  const auto sums = input_path(fixture);
+  const auto pins = checksum_list(pinned(sums, fixture["sha256"]));
+  const auto base = sums.parent_path();
+  for (const auto &name : pins.getMemberNames())
+    pinned(project_file(base, name), pins[name]);
+  const auto expected = read_reference(object({{"path", (base / "expected.json").string()},
+                                               {"sha256", pins["expected.json"]}}));
+  for (const auto &name : expected["missing"])
+    check(fs::symlink_status(base / "live" / name.asString()).type() == fs::file_type::not_found,
+          "Digest discovery fixture changed: expected absent live file " + name.asString());
+}
+} // namespace
+
+J plan_discovery_families(const J &registry, const std::string &catalog_pin) {
+  const auto &entries = registry["discovery_families"];
+  check(entries.isNull() || entries.isObject(), "Invalid discovery family registry");
+  auto pending = array();
+  std::set<std::string> ids;
+  for (const auto &family : entries.getMemberNames()) {
+    const auto &entry = entries[family];
+    if (entry["comparison_manifest_sha256"] != catalog_pin)
+      continue;
+    const auto source = discovery_source(registry, entry["source"]);
+    const auto packet = discover_digest_family(registered_policy(entry), entry["policy"]["sha256"].asString());
+    verify_packet_scope(entry, source, packet);
+    const auto id = nomination_id(packet);
+    check(ids.insert(id).second, "Duplicate pending family nomination");
+    pending.append(object({{"id", id}, {"family", family}, {"state", "pending_approval"},
+                           {"stream", "demand-driven"}, {"registration_sha256", compact_hash(entry)},
+                           {"packet_sha256", sha(dump(packet))}, {"packet", packet}}));
+  }
+  return pending;
+}
+
+void verify_pending_families(const J &registry, const J &nomination) {
+  if (!nomination.isMember("pending_families"))
+    return;
+  const auto &pending = nomination["pending_families"];
+  check(pending.isArray() && !pending.empty(), "Invalid pending family inventory");
+  std::set<std::string> ids;
+  for (const auto &record : pending) {
+    const auto &entry = registry["discovery_families"][record["family"].asString()];
+    const auto &packet = record["packet"];
+    check(entry.isObject() && compact_hash(entry) == record["registration_sha256"].asString() &&
+              entry["comparison_manifest_sha256"] == nomination["comparison_manifest_sha256"] &&
+              record["state"] == "pending_approval" && record["stream"] == "demand-driven" &&
+              record["id"] == nomination_id(packet) && ids.insert(record["id"].asString()).second &&
+              record["packet_sha256"] == sha(dump(packet)),
+          "Pending family nomination changed; start a new unattended run");
+    verify_packet_scope(entry, discovery_source(registry, entry["source"]), packet);
+    recheck_inputs(registered_policy(entry), entry["policy"]["sha256"].asString());
+  }
 }
 } // namespace v5

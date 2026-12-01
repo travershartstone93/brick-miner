@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "digest_nomination.hpp"
 #include "migration_assets.hpp"
 #include "migration_reports.hpp"
 #include "numeric_demand.hpp"
@@ -13,9 +14,6 @@
 // Read only unpacked catalog metadata. A discovered occurrence has no authority
 // to activate a provider, including when its descriptive row matches a trial.
 using namespace v5;
-namespace v5 {
-J discover_digest_family(const Path &policy, const std::string &pin);
-}
 namespace {
 using Locations = std::map<Path, std::set<std::string>>;
 const Strings metadata_names = {"catalog.json", "components.json",

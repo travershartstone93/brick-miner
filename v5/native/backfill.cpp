@@ -1,4 +1,5 @@
 #include "bundle.hpp"
+#include "digest_nomination.hpp"
 #include "migration_reports.hpp"
 #include "queue.hpp"
 #include <QByteArray>
@@ -770,6 +771,9 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
                          {"scheduled_bindings", selected_count},
                          {"deferred_bindings", Json::UInt64(nominated.size() - duplicates.size() -
                                                            conflicts.size() - selected_count)}})}});
+  const auto pending = plan_discovery_families(registry, catalog_pin);
+  if (!pending.empty())
+    chosen["nomination"]["pending_families"] = pending;
   return chosen;
 }
 

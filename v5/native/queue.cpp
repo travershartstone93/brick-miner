@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "digest_nomination.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -197,7 +198,20 @@ J registry_config() {
   return r;
 }
 
-J queue_pins(const J &batch) {
+J frozen_batch(Database &db, const Path &work) {
+  const auto file = work / "batch.json";
+  const auto expected = parse(setting(db, "environment"))["batch_sha256"];
+  if (expected.isNull()) {
+    check(!fs::exists(file), "Unexpected acquisition batch");
+    return {};
+  }
+  check(fs::is_regular_file(file) && !fs::is_symlink(file), "Missing or unsafe frozen acquisition batch");
+  const auto batch = load(file);
+  check(expected == sha(dump(batch)), "Frozen acquisition batch changed");
+  return batch;
+}
+
+J queue_pins(const J &batch, const J &registry) {
   auto pins = environment_pins();
   if (!batch.isNull())
     pins["batch_sha256"] = sha(dump(batch));
@@ -214,6 +228,7 @@ J queue_pins(const J &batch) {
       if (files.isMember(name))
         check(digest(catalog / name) == files[name].asString(),
               "Unattended comparison inventory changed: " + std::string(name));
+    verify_pending_families(registry, nomination);
   }
   return pins;
 }
@@ -235,7 +250,7 @@ void initialize_queue(const Path &work, const J &batch) {
   check_corpus(work);
   auto registry = registry_config();
   auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
-  auto pins = queue_pins(batch);
+  auto pins = queue_pins(batch, registry);
   auto identity = sha(dump(pins));
   auto limits = registry["queue_policy"]["limits"];
   check_queue_space(work, limits);
@@ -289,12 +304,12 @@ void advance(const Path &work, unsigned max_steps) {
   check(setting(db, "schema") == "unllm.acquisition-ledger/1",
         "unknown ledger schema");
   check(setting(db, "cancelled") == "0", "queue cancelled");
-  const auto batch = fs::exists(work / "batch.json") ? load(work / "batch.json") : J{};
-  auto pins = queue_pins(batch);
+  const auto batch = frozen_batch(db, work);
+  const auto registry = registry_config();
+  auto pins = queue_pins(batch, registry);
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
-  auto registry = registry_config(),
-       limits = registry["queue_policy"]["limits"];
+  const auto limits = registry["queue_policy"]["limits"];
   auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
   recover(db, work, limits["max_attempts"].asUInt());
   for (unsigned i = 0; i < max_steps; ++i) {
@@ -343,7 +358,7 @@ void advance(const Path &work, unsigned max_steps) {
               "qualification inputs changed before staged publication");
       if (p.status == 0 && !batch.isNull())
         check(load(work / "batch.json") == batch &&
-                  sha(dump(queue_pins(batch))) == setting(db, "config_hash"),
+                  sha(dump(queue_pins(batch, registry))) == setting(db, "config_hash"),
               "batch inputs changed before checkpoint publication");
     } catch (const std::exception &error) {
       failed(db, row, "failed", "worker setup or publication check",
@@ -394,7 +409,9 @@ J queue_status(const Path &work) {
                         {"sources", object()},
                         {"jobs", array()},
                         {"stream_service", object()}});
-  const auto batch = fs::exists(work / "batch.json") ? load(work / "batch.json") : J{};
+  const auto batch = frozen_batch(db, work);
+  if (batch["nomination"].isMember("pending_families"))
+    verify_pending_families(registry_config(), batch["nomination"]);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0;

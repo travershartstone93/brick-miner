@@ -1657,6 +1657,17 @@
       ]
     }
   },
+  "discovery_families": {
+    "qtcore-digest": {
+      "schema": "unllm.digest-family-registration/1",
+      "source": "qtbase",
+      "comparison_manifest_sha256": "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff",
+      "policy": {
+        "path": "v5-digest-family-di6IxYOC/policy.json",
+        "sha256": "d61ac5fb47d42c1cd79ebcf41b044761b05632cee7f9d92e86529d4acfd9a3ff"
+      }
+    }
+  },
   "qualification_batches": {
     "path-parts": {
       "source": "retained-recursive-files",
