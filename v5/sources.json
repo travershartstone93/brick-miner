@@ -1762,6 +1762,14 @@
       "sha256": "42bf0b75b57dee0f3c096394bb9c7c0f625a8273c2d8dbf5e43b5f178f939769"
     }
   },
+  "exploratory_digest_preparation": {
+    "schema": "brick-miner.exploratory-digest-references/1",
+    "reference_inventory": {
+      "path": "v5-digest-family-di6IxYOC/first.json",
+      "sha256": "103cf3700a0077bca1da16b75418d5ae7d6d5c7a30532e41648e6cefdd5494e8"
+    },
+    "max_plans_per_cohort": 2
+  },
   "discovery_modules": {
     "openssl-public-headers": {
       "schema": "unllm.declaration-module-registration/1",

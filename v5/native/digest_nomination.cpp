@@ -1,6 +1,7 @@
 #include "pilot.hpp"
 #include "digest_nomination.hpp"
 #include "declaration_rank.hpp"
+#include "upstream_documentation.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -339,7 +340,180 @@ J read_policy(const Path &policy_path, const std::string &pin) {
 J read_reference(const J &reference) {
   return parse(pinned(input_path(reference), reference["sha256"]));
 }
+
+constexpr auto reference_schema = "brick-miner.exploratory-digest-references/1";
+constexpr auto nettle_program = "/usr/bin/nettle-hash";
+constexpr auto nettle_runtime = "/usr/lib/libnettle.so.9";
+
+J reference_inventory(const J &ref) {
+  check(ref.isObject() && ref.size() == 2 && ref["path"].isString() && ref["sha256"].isString(),
+        "Invalid exploratory digest inventory reference");
+  const auto file = project_file(runs,ref["path"].asString());
+  check(fs::is_regular_file(file) && fs::file_size(file) <= 1024 * 1024,
+        "Invalid exploratory digest inventory file");
+  const auto receipt = parse(pinned(file,ref["sha256"]));
+  const auto &known = receipt["oracle"]["algorithms"], &tools = receipt["input_references"]["tool_sha256"];
+  check(receipt["schema"] == "unllm.digest-family-preflight/1" && known.isObject() &&
+        !known.empty() && known.size() <= 64, "Unknown pinned Nettle reference inventory");
+  for (const auto *tool : {nettle_program,nettle_runtime})
+    check(tools[tool].isString() && tools[tool] == digest(tool), "Nettle reference tool pin mismatch");
+  for (const auto &id : known.getMemberNames()) {
+    const auto &row = known[id];
+    check(row["name"].isString() && normalize(row["name"].asString()) == id &&
+          row["digest_octets"].isUInt() && row["digest_octets"].asUInt() > 0 &&
+          row["digest_octets"].asUInt() <= 128, "Invalid algorithm in pinned Nettle inventory");
+  }
+  return object({{"algorithms",known},{"inventory_sha256",ref["sha256"]},
+      {"tool_sha256",object({{nettle_program,tools[nettle_program]},{nettle_runtime,tools[nettle_runtime]}})}});
+}
+
+J sampled_deprecation(const J &family) {
+  static const std::regex label(R"(^\s*([A-Za-z0-9_]*DEPRECATED[A-Za-z0-9_]*)(?:[ (]|$))");
+  auto citations = array();
+  for (const auto &row : family["samples"]) {
+    const auto line = row["source_line"].asString();
+    std::smatch match;
+    if (std::regex_search(line,match,label))
+      citations.append(object({{"marker",match[1].str()},{"declaration",row}}));
+  }
+  return object({{"status",citations.empty() ? "not_observed_in_sample" : "observed_deprecated"},
+      {"witnesses",citations}});
+}
+
+J assess_digest_family(const J &source, const J &family, const J &algorithms,
+                       const std::map<std::string,std::string> &headers) {
+  auto row = object({{"family_id",family["id"]},{"module",source["module"]},{"source",source["source"]["source_id"]},
+      {"source_sha256",source["source"]["package"]["sha256"]},{"member",family["member"]},{"owner",family["owner"]},
+      {"sample_count",family["samples"].size()},{"deprecation",sampled_deprecation(family)},
+      {"source_permission",source["source"]["approval"]},{"candidate_execution_authorized",false},
+      {"qualification_state","pending_review"}});
+  auto candidates = array();
+  for (const auto &decl : family["samples"])
+    if (one_shot_digest_shape(decl))
+      candidates.append(decl);
+  if (candidates.size() != 1) {
+    row["disposition"] = candidates.empty() ? "no_one_shot_digest_shape_in_sample" : "ambiguous_digest_callables";
+    return row;
+  }
+  const auto &decl = candidates[0];
+  row["declaration"] = decl;
+  row["declaration_sha256"] = compact_hash(decl);
+  const auto &manuals = source["upstream_documentation"]["callables"];
+  const auto manual = std::find_if(manuals.begin(),manuals.end(),[&](const J &doc) {
+    return doc["declaration_sha256"] == row["declaration_sha256"];
+  });
+  if (manual == manuals.end() || (*manual)["state"] != "documented_for_review") {
+    row["disposition"] = "missing_exact_packaged_manual";
+    return row;
+  }
+  const auto &header = headers.at(decl["member"].asString());
+  check(sha(header) == decl["member_sha256"].asString(), "Digest declaration member pin changed");
+  const auto claim = documented_digest_shape(decl,*manual,header);
+  if (claim.isNull()) {
+    row["disposition"] = "missing_bound_algorithm_or_width_evidence";
+    return row;
+  }
+  row["signed_shape"] = claim;
+  const auto id = normalize(claim["documented_algorithm"].asString());
+  const auto &oracle = algorithms[id];
+  row["algorithm_id"] = id;
+  if (oracle.isNull())
+    row["disposition"] = "no_independent_algorithm";
+  else if (oracle["digest_octets"].asUInt() != claim["digest_octets"].asUInt())
+    row["disposition"] = "independent_width_mismatch";
+  else
+    row["disposition"] = "matched";
+  return row;
+}
+
+J reference_vectors(const J &oracle, const J &frozen) {
+  static const std::regex hex("[0-9a-f]+");
+  constexpr unsigned lengths[] = {0,1,7,63,64,65};
+  check(frozen.isNull() || (frozen.isArray() && frozen.size() == std::size(lengths)),
+        "Frozen Nettle case count changed");
+  auto vectors = array();
+  for (const auto length : lengths) {
+    std::string raw;
+    for (unsigned i = 0; i < length; ++i)
+      raw += static_cast<char>(static_cast<unsigned char>((i * 131 + i / 3) & 255u));
+    auto row = object({{"bytes",length},{"input_hex",hexadecimal(raw)},{"input_sha256",sha(raw)}});
+    const auto width = oracle["digest_octets"].asUInt();
+    std::string expected;
+    if (frozen.isNull()) {
+      const auto actual = inspect({nettle_program,"-a",oracle["name"].asString(),"--raw"},raw);
+      check(actual.size() == width, "Nettle reference digest width changed");
+      expected = hexadecimal(actual);
+    } else {
+      expected = frozen[vectors.size()]["expected_hex"].asString();
+      check(expected.size() == 2 * width && std::regex_match(expected,hex), "Invalid frozen Nettle case digest");
+    }
+    row["expected_hex"] = expected;
+    check(frozen.isNull() || dump(row) == dump(frozen[vectors.size()]), "Frozen Nettle case input changed");
+    vectors.append(std::move(row));
+  }
+  return vectors;
+}
 } // namespace
+
+J prepare_exploratory_digest_references(const J &registry, const J &exploration, const J &frozen) {
+  const auto &policy = registry["exploratory_digest_preparation"];
+  const auto &ref = policy["reference_inventory"];
+  const auto limit = policy["max_plans_per_cohort"].asUInt();
+  check(policy.isObject() && policy.size() == 3 && policy["schema"] == reference_schema &&
+        policy["max_plans_per_cohort"].isUInt() && limit > 0 && limit <= 2 &&
+        exploration["cohort"].isObject(), "Invalid exploratory digest reference policy or cohort");
+  const auto inventory = reference_inventory(ref);
+  const auto &algorithms = inventory["algorithms"];
+  const auto evidence_pin = sha(dump(exploration)), policy_pin = compact_hash(policy);
+  check(frozen.isNull() || (frozen["schema"] == reference_schema && frozen["plans"].isArray() &&
+        frozen["plans"].size() <= limit && frozen["exploration_sha256"] == evidence_pin &&
+        frozen["policy_sha256"] == policy_pin), "Frozen digest references crossed their cohort or policy");
+  auto families = array(), plans = array(), counts = object();
+  for (const auto &source : exploration["sources"]) {
+    std::set<std::string> wanted;
+    for (const auto &family : source["families"])
+      for (const auto &sample : family["samples"])
+        if (one_shot_digest_shape(sample))
+          wanted.insert(sample["member"].asString());
+    const auto headers = wanted.empty() ? std::map<std::string,std::string>()
+        : packaged_evidence_members(source["source"]["package"]["path"].asString(),wanted);
+    for (const auto &family : source["families"]) {
+      auto row = assess_digest_family(source,family,algorithms,headers);
+      if (row["disposition"] == "matched" && plans.size() == limit)
+        row["disposition"] = "matched_deferred_batch_limit";
+      if (row["disposition"] == "matched") {
+        const auto id = row["algorithm_id"].asString();
+        const auto &oracle = algorithms[id];
+        const auto cached = frozen.isNull() ? J() : frozen["plans"][plans.size()];
+        check(frozen.isNull() || cached.isObject(), "Missing frozen digest reference plan");
+        if (!cached.isNull()) {
+          check(cached["plan"]["algorithm_id"] == id && dump(cached["plan"]["oracle"]) == dump(oracle),
+                "Frozen digest reference oracle differs from the documented algorithm");
+          check(cached["plan_sha256"] == sha(dump(cached["plan"])) &&
+                cached["plan"]["cases"].isArray(), "Frozen digest reference plan pin changed");
+        }
+        if (frozen.isNull() && plans.empty())
+          check(dump(oracle_catalog()) == dump(algorithms), "Nettle algorithm inventory changed since the reviewed pin");
+        auto plan = object({{"family_id",row["family_id"]},{"declaration_sha256",row["declaration_sha256"]},
+            {"signed_shape_sha256",compact_hash(row["signed_shape"])},{"algorithm_id",id},{"oracle",oracle},
+            {"inventory_sha256",ref["sha256"]},{"case_rule","deterministic raw byte spans/1"},
+            {"scope","One-shot byte span and caller-provided output storage"},
+            {"cases",reference_vectors(oracle,cached["plan"]["cases"])},{"candidate_execution_authorized",false}});
+        plans.append(object({{"plan_sha256",sha(dump(plan))},{"plan",std::move(plan)}}));
+        row["disposition"] = "reference_prepared";
+      }
+      const auto state = row["disposition"].asString();
+      counts[state] = counts.get(state,0u).asUInt() + 1;
+      families.append(std::move(row));
+    }
+  }
+  const auto result = object({{"schema",reference_schema},{"policy_sha256",policy_pin},
+      {"exploration_sha256",evidence_pin},{"policy",policy},{"tool_sha256",inventory["tool_sha256"]},
+      {"families",families},{"plans",plans},{"counts",counts},{"allocated_plans",plans.size()},
+      {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false}});
+  check(frozen.isNull() || dump(result) == dump(frozen), "Frozen digest triage differs from signed evidence or policy");
+  return result;
+}
 
 J discovery_source(const J &registry, const J &id) {
   check(registry["schema"] == "unllm.source-registry/1" && registry["jobs"].isArray() &&

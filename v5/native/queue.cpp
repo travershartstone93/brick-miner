@@ -226,6 +226,9 @@ void verify_discovery(const J &registry, const J &nomination) {
   check(!nomination.isMember("family_preparation") ||
             (nomination["family_preparation"].isObject() && nomination["exploratory"].isObject()),
         "Invalid frozen family preparation evidence");
+  check(!nomination.isMember("digest_reference_preparation") ||
+            (nomination["digest_reference_preparation"].isObject() && nomination["exploratory"].isObject()),
+        "Invalid frozen digest reference evidence");
   if (nomination.isMember("exploratory")) {
     check(nomination["exploratory"].isObject() && !nomination.isMember("gap_batch"),
           "Invalid exploratory evidence for this queue");
@@ -234,6 +237,8 @@ void verify_discovery(const J &registry, const J &nomination) {
                                              pin, nomination["exploratory"]);
     if (nomination.isMember("family_preparation"))
       prepare_registered_utc_family(registry,discovery,pin,nomination["family_preparation"]);
+    if (nomination.isMember("digest_reference_preparation"))
+      prepare_exploratory_digest_references(registry,discovery,nomination["digest_reference_preparation"]);
   }
 }
 

@@ -359,4 +359,78 @@ J packaged_callable_documentation(const Path &archive, const J &archive_pin, con
   return object({{"schema","unllm.packaged-callable-documentation/1"},{"archive_sha256",archive_pin},
                  {"scope","packaged man3 text and conservative claim extraction"},{"callables",records}});
 }
+
+bool one_shot_digest_shape(const J &decl) {
+  static const std::regex name("[A-Za-z_][A-Za-z0-9_]*");
+  static const std::regex signature(
+      R"(unsigned char \*\(const (unsigned char|void) \*, size_t, unsigned char \*\))");
+  return decl["kind"] == "Function" && decl["owner"] == "" &&
+      std::regex_match(decl["symbol"].asString(),name) &&
+      std::regex_match(decl["signature"].asString(),signature);
+}
+
+J documented_digest_shape(const J &decl, const J &manual, const std::string &header) {
+  if (manual["state"] != "documented_for_review" || manual["symbol"] != decl["symbol"] ||
+      manual["declaration_sha256"] != compact_hash(decl))
+    return {};
+  const auto symbol = decl["symbol"].asString(), macro = symbol + "_DIGEST_LENGTH";
+  const auto width = macro_witness(decl,header,macro);
+  if (width.isNull() || width["value"].asUInt() == 0 || width["value"].asUInt() > 128)
+    return {};
+
+  const auto &citations = manual["passages"];
+  const auto &synopsis = citations[manual["scope"]["synopsis"].asString()];
+  const auto signature = synopsis["text"].asString();
+  const std::regex prototype("unsigned char\\s*\\*\\s*" + symbol +
+      "\\(const\\s+(unsigned char|void)\\s*\\*\\s*(\\w+),\\s*(size_t|unsigned long)\\s+(\\w+),"
+      "\\s*unsigned char\\s*\\*\\s*(\\w+)\\);");
+  std::smatch slots;
+  if (!std::regex_search(signature,slots,prototype) ||
+      !decl["signature"].asString().starts_with("unsigned char *(const " + slots[1].str() + " *,"))
+    return {};
+  const auto input = slots[2].str(), length = slots[4].str(), output = slots[5].str();
+  const std::regex description("^(.+?) computes? the (.+?) message digest of the " + length +
+      " bytes at " + input + " and places? it in " + output + " "
+      "\\(which must have space for ([^)]*)\\)\\..*$");
+  const std::regex documented_width("\\b" + macro +
+      R"(\s*(?:==\s*[A-Za-z_][A-Za-z_0-9]*\s*)*==\s*([0-9]{1,4})\s+bytes of output$)");
+  const auto split = [](const std::string &text) {
+    auto list = replace(replace(text,", and ",",")," and ",",");
+    std::istringstream input(list);
+    Strings result;
+    for (std::string part; std::getline(input,part,',');) {
+      const auto first = part.find_first_not_of(" \t");
+      if (first == part.npos)
+        return Strings{};
+      result.push_back(part.substr(first,part.find_last_not_of(" \t") - first + 1));
+    }
+    return result;
+  };
+  static const std::regex algorithm_name("[A-Za-z][A-Za-z0-9_-]*");
+  static const std::regex callable_name(R"([A-Za-z_][A-Za-z0-9_]*\(\))");
+  for (const auto &p : citations) {
+    if (p["section"] != "DESCRIPTION")
+      continue;
+    const auto text = p["text"].asString();
+    std::smatch phrase, octets;
+    if (!std::regex_match(text,phrase,description))
+      continue;
+    const auto bounds = phrase[3].str();
+    if (!std::regex_search(bounds,octets,documented_width) ||
+        std::stoul(octets[1].str()) != width["value"].asUInt())
+      continue;
+    const auto calls = split(phrase[1].str()), algorithms = split(phrase[2].str());
+    if (calls.size() != algorithms.size() ||
+        !std::all_of(calls.begin(),calls.end(),[](const auto &s) { return std::regex_match(s,callable_name); }) ||
+        !std::all_of(algorithms.begin(),algorithms.end(),[](const auto &s) { return std::regex_match(s,algorithm_name); }) ||
+        std::count(calls.begin(),calls.end(),symbol + "()") != 1)
+      continue;
+    const auto pos = std::find(calls.begin(),calls.end(),symbol + "()") - calls.begin();
+    return object({{"documented_algorithm",algorithms[pos]},{"digest_octets",width["value"]},
+        {"page",manual["page"]},{"aliases",manual["aliases"]},{"description",p},{"synopsis",synopsis},
+        {"header_width",width},{"signed_length_type","size_t"},{"manual_length_type",slots[3].str()},
+        {"length_type_spelling_differs",slots[3].str() != "size_t"}});
+  }
+  return {};
+}
 } // namespace v5

@@ -6,4 +6,6 @@ miner::J discover_digest_family(const miner::Path &policy, const std::string &pi
 miner::J discovery_source(const miner::J &registry, const miner::J &id);
 miner::J plan_discovery_families(const miner::J &registry, const std::string &catalog_pin);
 void verify_pending_families(const miner::J &registry, const miner::J &nomination);
+miner::J prepare_exploratory_digest_references(const miner::J &registry, const miner::J &exploration,
+                                               const miner::J &frozen = {});
 }
