@@ -15,6 +15,7 @@ namespace {
 using namespace std::chrono;
 constexpr auto forward_id = "posix_to_civil";
 constexpr auto reverse_id = "civil_to_posix";
+constexpr auto queue_schema = "brick-miner.exploratory-family-preparation/1";
 
 J pinned(const Path &file, const std::string &pin, std::uintmax_t maximum) {
   check(fs::is_regular_file(file) && fs::file_size(file) <= maximum,
@@ -51,9 +52,9 @@ std::optional<FlatCPrototype> named_prototype(const std::string &line, const std
 
 J manual_contract(const J &row, const J &manual, const J &policy, bool forward) {
   const auto symbol = row["symbol"].asString();
-  check(manual["state"] == "documented_for_review" &&
-            manual["declaration_sha256"] == compact_hash(row),
-        "Missing callable-bound UTC manual contract");
+  if (manual["state"] != "documented_for_review")
+    return {};
+  check(manual["declaration_sha256"] == compact_hash(row), "Crossed callable-bound UTC manual contract");
   const auto low = policy["domain"]["first_year"].asString();
   const auto high = policy["domain"]["last_year"].asString();
   const std::regex year_range("\\byears? " + low + " (?:to|and) " + high + "\\b");
@@ -85,9 +86,8 @@ J manual_contract(const J &row, const J &manual, const J &policy, bool forward) 
       }
     }
   }
-  check(!description.isNull(), "Missing documented UTC conversion domain for " + symbol);
-  check(!returns.isNull(), "Missing documented UTC success/failure status for " + symbol);
-  check(bool(synopsis), "Missing callable synopsis for " + symbol);
+  if (description.isNull() || returns.isNull() || !synopsis)
+    return {};
   const auto header = flat_c_prototype(row["signature"].asString());
   const bool conflict = *synopsis != *header;
   return object({{"page",manual["page"]},{"record_sha256",compact_hash(manual)},{"passages",cites},
@@ -101,6 +101,9 @@ J direction(const J &row, const J &manual, const J &policy, bool forward) {
   const auto ast = flat_c_prototype(row["signature"].asString());
   check(header && ast == header && row["kind"] == "Function" && row["owner"] == "",
         "UTC call shape differs from the signed declaration line");
+  const auto documentation = manual_contract(row,manual,policy,forward);
+  if (documentation.isNull())
+    return {};
   const auto input = forward ? "posix_seconds" : "utc_civil_fields";
   const auto output = forward ? "utc_civil_fields" : "posix_seconds";
   const auto operands = forward ? "posix_seconds, &civil_out" : "&civil_in, &posix_out";
@@ -111,7 +114,7 @@ J direction(const J &row, const J &manual, const J &policy, bool forward) {
         {"cpp_invocation","const int status = ::" + symbol + "(" + operands + ");"},
         {"caller_owned_output",forward ? "struct tm civil_out{}" : "int64_t posix_out{}"},
         {"read_output_when",policy["status"]["success"]}})},
-      {"manual",manual_contract(row,manual,policy,forward)}});
+      {"manual",documentation}});
 }
 
 J family_contract(const J &batch, const J &policy) {
@@ -126,6 +129,7 @@ J family_contract(const J &batch, const J &policy) {
       if (family["state"] != "pending_review" || family["qualification"]["authorized"] != false)
         continue;
       J to_civil, to_seconds;
+      bool ambiguous = false;
       auto deferred = array();
       for (const auto &row : family["samples"]) {
         const auto proto = flat_c_prototype(row["signature"].asString());
@@ -134,12 +138,11 @@ J family_contract(const J &batch, const J &policy) {
           continue;
         }
         auto &selected = proto == forward ? to_civil : to_seconds;
-        check(selected.isNull(), "Ambiguous UTC function direction");
+        ambiguous |= !selected.isNull();
         selected = row;
       }
-      if (to_civil.isNull() || to_seconds.isNull())
+      if (ambiguous || to_civil.isNull() || to_seconds.isNull())
         continue;
-      check(match.isNull(), "Multiple exploratory families fit the UTC call shapes");
       const auto manual_for = [&](const J &row) {
         J found;
         for (const auto &manual : manuals)
@@ -149,14 +152,17 @@ J family_contract(const J &batch, const J &policy) {
           }
         return found;
       };
+      const auto decode = direction(to_civil,manual_for(to_civil),policy,true);
+      const auto encode = direction(to_seconds,manual_for(to_seconds),policy,false);
+      if (decode.isNull() || encode.isNull())
+        continue;
+      check(match.isNull(), "Multiple exploratory families satisfy the registered UTC policy");
       match = object({{"family_id",family["id"]},{"module",source["module"]},
           {"archive",source["source"]["package"]},{"registration_sha256",source["registration_sha256"]},
-          {"directions",array({direction(to_civil,manual_for(to_civil),policy,true),
-                              direction(to_seconds,manual_for(to_seconds),policy,false)})},
+          {"directions",array({decode,encode})},
           {"other_callables",deferred}});
     }
   }
-  check(!match.isNull(), "No reviewed bidirectional fixed-width UTC family was found");
   return match;
 }
 
@@ -296,6 +302,39 @@ void check_policy(const J &policy) {
   }
   check(leap.size() == 2, "UTC generation requires both leap and non-leap century anchors");
 }
+
+J utc_plan(const J &family, const J &policy, const std::string &policy_pin,
+           const std::string &catalog_pin, const J &cases) {
+  return object({{"schema","brick-miner.utc-family-qualification-plan/1"},
+      {"policy_sha256",policy_pin},{"catalog_sha256",catalog_pin},{"policy",policy},{"family",family},
+      {"civil_representation",object({{"tm_year","year - 1900"},{"tm_mon","month - 1"},{"tm_mday","day"},
+          {"tm_hour","hour"},{"tm_min","minute"},{"tm_sec","second"}})},
+      {"references",array({"C++20 Gregorian calendar", "Pinned GNU date in UTC"})},
+      {"cases",cases},{"candidate_executions",0},{"qualification_authorized",false},
+      {"staging_authorized",false},{"release_authorized",false}});
+}
+
+void check_cached_cases(const J &cases, const J &policy) {
+  const auto &forward = cases[forward_id], &reverse = cases[reverse_id], &diagnostics = cases["diagnostics"];
+  const auto count = forward.size() + reverse.size() + diagnostics.size();
+  const auto &budget = policy["budget"];
+  check(cases.isObject() && cases.size() == 4 && forward.isArray() && reverse.isArray() &&
+            diagnostics.isArray() && !forward.empty() && forward.size() == reverse.size() &&
+            count <= budget["max_cases"].asUInt() && count <= budget["max_reference_processes"].asUInt() &&
+            cases["reference_processes"].isUInt() && cases["reference_processes"].asUInt() == count,
+        "Frozen UTC cases differ from their reference budget");
+  for (Json::ArrayIndex index = 0; index < forward.size(); ++index) {
+    const auto &decode = forward[index], &encode = reverse[index];
+    check(decode["input"].isInt64() && decode["expected_output"].isObject() &&
+              decode["input"] == encode["expected_output"] && decode["expected_output"] == encode["input"] &&
+              decode["axes"] == encode["axes"] && decode["expected_status"] == policy["status"]["success"] &&
+              encode["expected_status"] == policy["status"]["success"],
+          "Frozen UTC case pair crosses its directions");
+  }
+  for (const auto &row : diagnostics)
+    check(row.isMember("candidate_expected_status") && row["candidate_expected_status"].isNull(),
+          "Frozen diagnostic gained an unsupported candidate expectation");
+}
 } // namespace
 
 J prepare_utc_family(const Path &batch_path, const std::string &batch_pin,
@@ -313,16 +352,63 @@ J prepare_utc_family(const Path &batch_path, const std::string &batch_pin,
   const auto checked = exploratory_batch(load(v5_root() / "sources.json"),
       nomination["comparison_package"].asString(), catalog_pin, exploration);
   const auto family = family_contract(checked,policy);
+  check(!family.isNull(), "No documented bidirectional fixed-width UTC family was found");
   const auto prior = prior_plan.empty() ? J() : pinned(prior_plan,prior_pin,1024 * 1024);
   check(prior_plan.empty() || dump(prior["family"]) == dump(family), "Crossed UTC family or conversion direction");
-  auto plan = object({{"schema","brick-miner.utc-family-qualification-plan/1"},{"batch_sha256",batch_pin},
-      {"policy_sha256",policy_pin},{"catalog_sha256",catalog_pin},{"policy",policy},{"family",family},
-      {"civil_representation",object({{"tm_year","year - 1900"},{"tm_mon","month - 1"},{"tm_mday","day"},
-          {"tm_hour","hour"},{"tm_min","minute"},{"tm_sec","second"}})},
-      {"references",array({"C++20 Gregorian calendar", "Pinned GNU date in UTC"})},
-      {"cases",generate_cases(policy)},{"candidate_executions",0},{"qualification_authorized",false},
-      {"staging_authorized",false},{"release_authorized",false}});
+  auto plan = utc_plan(family,policy,policy_pin,catalog_pin,generate_cases(policy));
+  plan["batch_sha256"] = batch_pin;
   check(prior_plan.empty() || dump(prior) == dump(plan), "UTC plan differs from deterministic reference checks");
   return plan;
+}
+
+J prepare_registered_utc_family(const J &registry, const J &exploration,
+                                const std::string &catalog_pin, const J &frozen) {
+  const auto &entry = registry["exploratory_family_preparation"];
+  const auto &ref = entry["policy"];
+  check(entry.isObject() && entry.size() == 2 && entry["schema"] == queue_schema &&
+            ref.isObject() && ref.size() == 2 && ref["path"].isString() && ref["sha256"].isString(),
+        "Invalid exploratory family preparation registration");
+  const auto policy_pin = ref["sha256"].asString();
+  const auto policy = pinned(project_file(v5_root(),ref["path"].asString()),policy_pin,32 * 1024);
+  check_policy(policy);
+
+  const auto discovery_pin = sha(dump(exploration)), registration_pin = compact_hash(entry);
+  const auto family = family_contract(exploration,policy);
+  auto prepared = array(), pending = array();
+  for (const auto &source : exploration["sources"])
+    for (const auto &candidate : source["families"])
+      if (candidate["state"] == "pending_review" && candidate["id"] != family["family_id"])
+        pending.append(candidate["id"]);
+  if (!frozen.isNull())
+    check(frozen["schema"] == queue_schema && frozen["registration_sha256"] == registration_pin &&
+              frozen["exploration_sha256"] == discovery_pin && frozen["prepared"].isArray() &&
+              frozen["prepared"].size() == (family.isNull() ? 0u : 1u),
+          "Frozen family preparation differs from registered discovery evidence");
+  if (!family.isNull()) {
+    J cases;
+    if (frozen.isNull()) {
+      cases = generate_cases(policy);
+    } else {
+      const auto &cached = frozen["prepared"][0];
+      const auto &plan = cached["plan"];
+      check(plan.isObject() && cached["plan_sha256"] == sha(dump(plan)),
+            "Frozen UTC plan pin mismatch");
+      check(dump(plan["family"]) == dump(family), "Crossed UTC family or conversion direction");
+      check(digest(policy["reference"]["path"].asString()) == policy["reference"]["sha256"].asString(),
+            "Independent GNU date pin changed since UTC preparation");
+      check_cached_cases(plan["cases"],policy);
+      cases = plan["cases"];
+    }
+    auto plan = utc_plan(family,policy,policy_pin,catalog_pin,cases);
+    plan["exploration_sha256"] = discovery_pin;
+    prepared.append(object({{"state","prepared_for_review"},{"family_id",family["family_id"]},
+        {"plan_sha256",sha(dump(plan))},{"plan",plan},
+        {"reference_agreement","C++20 and pinned GNU date agreed during preparation"},
+        {"runtime_abi","unverified"},{"source_permission","discovery-only"}}));
+  }
+  const auto result = object({{"schema",queue_schema},{"registration_sha256",registration_pin},
+      {"exploration_sha256",discovery_pin},{"policy",ref},{"prepared",prepared},{"unmatched_pending",pending}});
+  check(frozen.isNull() || dump(frozen) == dump(result), "Frozen family preparation differs from its plan or policy");
+  return result;
 }
 } // namespace v5

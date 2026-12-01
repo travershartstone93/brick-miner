@@ -4,6 +4,7 @@
 #include "gap_batch.hpp"
 #include "migration_reports.hpp"
 #include "queue.hpp"
+#include "utc_family.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
 #include <algorithm>
@@ -790,7 +791,10 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   const auto pending = plan_discovery_families(registry, catalog_pin);
   if (!pending.empty())
     chosen["nomination"]["pending_families"] = pending;
-  chosen["nomination"]["exploratory"] = exploratory_batch(registry,catalog,catalog_pin);
+  auto &nomination = chosen["nomination"];
+  nomination["exploratory"] = exploratory_batch(registry,catalog,catalog_pin);
+  if (registry.isMember("exploratory_family_preparation"))
+    nomination["family_preparation"] = prepare_registered_utc_family(registry,nomination["exploratory"],catalog_pin);
   return chosen;
 }
 

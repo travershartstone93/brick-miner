@@ -1755,6 +1755,13 @@
     "max_modules": 3,
     "max_searches": 24
   },
+  "exploratory_family_preparation": {
+    "schema": "brick-miner.exploratory-family-preparation/1",
+    "policy": {
+      "path": "fixtures/utc-family-policy.json",
+      "sha256": "42bf0b75b57dee0f3c096394bb9c7c0f625a8273c2d8dbf5e43b5f178f939769"
+    }
+  },
   "discovery_modules": {
     "openssl-public-headers": {
       "schema": "unllm.declaration-module-registration/1",

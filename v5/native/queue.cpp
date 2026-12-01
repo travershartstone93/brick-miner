@@ -2,6 +2,7 @@
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
 #include "gap_batch.hpp"
+#include "utc_family.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -219,11 +220,17 @@ void verify_discovery(const J &registry, const J &nomination) {
     verify_gap_nominations(registry, nomination);
   else
     verify_pending_families(registry, nomination);
+  check(!nomination.isMember("family_preparation") ||
+            (nomination["family_preparation"].isObject() && nomination["exploratory"].isObject()),
+        "Invalid frozen family preparation evidence");
   if (nomination.isMember("exploratory")) {
     check(nomination["exploratory"].isObject() && !nomination.isMember("gap_batch"),
           "Invalid exploratory evidence for this queue");
-    exploratory_batch(registry, nomination["comparison_package"].asString(),
-                      nomination["comparison_manifest_sha256"].asString(), nomination["exploratory"]);
+    const auto pin = nomination["comparison_manifest_sha256"].asString();
+    const auto discovery = exploratory_batch(registry, nomination["comparison_package"].asString(),
+                                             pin, nomination["exploratory"]);
+    if (nomination.isMember("family_preparation"))
+      prepare_registered_utc_family(registry,discovery,pin,nomination["family_preparation"]);
   }
 }
 
