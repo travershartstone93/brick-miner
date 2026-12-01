@@ -2,6 +2,7 @@
 #include "declaration_rank.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "registered_source_pass.hpp"
 #include "upstream_documentation.hpp"
 #include <algorithm>
 #include <cctype>
@@ -742,6 +743,9 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
     if (frozen.isNull() || frozen.isMember("grant_review"))
       result["grant_review"] = grant_review(registry,inventory,catalog / "bundle",reports,matched_grants,number,
           qualification,frozen.isNull() || frozen["grant_review"].isMember("operation_eligibility"));
+    if (number == 1 && (frozen.isNull() || frozen.isMember("registered_source_pass")))
+      result["registered_source_pass"] = inspect_unscouted_sources(registry,catalog,inventory.comparison,
+          result["grant_review"],frozen["registered_source_pass"]);
   }
   check(eligible <= 1, "Exploratory replay exceeds the one-operation pilot budget");
   check(frozen.isNull() || dump(frozen) == dump(result), "Frozen exploratory nomination differs from reviewed evidence");
