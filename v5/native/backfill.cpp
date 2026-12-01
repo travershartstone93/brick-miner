@@ -1,5 +1,6 @@
 #include "bundle.hpp"
 #include "digest_nomination.hpp"
+#include "gap_batch.hpp"
 #include "migration_reports.hpp"
 #include "queue.hpp"
 #include <QByteArray>
@@ -647,12 +648,24 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
 }
 
 J plan_unattended(const J &registry, const Path &package, const std::string &pin,
-                  const Path &catalog, const std::string &catalog_pin) {
+                  const Path &catalog, const std::string &catalog_pin,
+                  const Path &gap_batch, const std::string &gap_pin) {
   check_corpus(package);
   check_corpus(catalog);
   verify(package, pin);
   if (catalog != package || catalog_pin != pin)
     verify(catalog, catalog_pin);
+  J chosen = object({{"schema", schema}, {"parent", package.string()}, {"parent_sha256", pin},
+                     {"profile", object()}, {"inventory", array()}, {"candidates", object()}});
+  if (!gap_batch.empty()) {
+    auto nomination = plan_gap_nominations(registry, gap_batch, gap_pin);
+    nomination["schema"] = "unllm.unattended-nomination/1";
+    nomination["comparison_package"] = catalog.string();
+    nomination["comparison_manifest_sha256"] = catalog_pin;
+    nomination["selection_policy"] = "Static nomination of checked catalog-review exports against their original catalogs.";
+    chosen["nomination"] = std::move(nomination);
+    return chosen;
+  }
   const auto bundle = catalog / "bundle";
   const auto rows = load(bundle / "providers/contracts.json")["providers"];
   std::map<std::string, J> catalog_rows;
@@ -689,8 +702,6 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
     }
   }
 
-  J chosen = object({{"schema", schema}, {"parent", package.string()}, {"parent_sha256", pin},
-                     {"profile", object()}, {"inventory", array()}, {"candidates", object()}});
   auto scans = object();
   std::set<std::string> discovered, nominated, duplicates, conflicts;
   std::string selected;

@@ -3,6 +3,7 @@
 
 namespace v5 {
 miner::J discover_digest_family(const miner::Path &policy, const std::string &pin);
+miner::J discovery_source(const miner::J &registry, const miner::J &id);
 miner::J plan_discovery_families(const miner::J &registry, const std::string &catalog_pin);
 void verify_pending_families(const miner::J &registry, const miner::J &nomination);
 }

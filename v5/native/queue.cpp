@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "digest_nomination.hpp"
+#include "gap_batch.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -211,6 +212,13 @@ J frozen_batch(Database &db, const Path &work) {
   return batch;
 }
 
+void verify_discovery(const J &registry, const J &nomination) {
+  if (nomination.isMember("gap_batch"))
+    verify_gap_nominations(registry, nomination);
+  else
+    verify_pending_families(registry, nomination);
+}
+
 J queue_pins(const J &batch, const J &registry) {
   auto pins = environment_pins();
   if (!batch.isNull())
@@ -228,7 +236,7 @@ J queue_pins(const J &batch, const J &registry) {
       if (files.isMember(name))
         check(digest(catalog / name) == files[name].asString(),
               "Unattended comparison inventory changed: " + std::string(name));
-    verify_pending_families(registry, nomination);
+    verify_discovery(registry, nomination);
   }
   return pins;
 }
@@ -410,8 +418,8 @@ J queue_status(const Path &work) {
                         {"jobs", array()},
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
-  if (batch["nomination"].isMember("pending_families"))
-    verify_pending_families(registry_config(), batch["nomination"]);
+  if (batch["nomination"].isMember("pending_families") || batch["nomination"].isMember("gap_batch"))
+    verify_discovery(registry_config(), batch["nomination"]);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0;

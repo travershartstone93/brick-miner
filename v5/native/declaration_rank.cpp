@@ -1,5 +1,6 @@
 #include "database.hpp"
 #include "declaration_rank.hpp"
+#include "gap_admission.hpp"
 #include "pilot.hpp"
 #include <QTemporaryDir>
 #include <archive.h>
@@ -220,10 +221,7 @@ J direction_evidence(const J &row, const Terms &name_hits, const std::string &re
 J task_from(const J &input) {
   if (input["schema"] != "unllm.capability-gap/1")
     return input;
-  check(input["mining_authorized"] == false && input["gap_id"] ==
-            compact_hash(object({{"goal_id", input["goal_id"]}, {"obligation_ids", input["obligation_ids"]},
-                                 {"typed_task", input["typed_task"]}})),
-        "Gap identity or discovery authority differs");
+  admitted_gap_task(input);
   return input["typed_task"];
 }
 

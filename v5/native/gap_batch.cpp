@@ -1,0 +1,177 @@
+#include "gap_batch.hpp"
+#include "declaration_rank.hpp"
+#include "digest_nomination.hpp"
+#include "gap_admission.hpp"
+#include "pilot.hpp"
+
+namespace v5 {
+namespace {
+Path experiment_root() { return volume / "unllm/experiments"; }
+constexpr auto batch_schema = "unllm.verified-gap-batch/1";
+constexpr auto module_schema = "unllm.declaration-module-registration/1";
+
+Path reference_path(const Path &base, const J &reference) {
+  check(reference.isObject() && reference.size() == 2 &&
+            reference["path"].isString() && reference["sha256"].isString(),
+        "Invalid pinned gap-batch reference");
+  const auto path = project_file(base, reference["path"].asString());
+  check(fs::is_regular_file(path) && fs::file_size(path) <= 1024 * 1024,
+        "Invalid gap-batch evidence file");
+  return path;
+}
+
+J pinned_json(const Path &base, const J &reference) {
+  const auto raw = bytes(reference_path(base, reference));
+  check(reference["sha256"] == sha(raw),
+        "Gap-batch evidence pin mismatch: " + reference["path"].asString());
+  return parse(raw);
+}
+
+struct Export {
+  J entry, gap, checked;
+  std::string evidence_key;
+};
+
+Export verified_export(const J &entry) {
+  check(entry.isObject() && entry.size() == 4 &&
+            entry["origin"].isObject() && entry["origin"].size() == 2,
+        "Invalid verified gap export references");
+  const auto &origin = entry["origin"];
+  const auto experiments = experiment_root();
+  const auto manifest = pinned_json(experiments, origin["manifest"]);
+  const auto vocabulary = pinned_json(experiments, origin["vocabulary"]);
+  const auto gap = pinned_json(experiments, entry["gap"]);
+  const auto decision = pinned_json(experiments, entry["decision"]);
+  const auto checked = pinned_json(experiments, entry["checked"]);
+  const auto task = admitted_gap_task(gap);
+  const auto &catalog = origin["manifest"]["sha256"];
+  check(manifest["schema"] == "unllm.staged-acquisition/1" &&
+            gap["catalog_sha256"] == catalog && decision["package"] == catalog &&
+            manifest["files"]["semantic-vocabulary.json"] == origin["vocabulary"]["sha256"] &&
+            vocabulary["roles"].isObject(),
+        "Crossed gap catalog evidence");
+  const auto &diagnosis = gap["diagnosis"];
+  check(decision["task_sha256"] == compact_hash(task) &&
+            decision["search_complete"] == diagnosis["complete_within_scope"] &&
+            decision["considered"] == diagnosis["candidates"] &&
+            decision["unrecognized"] == diagnosis["unrecognized"] && decision["eligible"].isArray() &&
+            checked["gap_id"] == gap["gap_id"] && checked["goal_id"] == gap["goal_id"] &&
+            checked["obligation_ids"] == gap["obligation_ids"] && checked["diagnosis"] == diagnosis &&
+            checked["application_delivered"] == false && checked["first_failed_stage"].isString() &&
+            checked["observed_status"].isString(),
+        "Gap export differs from its checked decision");
+  if (diagnosis["route"] == "catalog_review") {
+    check(diagnosis["complete_within_scope"] == true && diagnosis["unrecognized"].empty() &&
+              decision["eligible"].empty() && decision["status"] == diagnosis["kind"] &&
+              checked["first_failed_stage"] == "qualified_provider_lookup" &&
+              checked["observed_status"] == "construction_failure",
+          "Catalog-review export lacks a checked complete miss");
+    for (const auto *side : {"input", "output"})
+      if (task[side].isMember("role"))
+        check(vocabulary["roles"].isMember(task[side]["role"].asString()),
+              "Catalog-review role is absent from the originating vocabulary");
+  } else if (diagnosis["route"] == "intake")
+    check(checked["first_failed_stage"] == "intake" && decision["status"] == diagnosis["kind"] &&
+              decision["eligible"].empty(), "Intake export differs from its checked refusal");
+
+  return {entry, gap, checked, compact_hash(array({entry["gap"]["sha256"], entry["checked"]["sha256"],
+      entry["decision"]["sha256"], catalog, origin["vocabulary"]["sha256"]}))};
+}
+
+struct Batch {
+  J module, source, summary;
+  Path policy;
+  std::vector<Export> exports;
+};
+
+Batch checked_batch(const J &registry, const J &reference) {
+  const auto input = pinned_json(experiment_root(), reference);
+  check(input.isObject() && input.size() == 3 && input["schema"] == batch_schema &&
+            input["module"].isString() && input["exports"].isArray() && !input["exports"].empty() &&
+            input["exports"].size() <= 32, "Invalid verified gap batch");
+  const auto module = registry["discovery_modules"][input["module"].asString()];
+  check(module["schema"] == module_schema, "Unknown discovery-only module");
+  const auto source = discovery_source(registry, module["source"]);
+  const auto policy_path = reference_path(runs, module["policy"]);
+  check(pinned_json(runs, module["policy"])["source_id"] == source["id"],
+        "Gap-batch policy differs from its registered source");
+
+  std::map<std::pair<std::string, std::string>, Export> unique;
+  unsigned duplicates = 0;
+  for (const auto &entry : input["exports"]) {
+    auto row = verified_export(entry);
+    const auto key = std::make_pair(row.gap["gap_id"].asString(), row.gap["catalog_sha256"].asString());
+    const auto found = unique.find(key);
+    if (found == unique.end()) {
+      unique.emplace(key, std::move(row));
+    } else {
+      check(found->second.evidence_key == row.evidence_key, "Conflicting exports for the same gap and catalog");
+      ++duplicates;
+    }
+  }
+  Batch result{module, source, object({{"schema",batch_schema},{"input",reference},
+      {"module",input["module"]},{"module_sha256",compact_hash(module)},
+      {"submitted",input["exports"].size()},{"duplicates",duplicates},{"exports",array()}}), policy_path, {}};
+  unsigned eligible = 0;
+  for (auto &[key, row] : unique) {
+    const auto &route = row.gap["diagnosis"]["route"];
+    const bool allow = route == "catalog_review";
+    eligible += allow;
+    result.summary["exports"].append(object({{"gap_id",key.first},{"catalog_sha256",key.second},
+        {"route",route},{"disposition",allow ? "pending_shortlist" : "returned_to_" + route.asString()},
+        {"evidence",row.entry},{"evidence_sha256",row.evidence_key},{"checked",row.checked}}));
+    if (allow)
+      result.exports.push_back(std::move(row));
+  }
+  result.summary["eligible"] = eligible;
+  return result;
+}
+
+J pending_record(const Batch &batch, const Export &row, const J &packet) {
+  const auto &policy = batch.module["policy"];
+  check(packet["schema"] == "unllm.upstream-declaration-ranking/2" &&
+            packet["source"]["source_id"] == batch.source["id"] &&
+            packet["source"]["approval"] == batch.source["approval"] &&
+            packet["policy_sha256"] == policy["sha256"] &&
+            packet["demand_sha256"] == row.entry["gap"]["sha256"] &&
+            packet["gap_id"] == row.gap["gap_id"] && packet["catalog_sha256"] == row.gap["catalog_sha256"] &&
+            packet["qualification_authorized"] == false && packet["staging_authorized"] == false,
+        "Ranked shortlist differs from its verified gap export");
+  const auto id = compact_hash(array({row.gap["gap_id"],row.gap["catalog_sha256"],
+                                      batch.source["id"],policy["sha256"]}));
+  return object({{"id",id},{"family",batch.summary["module"]},{"state","pending_approval"},
+      {"stream","demand-driven"},{"scope","verified_catalog_gap"},
+      {"registration_sha256",batch.summary["module_sha256"]},{"packet_sha256",sha(dump(packet))},
+      {"export_evidence_sha256",row.evidence_key},{"packet",packet}});
+}
+} // namespace
+
+J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin) {
+  const auto experiments = experiment_root();
+  const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiments));
+  const auto verified = checked_batch(registry, object({{"path",relative.generic_string()},{"sha256",pin}}));
+  auto pending = array();
+  for (const auto &row : verified.exports) {
+    const auto &gap = row.entry["gap"];
+    const auto packet = rank_upstream_declarations(verified.policy, verified.module["policy"]["sha256"].asString(),
+        reference_path(experiments, gap), gap["sha256"].asString());
+    pending.append(pending_record(verified, row, packet));
+  }
+  return object({{"gap_batch",verified.summary},{"pending_families",pending}});
+}
+
+void verify_gap_nominations(const J &registry, const J &nomination) {
+  const auto verified = checked_batch(registry, nomination["gap_batch"]["input"]);
+  const auto &pending = nomination["pending_families"];
+  check(dump(nomination["gap_batch"]) == dump(verified.summary) && pending.isArray() &&
+            pending.size() == verified.exports.size(), "Frozen gap batch differs from verified exports");
+  for (Json::ArrayIndex i = 0; i < pending.size(); ++i) {
+    const auto &row = verified.exports[i];
+    const auto &gap = row.entry["gap"];
+    const auto &packet = pending[i]["packet"];
+    check(pending[i] == pending_record(verified, row, packet), "Frozen gap nomination evidence changed");
+    verify_declaration_ranking(verified.policy, verified.module["policy"]["sha256"].asString(),
+        reference_path(experiment_root(), gap), gap["sha256"].asString(), packet);
+  }
+}
+} // namespace v5

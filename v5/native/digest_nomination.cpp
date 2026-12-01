@@ -339,6 +339,7 @@ J read_policy(const Path &policy_path, const std::string &pin) {
 J read_reference(const J &reference) {
   return parse(pinned(input_path(reference), reference["sha256"]));
 }
+} // namespace
 
 J discovery_source(const J &registry, const J &id) {
   check(registry["schema"] == "unllm.source-registry/1" && registry["jobs"].isArray() &&
@@ -357,7 +358,6 @@ J discovery_source(const J &registry, const J &id) {
     check(job["source"] != source["id"], "Source queue already has a job; recheck review scope");
   return source;
 }
-} // namespace
 
 J discover_digest_family(const Path &policy_path, const std::string &pin) {
   const auto policy = read_policy(policy_path, pin);

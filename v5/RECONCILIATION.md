@@ -3099,3 +3099,11 @@ The queue now derives its live F3 shortlist from the signed QtCore module policy
 F3 retained `QCryptographicHash::Sha256` at rank 1. In a private overlay, two reversed Base64 byte tasks ranked `toBase64` and `fromBase64` first, at literal positions 432 and 213. Fresh and resumed output matched in both queues. A stale demand and a modified declaration witness each refused. The three nominations stayed pending with zero attempts and zero growth. [Rank comparison](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-directional-shortlist-VL0CITT0/rank-comparison.tsv) · [Queue receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-directional-shortlist-VL0CITT0/receipt.json)
 
 Main owns read-only desktop consumption. The shortlist provides source leads for review. Qt execution and release require their existing approval gates.
+
+### V5 §3.2 verified gap batch intake
+
+`v5-miner unattended PACKAGE SHA256 CATALOG SHA256 --gap-batch FILE SHA256` accepts checked gap, decision and origin references under one discovery-only module registration. The batch uses the shared §3.2 identity validator, checks the decision and vocabulary against the original catalog, and groups identical exports by gap ID and catalog. The registry carries source policy only. [Replay and envelope](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-batch-77ucCYBo/REPLAY.md)
+
+The shared F3 ID returned to intake on live `1822836c` and yielded one pending shortlist on isolated `5a22465d`. Resumes matched fresh status. A repeated trial export kept the same shortlist, crossed origin and decision references were refused, and a stale checked receipt failed readback. The queue ran zero Qt attempts and produced zero qualified or staged capabilities. Historical directional queue status read back unchanged using its archived registry. [Trial receipt](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-gap-batch-77ucCYBo/receipt.json)
+
+Main owns the desktop export handoff. Qualification and release still require their own approval.
