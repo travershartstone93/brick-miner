@@ -11,6 +11,29 @@ std::string trim_type(const std::string &text) {
   const auto first = text.find_first_not_of(" \t");
   return first == text.npos ? std::string() : text.substr(first, text.find_last_not_of(" \t") - first + 1);
 }
+} // namespace
+
+std::optional<FlatCPrototype> flat_c_prototype(const std::string &signature) {
+  const auto opening = signature.find('(');
+  if (opening == signature.npos || !signature.ends_with(')'))
+    return {};
+  const auto returned = trim_type(signature.substr(0, opening));
+  const auto arguments = trim_type(signature.substr(opening + 1, signature.size() - opening - 2));
+  if (returned.empty() || arguments.empty() || arguments.find_first_of("()[]") != arguments.npos)
+    return {};
+  Strings parameters;
+  if (arguments != "void") {
+    std::istringstream list(arguments);
+    for (std::string type; std::getline(list, type, ',');)
+      parameters.push_back(trim_type(type));
+    if (arguments.ends_with(',') || std::any_of(parameters.begin(), parameters.end(),
+          [](const auto &type) { return type.empty() || type == "..."; }))
+      return {};
+  }
+  return FlatCPrototype{returned,parameters};
+}
+
+namespace {
 
 std::string type_key(std::string type) {
   std::erase_if(type, [](unsigned char c) { return std::isspace(c); });
@@ -34,23 +57,10 @@ J assess_declaration(const J &declaration, const std::string &algorithm) {
     result["shape"] = "outside_flat_c_function_scope";
     return result;
   }
-  const auto opening = signature.find('(');
-  if (opening == signature.npos || !signature.ends_with(')'))
+  const auto prototype = flat_c_prototype(signature);
+  if (!prototype)
     return result;
-  const auto returned = trim_type(signature.substr(0, opening));
-  const auto arguments = trim_type(signature.substr(opening + 1, signature.size() - opening - 2));
-  if (returned.empty() || arguments.empty() || arguments.find_first_of("()[]") != arguments.npos)
-    return result;
-
-  Strings parameters;
-  if (arguments != "void") {
-    std::istringstream list(arguments);
-    for (std::string type; std::getline(list, type, ',');)
-      parameters.push_back(trim_type(type));
-    if (arguments.ends_with(',') || std::any_of(parameters.begin(), parameters.end(),
-          [](const auto &type) { return type.empty() || type == "..."; }))
-      return result;
-  }
+  const auto &[returned, parameters] = *prototype;
   auto spans = array(), writable = array();
   for (unsigned i = 0; i < parameters.size(); ++i) {
     if (i + 1 < parameters.size() && constant_byte_pointer(parameters[i]) && type_key(parameters[i + 1]) == "size_t")

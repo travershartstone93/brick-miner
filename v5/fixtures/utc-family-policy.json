@@ -1,0 +1,21 @@
+{
+  "schema": "brick-miner.utc-family-qualification-policy/1",
+  "domain": {
+    "calendar": "proleptic_gregorian",
+    "time_scale": "posix_seconds",
+    "timezone": "UTC",
+    "leap_seconds": false,
+    "first_year": 0,
+    "last_year": 9999
+  },
+  "generation": {
+    "century_years": [1900, 2000],
+    "neighbor_seconds": 1
+  },
+  "status": {"success": 1, "failure": 0},
+  "reference": {
+    "path": "/usr/bin/date",
+    "sha256": "407ae1744d11506a6ac09dcbb0ab7f89a2294f0c9fc596b3610381f5dfe38625"
+  },
+  "budget": {"max_cases": 64, "max_reference_processes": 64, "wall_ms_per_reference": 2000}
+}

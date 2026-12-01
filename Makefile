@@ -191,7 +191,7 @@ $(BUILD_DIR)/v5-recovery: tests/v5/recovery.cpp $(addprefix $(BUILD_DIR)/v5/,$(a
 check-v5-queue: $(BUILD_DIR)/v5-miner $(BUILD_DIR)/v5-recovery $(BUILD_DIR)/brick-scan
 	"$(BUILD_DIR)/v5-recovery"
 
-V5_INVENTORY_OBJECTS = inventory_main picker_inventory replay_usage binding_migration pending_discovery file_value_admission file_value_replay numeric_demand reviewed_batch writer uri_reader recursive_files json_writer nested_lists schedule file_records parent_paths filter_extension relational_rows column first_items text_column nested_writer xml_reader structured_read_alias reverse_groups
+V5_INVENTORY_OBJECTS = inventory_main picker_inventory replay_usage binding_migration pending_discovery file_value_admission file_value_replay numeric_demand reviewed_batch writer uri_reader recursive_files json_writer nested_lists schedule file_records parent_paths filter_extension relational_rows column first_items text_column nested_writer xml_reader structured_read_alias reverse_groups utc_family
 $(BUILD_DIR)/v5-inventory: $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(V5_INVENTORY_OBJECTS) $(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS))) | $(BUILD_DIR)/replay-gaps $(BUILD_DIR)/brick-scan
 	$(CXX) $^ $(V5_LIBS) -o "$@"
 

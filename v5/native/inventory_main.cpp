@@ -7,6 +7,7 @@
 #include "picker_inventory.hpp"
 #include "qualified_bindings.hpp"
 #include "reviewed_batch.hpp"
+#include "utc_family.hpp"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -672,6 +673,13 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const std::string_view action = argc >= 2 ? argv[1] : "";
+  if (action == "--prepare-utc-family") {
+    check(argc == 6 || argc == 8,
+          "Expected --prepare-utc-family BATCH SHA256 POLICY SHA256 [PLAN SHA256]");
+    std::cout << dump(prepare_utc_family(argv[2], argv[3], argv[4], argv[5],
+        argc == 8 ? Path(argv[6]) : Path(), argc == 8 ? argv[7] : ""));
+    return 0;
+  }
   if (action == "--rank-upstream-declarations") {
     check(argc == 6, "Expected --rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256");
     std::cout << dump(rank_upstream_declarations(argv[2], argv[3], argv[4], argv[5]));
@@ -936,6 +944,7 @@ int main(int argc, char **argv) try {
       "--discover-pending-sources PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256, "
       "--discover-digest-family POLICY SHA256, "
       "--rank-upstream-declarations SOURCE_POLICY SHA256 TYPED_TASK_OR_GAP SHA256, "
+      "--prepare-utc-family BATCH SHA256 POLICY SHA256 [PLAN SHA256], "
       "--replay-file-values PACKAGE SHA256 REGULAR [--integer-writer MANIFEST SHA256], "
       "--qualify-retained-file-values PACKAGE REGULAR PACKET APPROVAL APPROVAL_SHA256 INTEGER_WRITER [--resume RECEIPT SHA256], "
       "--qualify-numeric-demand PACKAGE SHA256 PUBLIC_HANDOFF SOURCE_SCREEN, "
