@@ -660,7 +660,8 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
                      {"profile", object()}, {"inventory", array()}, {"candidates", object()}});
   if (!gap_batch.empty() || !producer_root.empty()) {
     auto nomination = producer_root.empty() ? plan_gap_nominations(registry, gap_batch, gap_pin, discovery_module)
-                                           : plan_producer_gap_nominations(registry, producer_root, discovery_module);
+                                           : plan_producer_gap_nominations(registry, producer_root, discovery_module,
+                                                                          catalog, catalog_pin);
     nomination["schema"] = "unllm.unattended-nomination/1";
     nomination["comparison_package"] = catalog.string();
     nomination["comparison_manifest_sha256"] = catalog_pin;

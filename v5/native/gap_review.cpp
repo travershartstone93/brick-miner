@@ -16,42 +16,7 @@ J pinned(const Path &file, const std::string &pin) {
   check(sha(raw) == pin, "handoff file pin mismatch");
   return parse(raw);
 }
-J summary_for(const Path &pack, const J &row, const J &contracts) {
-  J match;
-  for (const auto &c : contracts) {
-    auto iface = c["interface"];
-    if (c["provider_id"] == row["brick"] &&
-        c["capability_id"] == row["effect"] &&
-        iface["callable"] == row["call"] &&
-        iface["structural_input"] == row["from"] &&
-        iface["structural_output"] == row["to"]) {
-      check(match.isNull(), "ambiguous qualification record");
-      match = c;
-    }
-  }
-  J result = object({{"provider_id", row["brick"]},
-                     {"binding_id", row["id"]},
-                     {"capability_id", row["effect"]},
-                     {"input", row["from"]},
-                     {"output", row["to"]},
-                     {"qualification", "legacy-only"}});
-  if (!match.isNull()) {
-    result["contract_sha256"] = sha(dump(match));
-    result["source"] = match["source"];
-    result["qualification"] = match["qualification"]["level"];
-    for (const auto *label : {"independent", "integration"}) {
-      auto ref = match["qualification"][label].asString();
-      auto at = ref.find('#');
-      auto file = project_file(pack, ref.substr(0, at));
-      if (at != ref.npos)
-        check(load(file).isMember(ref.substr(at + 1)),
-              "missing qualification evidence");
-      result["evidence"][label] =
-          object({{"reference", ref}, {"sha256", digest(file)}});
-    }
-  }
-  return result;
-}
+
 void check_selected_evidence(const J &ports, const J &task, const J &chosen) {
   check(chosen["args"].empty(),
         "selected binding requires unsupported arguments");
@@ -81,61 +46,13 @@ J review(const Path &pack, const J &g, const J &task, const J &selected) {
   auto rows = load(pack / "bundle/providers/contracts.json")["providers"],
        contracts = load(pack / "contracts.json");
   auto input = task["input"]["port"], output = task["output"]["port"];
-  J direct = array(), readers = array(), writers = array(), related = array();
-  auto ports = fs::exists(pack / "semantic-ports.json")
-                   ? load(pack / "semantic-ports.json")
-                   : array();
-  for (const auto &row : rows) {
-    if (row["from"] == input && row["to"] == output)
-      direct.append(summary_for(pack, row, contracts));
-    if (row["from"] == "in:" + task["input_type"].asString() &&
-        row["to"] == input)
-      readers.append(row["id"]);
-    if (row["from"] == output &&
-        row["to"] == "out:" + task["output_type"].asString())
-      writers.append(row["id"]);
-    // Related results support source review. A mismatched input port stays
-    // visible.
-    if (row["to"] != output || row["from"] == input ||
-        !task["output"].isMember("role"))
-      continue;
-    for (const auto &p : ports) {
-      if (p["direction"] != "output" || p["binding"] != row["id"] ||
-          p["provider"] != row["brick"])
-        continue;
-      bool compatible = true;
-      for (const auto *attr : {"role", "unit", "cardinality"})
-        if (task["output"].isMember(attr))
-          compatible &= p[std::string(attr) + "_status"] == "observed" &&
-                        p[attr] == task["output"][attr];
-      if (task["output"].isMember("unit_status"))
-        compatible &= task["output"]["unit_status"] == "not-applicable" &&
-                      p["unit_status"] == "not-applicable";
-      if (compatible)
-        related.append(summary_for(pack, row, contracts));
-    }
-  }
-  auto receipt = object(
-      {{"schema", "unllm.acquisition-receipt/1"},
-       {"gap_id", g["gap_id"]},
-       {"catalog_sha256", g["catalog_sha256"]},
-       {"diagnosis", g["diagnosis"]},
-       {"environment", g["environment"]},
-       {"goal_id", g["goal_id"]},
-       {"obligation_ids", g["obligation_ids"]},
-       {"typed_task_sha256", compact_hash(g["typed_task"])},
-       {"proposed_catalog_sha256", J()},
-       {"proposed_providers", array()},
-       {"review_scope", "Direct bindings in the pinned legacy table and staged "
-                        "semantic output evidence. No composition search."},
-       {"inventory", object({{"scanned_binding_count", rows.size()},
-                             {"direct", direct},
-                             {"input_readers", readers},
-                             {"output_writers", writers},
-                             {"related_outputs", related}})},
-       {"mining_authorized", false},
-       {"scheduled_jobs", array()},
-       {"activated", false}});
+  const auto ports = fs::exists(pack / "semantic-ports.json")
+                         ? load(pack / "semantic-ports.json") : array();
+  auto receipt = acquisition_receipt(g);
+  receipt["review_scope"] = "Direct bindings in the pinned legacy table and staged "
+                            "semantic output evidence. No composition search.";
+  receipt["inventory"] = gap_inventory(pack, task, rows, contracts, ports);
+  const auto &direct = std::as_const(receipt)["inventory"]["direct"];
   auto route = g["diagnosis"]["route"].asString();
   if (g["environment"] != object({{"artifact", "file-to-file-cli"},
                                   {"language", "C++17"},
@@ -156,7 +73,7 @@ J review(const Path &pack, const J &g, const J &task, const J &selected) {
     check(chosen["from"] == input && chosen["to"] == output &&
               std::count(rows.begin(), rows.end(), chosen) == 1,
           "selected binding differs from reviewed package");
-    auto candidate = summary_for(pack, chosen, contracts);
+    auto candidate = binding_review_summary(pack, chosen, contracts);
     check_selected_evidence(ports, task, chosen);
     check(candidate["qualification"] == "ordinary-emission-tested",
           "proposed provider lacks staged qualification");

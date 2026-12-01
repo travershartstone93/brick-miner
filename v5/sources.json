@@ -1720,6 +1720,26 @@
       ]
     }
   },
+  "desktop_provider_evidence": {
+    "schema": "brick-miner.desktop-provider-evidence/1",
+    "reports": [
+      {
+        "catalog_sha256": "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff",
+        "report": {
+          "path": "v5-h4-record-inspector-PxLrB19z/first/artifacts/job-qYIRXN/report.json",
+          "sha256": "1855cb577e4b21eefb4139034a6cd71f882406ede02bba82c950e8171b591b1c"
+        },
+        "scorecard": {
+          "path": "v5-h4-record-inspector-PxLrB19z/first/scorecard.json",
+          "sha256": "7b73c0f42c8c21ef863d1878172af58fb06ace7f7edaeefafbf2a3500067c967"
+        },
+        "specification": {
+          "path": "v5-h4-record-inspector-PxLrB19z/inputs/spec.json",
+          "sha256": "e1dbaee2e52043a09d9f8a426d8b16248ff459e0895df188b174fbc56fc6d331"
+        }
+      }
+    ]
+  },
   "gap_discovery_policy": {
     "schema": "brick-miner.registered-gap-discovery/1",
     "max_modules": 3,

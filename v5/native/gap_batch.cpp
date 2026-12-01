@@ -212,6 +212,7 @@ struct Batch {
   J summary;
   std::vector<DiscoveryModule> modules;
   std::vector<Export> exports;
+  std::map<std::string, J> desktop_returns;
 };
 
 void check_envelope(const J &input) {
@@ -361,7 +362,7 @@ void select_registered_modules(const J &registry, Batch &batch) {
   check(policy.isObject() && policy.size() == 3 && policy["schema"] == source_selection_schema &&
             policy["max_modules"].isUInt() && policy["max_searches"].isUInt() &&
             modules.isObject() && !modules.empty() && modules.size() <= policy["max_modules"].asUInt() &&
-            batch.exports.size() <= policy["max_searches"].asUInt() / modules.size(),
+            batch.exports.size() - batch.desktop_returns.size() <= policy["max_searches"].asUInt() / modules.size(),
         "Registered discovery exceeds its module or search budget");
   auto pins = array();
   std::set<std::pair<std::string, std::string>> scopes;
@@ -375,12 +376,12 @@ void select_registered_modules(const J &registry, Batch &batch) {
     batch.modules.push_back(std::move(entry));
   }
   batch.summary["source_selection"] = object({{"policy",policy},{"policy_sha256",compact_hash(policy)},
-      {"modules",pins},{"planned_searches",Json::UInt(batch.exports.size() * batch.modules.size())}});
+      {"modules",pins},{"planned_searches",Json::UInt((batch.exports.size() - batch.desktop_returns.size()) *
+                                                     batch.modules.size())}});
 }
 
 Batch checked_batch(const J &registry, const J &reference, bool pickup,
-                    const std::string &discovery_module = {},
-                    SourceSelection selection = SourceSelection::producer, bool recorded_v1_provenance = false) {
+                    const std::string &discovery_module, SourceSelection selection, bool recorded_v1_provenance) {
   J module_name;
   std::vector<Export> rows;
   if (pickup) {
@@ -394,7 +395,7 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
   }
   Batch result{object({{"schema",pickup ? pickup_schema : batch_schema},{"input",reference},
       {"module",module_name},{"submitted",Json::UInt(rows.size())},{"duplicates",0},
-      {"exports",array()},{"eligible",0}}), {}, {}};
+      {"exports",array()},{"eligible",0}}), {}, {}, {}};
   if (selection == SourceSelection::producer && (!rows.empty() || !discovery_module.empty())) {
     if (!discovery_module.empty()) {
       check(rows.empty() || registry["discovery_modules"][module_name.asString()]["schema"] == module_schema,
@@ -441,8 +442,6 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
       result.exports.push_back(std::move(row));
   }
   result.summary["eligible"] = eligible;
-  if (selection == SourceSelection::registered_sources)
-    select_registered_modules(registry, result);
   return result;
 }
 
@@ -493,12 +492,17 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
     for (const auto &record : previous[group])
       check(searches.emplace(record["id"].asString(), &record).second,
             "Duplicate prior discovery evidence");
-  auto pending = array(), empty = array();
+  auto pending = array(), empty = array(), receipts = array();
   auto row_it = verified.exports.begin();
   for (auto &disposition : verified.summary["exports"]) {
     if (disposition["route"] != "catalog_review")
       continue;
     const auto &row = *row_it++;
+    if (const auto returned = verified.desktop_returns.find(row.evidence_key); returned != verified.desktop_returns.end()) {
+      disposition["disposition"] = "verified_existing_provider";
+      receipts.append(returned->second);
+      continue;
+    }
     const auto &gap = row.entry["gap"];
     const auto gap_path = reference_path(experiments, gap);
     const auto gap_pin = gap["sha256"].asString();
@@ -536,6 +540,8 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
   auto nomination = object({{"gap_batch",verified.summary},{"pending_families",pending}});
   if (!empty.empty())
     nomination["empty_searches"] = std::move(empty);
+  if (!receipts.empty())
+    nomination["acquisition_receipts"] = std::move(receipts);
   return nomination;
 }
 
@@ -548,6 +554,145 @@ bool observed_port_matches(const J &meaning, const J &requested, const J &port) 
         (meaning[field] != requested[field] || meaning[std::string(field) + "_status"] != "observed"))
       return false;
   return !requested.isMember("unit_status") || meaning["unit_status"] == requested["unit_status"];
+}
+
+J desktop_return(const Path &package, const J &catalog_pin, const J &registration, const Export &row) {
+  const auto &action = row.verification["action"];
+  const auto &task = row.gap["typed_task"];
+  const auto &task_pin = row.verification["lookup_task_sha256"];
+  const auto experiments = experiment_root();
+  const auto report = pinned_json(experiments, registration["report"]);
+  const auto &selection = report["construction"]["reviewed_bindings"][action.asString()];
+  if (selection.isNull() || selection["task_sha256"] != task_pin)
+    return {};
+
+  const auto job = reference_path(experiments, registration["report"]).parent_path();
+  const auto recorded = [&](const std::string &name, const J &pin) {
+    return object({{"path",(job / name).lexically_relative(experiments).generic_string()},{"sha256",pin}});
+  };
+  check(report["job"] == job.string() && report["kind"] == "behaviour_program" &&
+            report["status"] == "validated" && report["language"] == "cpp" && report["validation"]["valid"] == true &&
+            selection["catalog_sha256"] == catalog_pin && row.gap["catalog_sha256"] != catalog_pin &&
+            task_pin == compact_hash(task),
+        "Desktop selection belongs to a different reviewed catalog or task");
+  const auto lookup = "reviewed/" + action.asString();
+  const auto task_ref = recorded(lookup + ".task.json", row.verification["lookup_task_file_sha256"]);
+  const auto decision_ref = recorded(lookup + ".decision.json", selection["decision_sha256"]);
+  check(pinned_json(experiments, task_ref) == task, "Desktop selection task differs from the original export");
+  const auto decision = pinned_json(experiments, decision_ref);
+  check(decision["package"] == catalog_pin && decision["task_sha256"] == task_pin &&
+            decision["status"] == "selected" && decision["search_complete"] == true &&
+            decision["unrecognized"].isArray() && decision["unrecognized"].empty() &&
+            decision["eligible"].isArray() && decision["eligible"].size() == 1 &&
+            decision["eligible"][0] == selection["binding"],
+        "Desktop consumer decision differs from the selected provider or catalog");
+
+  const auto score = pinned_json(experiments, registration["scorecard"]);
+  const auto trace = recorded(lookup + ".headers.d", selection["dependency_scan_sha256"]);
+  const auto source = recorded("program.cpp", report["source_sha256"]);
+  const auto program = recorded("program", score["program_sha256"]);
+  const auto &specification = registration["specification"];
+  check(score["schema"] == "unllm.desktop-record-inspector-replay/1" &&
+            score["passed"] == true && score["application_delivered"] == true &&
+            score["reviewed_bindings"][action.asString()] == selection &&
+            score["source_sha256"] == report["source_sha256"] &&
+            score["structured_spec_sha256"] == specification["sha256"] &&
+            digest(reference_path(experiments, specification)) == specification["sha256"].asString() &&
+            digest(reference_path(experiments, source)) == source["sha256"].asString() &&
+            digest(reference_path(experiments, program)) == program["sha256"].asString() &&
+            digest(reference_path(experiments, trace)) == trace["sha256"].asString(),
+        "Desktop delivery evidence differs from the selected provider");
+
+  const auto manifest = pinned_json(package, object({{"path","manifest.json"},{"sha256",catalog_pin}}));
+  const auto &files = manifest["files"];
+  const auto member = [&](const std::string &name) {
+    return pinned_json(package, object({{"path",name},{"sha256",files[name]}}));
+  };
+  const auto rows = member("bundle/providers/contracts.json")["providers"];
+  const auto contracts = member("contracts.json"), ports = member("semantic-ports.json");
+  const auto &chosen = selection["binding"];
+  const auto candidate = binding_review_summary(package, chosen, contracts, files);
+  check(manifest["schema"] == "unllm.staged-acquisition/1" &&
+            std::count(rows.begin(), rows.end(), chosen) == 1 && chosen["args"].isArray() && chosen["args"].empty() &&
+            task["parameters"].isObject() && task["parameters"].empty() &&
+            candidate["qualification"] == "ordinary-emission-tested" &&
+            candidate["contract_sha256"] == selection["contract_sha256"],
+        "Desktop selection does not identify an exact qualified catalog provider");
+  const auto bundle = package / "bundle";
+  const auto header = binding_header(bundle, chosen["header"].asString()).lexically_relative(bundle).generic_string();
+  const auto identity = file_binding_identity(chosen, bundle);
+  const auto &headers = selection["header_members"], &used = selection["used_headers"];
+  check(selection["header"] == "reviewed/bundle/" + header &&
+            headers.isObject() && used.isObject() && used[header] == selection["header_sha256"] &&
+            identity["header_sha256"] == selection["header_sha256"] &&
+            candidate["source"]["implementation_sha256"] == identity["header_sha256"] &&
+            files["bundle/SHA256SUMS"] == selection["bundle_sha256"] &&
+            digest(project_file(bundle, "SHA256SUMS")) == selection["bundle_sha256"].asString(),
+        "Desktop selection header or bundle differs from the catalog");
+  for (const auto &name : headers.getMemberNames())
+    check(headers[name].isString() && files["bundle/" + name] == headers[name] &&
+              digest(project_file(bundle, name)) == headers[name].asString(),
+          "Desktop selected header member differs from the catalog: " + name);
+  for (const auto &name : used.getMemberNames())
+    check(used[name].isString() && headers[name] == used[name], "Desktop used header outside the reviewed closure");
+  const auto components = member("bundle/components.json");
+  unsigned packages_match = 0;
+  for (const auto &component : components)
+    if (component["id"] == chosen["brick"] && component["operation"] == chosen["effect"] &&
+        component["header"] == chosen["header"] && component["packages"] == selection["packages"])
+      ++packages_match;
+  check(packages_match == 1, "Desktop selected link packages differ from the catalog");
+  for (const auto *direction : {"input","output"}) {
+    unsigned matches = 0;
+    for (const auto &port : ports)
+      if (port["direction"] == direction && port["provider"] == chosen["brick"] && port["binding"] == chosen["id"] &&
+          port["contract_hash"] == selection["contract_sha256"] &&
+          observed_port_matches(port, task[direction], chosen[direction == std::string_view("input") ? "from" : "to"]))
+        ++matches;
+    check(matches == 1, "Desktop selected provider lacks the exact reviewed semantic port");
+  }
+
+  auto receipt = acquisition_receipt(row.gap);
+  receipt["gap_sha256"] = row.entry["gap"]["sha256"];
+  receipt["disposition"] = "qualified_provider_proposed";
+  receipt["reviewed_catalog_sha256"] = catalog_pin;
+  receipt["proposed_catalog_sha256"] = catalog_pin;
+  receipt["proposed_providers"] = array({candidate});
+  receipt["consumer_decision_sha256"] = decision_ref["sha256"];
+  receipt["inventory"] = gap_inventory(package, task, rows, contracts, ports, files);
+  receipt["review_scope"] = "One verified desktop action and an exact previously selected binding on the reviewed catalog.";
+  receipt["reason"] = "A sealed desktop selection supports the same action and typed lookup. Main owns retry and gap closure.";
+  receipt["desktop_selection"] = object({{"schema","brick-miner.desktop-provider-return/1"},
+      {"action",action},{"producer_export",row.entry},{"producer_proofs",row.producer_proofs},
+      {"lookup_task_sha256",task_pin},{"origin_verification",row.verification},{"reviewed_binding",selection},
+      {"lookup_task",task_ref},{"decision",decision_ref},{"report",registration["report"]},
+      {"scorecard",registration["scorecard"]},{"specification",specification},
+      {"source",source},{"program",program},{"dependency_scan",trace},
+      {"logical_binding_id",identity["logical_id"]},{"binding_sha256",identity["binding_sha256"]}});
+  return receipt;
+}
+
+void attach_desktop_returns(const J &registry, const Path &package, const J &pin, Batch &batch) {
+  const auto &policy = registry["desktop_provider_evidence"];
+  check(policy.isObject() && policy.size() == 2 && policy["schema"] == "brick-miner.desktop-provider-evidence/1" &&
+            policy["reports"].isArray() && policy["reports"].size() <= 8, "Invalid desktop provider evidence registry");
+  batch.summary["desktop_provider_review"] = object({{"schema",policy["schema"]},{"registry_sha256",compact_hash(policy)}});
+  for (const auto &registration : policy["reports"]) {
+    check(registration.isObject() && registration.size() == 4 && registration["catalog_sha256"].isString() &&
+              registration["report"].isObject() && registration["scorecard"].isObject() &&
+              registration["specification"].isObject(),
+          "Invalid registered desktop selection");
+    if (registration["catalog_sha256"] != pin)
+      continue;
+    for (const auto &row : batch.exports) {
+      if (row.verification.isNull())
+        continue;
+      auto receipt = desktop_return(package, pin, registration, row);
+      if (!receipt.isNull())
+        check(batch.desktop_returns.emplace(row.evidence_key, std::move(receipt)).second,
+              "Ambiguous registered desktop selections for this gap");
+    }
+  }
 }
 
 J header_comparison_coverage(const J &nomination) {
@@ -614,14 +759,24 @@ std::string discovery_override(const J &summary) {
   return summary.isMember("producer_module") ? summary["module"].asString() : std::string();
 }
 
-Batch checked_frozen_batch(const J &registry, const J &summary, const J &input, bool recorded_v1 = false) {
-  return checked_batch(registry, input, summary["schema"] == pickup_schema, discovery_override(summary),
-      summary.isMember("source_selection") ? SourceSelection::registered_sources : SourceSelection::producer,
-      recorded_v1);
+Batch checked_frozen_batch(const J &registry, const J &nomination, const J &input, bool recorded_v1 = false) {
+  const auto &summary = nomination["gap_batch"];
+  const auto registered = summary.isMember("source_selection");
+  auto batch = checked_batch(registry, input, summary["schema"] == pickup_schema, discovery_override(summary),
+      registered ? SourceSelection::registered_sources : SourceSelection::producer, recorded_v1);
+  if (summary.isMember("desktop_provider_review")) {
+    check(registered && summary["schema"] == pickup_schema, "Desktop return requires registered producer pickup");
+    attach_desktop_returns(registry, nomination["comparison_package"].asString(),
+        nomination["comparison_manifest_sha256"], batch);
+  }
+  if (registered)
+    select_registered_modules(registry, batch);
+  return batch;
 }
 
 J replace_gap_plan(J successor, J fields) {
   successor.removeMember("empty_searches");
+  successor.removeMember("acquisition_receipts");
   for (const auto &key : fields.getMemberNames())
     successor[key] = std::move(fields[key]);
   attach_gap_comparison_coverage(successor);
@@ -633,12 +788,19 @@ J plan_gap_nominations(const J &registry, const Path &batch, const std::string &
                        const std::string &discovery_module) {
   const auto relative = fs::canonical(batch).lexically_relative(fs::canonical(experiment_root()));
   return plan_verified_nominations(checked_batch(registry,
-      object({{"path",relative.generic_string()},{"sha256",pin}}), false, discovery_module));
+      object({{"path",relative.generic_string()},{"sha256",pin}}), false, discovery_module, SourceSelection::producer, false));
 }
 
-J plan_producer_gap_nominations(const J &registry, const Path &root, const std::string &discovery_module) {
-  return plan_verified_nominations(checked_batch(registry, discover_producer_reports(root), true, discovery_module,
-      discovery_module.empty() ? SourceSelection::registered_sources : SourceSelection::producer));
+J plan_producer_gap_nominations(const J &registry, const Path &root, const std::string &discovery_module,
+                                const Path &comparison, const std::string &comparison_pin) {
+  const auto automatic = discovery_module.empty();
+  auto batch = checked_batch(registry, discover_producer_reports(root), true, discovery_module,
+      automatic ? SourceSelection::registered_sources : SourceSelection::producer, false);
+  if (automatic) {
+    attach_desktop_returns(registry, comparison, comparison_pin, batch);
+    select_registered_modules(registry, batch);
+  }
+  return plan_verified_nominations(std::move(batch));
 }
 
 J plan_producer_gap_update(const J &registry, const J &previous) {
@@ -653,7 +815,7 @@ J plan_producer_gap_update(const J &registry, const J &previous) {
   if (current == original)
     return {};
   return replace_gap_plan(previous,
-      plan_verified_nominations(checked_frozen_batch(registry, summary, current), previous));
+      plan_verified_nominations(checked_frozen_batch(registry, previous, current), previous));
 }
 
 void attach_gap_comparison_coverage(J &nomination) {
@@ -674,15 +836,15 @@ bool has_recorded_desktop_v1_verifier(const J &registry, const J &nomination) {
 J revalidate_desktop_v1_nominations(const J &registry, const J &previous) {
   check(has_recorded_desktop_v1_verifier(registry, previous), "Queue lacks recorded legacy verifier provenance");
   const auto &summary = previous["gap_batch"];
-  return replace_gap_plan(previous, plan_verified_nominations(checked_frozen_batch(registry, summary, summary["input"]),
+  return replace_gap_plan(previous, plan_verified_nominations(checked_frozen_batch(registry, previous, summary["input"]),
       previous, SearchReplay::revalidate_v1));
 }
 
 void verify_gap_nominations(const J &registry, const J &nomination) {
   const auto &summary = nomination["gap_batch"];
-  const auto verified = plan_verified_nominations(checked_frozen_batch(registry, summary, summary["input"],
+  const auto verified = plan_verified_nominations(checked_frozen_batch(registry, nomination, summary["input"],
       has_recorded_desktop_v1_verifier(registry, nomination)), nomination, SearchReplay::verify);
-  for (const auto *field : {"gap_batch", "pending_families", "empty_searches"})
+  for (const auto *field : {"gap_batch", "pending_families", "empty_searches", "acquisition_receipts"})
     check(nomination.isMember(field) == verified.isMember(field) && dump(nomination[field]) == dump(verified[field]),
           "Frozen gap batch differs from verified exports: " + std::string(field));
   const auto coverage = header_comparison_coverage(nomination);

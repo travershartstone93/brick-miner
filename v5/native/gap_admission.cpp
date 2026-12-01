@@ -153,4 +153,99 @@ J admitted_gap_task(const J &g) {
   task["admission"] = admission;
   return task;
 }
+J binding_review_summary(const Path &pack, const J &row, const J &contracts,
+                         const J &files) {
+  J match;
+  for (const auto &c : contracts) {
+    auto iface = c["interface"];
+    if (c["provider_id"] == row["brick"] &&
+        c["capability_id"] == row["effect"] &&
+        iface["callable"] == row["call"] &&
+        iface["structural_input"] == row["from"] &&
+        iface["structural_output"] == row["to"]) {
+      check(match.isNull(), "ambiguous qualification record");
+      match = c;
+    }
+  }
+  J result = object({{"provider_id", row["brick"]},
+                     {"binding_id", row["id"]},
+                     {"capability_id", row["effect"]},
+                     {"input", row["from"]},
+                     {"output", row["to"]},
+                     {"qualification", "legacy-only"}});
+  if (!match.isNull()) {
+    result["contract_sha256"] = sha(dump(match));
+    result["source"] = match["source"];
+    result["qualification"] = match["qualification"]["level"];
+    for (const auto *label : {"independent", "integration"}) {
+      auto ref = match["qualification"][label].asString();
+      auto at = ref.find('#');
+      auto file = project_file(pack, ref.substr(0, at));
+      const auto hash = digest(file);
+      check(files.isNull() || files[ref.substr(0, at)] == hash,
+            "Qualification evidence differs from catalog");
+      if (at != ref.npos)
+        check(load(file).isMember(ref.substr(at + 1)),
+              "missing qualification evidence");
+      result["evidence"][label] =
+          object({{"reference", ref}, {"sha256", hash}});
+    }
+  }
+  return result;
+}
+
+J gap_inventory(const Path &pack, const J &task, const J &rows, const J &contracts,
+                const J &ports, const J &files) {
+  const auto &input = task["input"]["port"], &output = task["output"]["port"];
+  J direct = array(), readers = array(), writers = array(), related = array();
+  for (const auto &row : rows) {
+    if (row["from"] == input && row["to"] == output)
+      direct.append(binding_review_summary(pack, row, contracts, files));
+    if (row["from"] == "in:" + task["input_type"].asString() &&
+        row["to"] == input)
+      readers.append(row["id"]);
+    if (row["from"] == output &&
+        row["to"] == "out:" + task["output_type"].asString())
+      writers.append(row["id"]);
+    // Related results support source review. A mismatched input port stays
+    // visible.
+    if (row["to"] != output || row["from"] == input ||
+        !task["output"].isMember("role"))
+      continue;
+    for (const auto &p : ports) {
+      if (p["direction"] != "output" || p["binding"] != row["id"] ||
+          p["provider"] != row["brick"])
+        continue;
+      bool compatible = true;
+      for (const auto *attr : {"role", "unit", "cardinality"})
+        if (task["output"].isMember(attr))
+          compatible &= p[std::string(attr) + "_status"] == "observed" &&
+                        p[attr] == task["output"][attr];
+      if (task["output"].isMember("unit_status"))
+        compatible &= task["output"]["unit_status"] == "not-applicable" &&
+                      p["unit_status"] == "not-applicable";
+      if (compatible)
+        related.append(binding_review_summary(pack, row, contracts, files));
+    }
+  }
+  return object({{"scanned_binding_count",rows.size()},{"direct",direct},
+      {"input_readers",readers},{"output_writers",writers},{"related_outputs",related}});
+}
+
+J acquisition_receipt(const J &g) {
+  return object(
+      {{"schema", "unllm.acquisition-receipt/1"},
+       {"gap_id", g["gap_id"]},
+       {"catalog_sha256", g["catalog_sha256"]},
+       {"diagnosis", g["diagnosis"]},
+       {"environment", g["environment"]},
+       {"goal_id", g["goal_id"]},
+       {"obligation_ids", g["obligation_ids"]},
+       {"typed_task_sha256", compact_hash(g["typed_task"])},
+       {"proposed_catalog_sha256", J()},
+       {"proposed_providers", array()},
+       {"mining_authorized", false},
+       {"scheduled_jobs", array()},
+       {"activated", false}});
+}
 } // namespace v5
