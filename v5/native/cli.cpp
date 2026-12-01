@@ -8,7 +8,7 @@ int main(int argc, char **argv) try {
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
                  "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR] [--steps N] | "
-                 "resume DIR [--steps N] | status "
+                 "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
   }
@@ -32,6 +32,17 @@ int main(int argc, char **argv) try {
     if (cmd == "cancel")
       cancel_queue(p);
     std::cout << dump(queue_status(p));
+    return 0;
+  }
+  if (cmd == "pickup") {
+    check(argc == 3, "Expected an existing producer-root queue directory");
+    auto work = fs::canonical(argv[2]);
+    const auto batch = plan_pickup_update(work);
+    if (!batch.isNull()) {
+      work = fresh_run("v5-unattended");
+      initialize_queue(work, batch);
+    }
+    std::cout << work.string() << '\n' << dump(queue_status(work));
     return 0;
   }
   check(cmd == "pilot" || cmd == "backfill" || cmd == "unattended" || cmd == "resume",

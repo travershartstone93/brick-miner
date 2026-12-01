@@ -16,6 +16,7 @@ J plan_backfill(const J &registry, const Path &package, const std::string &pin,
 J plan_unattended(const J &registry, const Path &package, const std::string &pin,
                   const Path &catalog, const std::string &catalog_pin,
                   const Path &gap_batch, const std::string &gap_pin, const Path &producer_root);
+J plan_pickup_update(const Path &work);
 std::vector<Job> backfill_jobs(const J &batch);
 void qualify_batch_member(const J &batch, const std::string &name, const Path &out);
 void qualify_tar_alias(const J &batch, const J &candidate, const Path &out);

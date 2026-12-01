@@ -42,12 +42,15 @@ Path pinned_verifier_file(const J &reference) {
 J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J &checked,
                         const J &decision) {
   const auto &action = checked["action"];
+  const bool linked = checked.isMember("requirement_source");
+  const auto &source = checked["requirement_source"];
+  const auto &obligation = linked ? source["requirement"]["id"] : action;
   check(gap["environment"] == object({{"artifact","desktop-qt"},{"language","C++20"},{"os","linux"}}) &&
             checked["environment"] == gap["environment"] && checked["catalog_sha256"] == gap["catalog_sha256"] &&
             checked["gap_sha256"] == entry["gap"]["sha256"] &&
             checked["decision_sha256"] == entry["decision"]["sha256"] &&
             checked["lookup_task_sha256"] == decision["task_sha256"] && checked["mining_authorized"] == false &&
-            action.isString() && gap["obligation_ids"] == array({action}),
+            action.isString() && obligation.isString() && gap["obligation_ids"] == array({obligation}),
         "Crossed desktop job or action evidence");
   const auto experiments = experiment_root();
   const auto gap_path = reference_path(experiments, entry["gap"]);
@@ -66,7 +69,12 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
   check(singleton["schema"] == "unllm.desktop-gap-verifier/1" && singleton["runtime"].isArray() &&
             !singleton["runtime"].empty(), "Missing registered desktop gap verifier runtime");
   auto policy = singleton;
-  if (per_action) {
+  if (linked) {
+    policy = verifiers["desktop-qt-requirements"];
+    check(policy.isObject() && policy.size() == 2 && policy["schema"] == "unllm.desktop-requirement-gap-verifier/1",
+          "Missing registered desktop requirement gap verifier");
+    policy["runtime"] = singleton["runtime"];
+  } else if (per_action) {
     policy = verifiers["desktop-qt-actions"];
     check(policy.isObject() && policy.size() == 2 && policy["schema"] == "unllm.desktop-action-gap-verifier/1",
           "Missing registered multi-action desktop gap verifier");
@@ -85,11 +93,24 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
   check(result.status == 0 && !result.timed_out && !result.output_exhausted,
         "Desktop gap verifier refused: " + result.err);
   check(entry["checked"]["sha256"] == sha(result.out), "Desktop verifier output differs from the checked export");
-  return object({{"schema",policy["schema"]}, {"policy_sha256",compact_hash(policy)},
-                 {"checker_sha256",policy["checker"]["sha256"]}, {"action",action},
-                 {"raw_decision_status",decision["status"]}, {"lookup_task_sha256",checked["lookup_task_sha256"]},
-                 {"specification_file_sha256",digest(job / "specification.json")},
-                 {"lookup_task_file_sha256",digest(job / task_path)}, {"job_report_sha256",digest(job / "report.json")}});
+  auto proof = object({{"schema",policy["schema"]}, {"policy_sha256",compact_hash(policy)},
+                       {"checker_sha256",policy["checker"]["sha256"]}, {"action",action},
+                       {"raw_decision_status",decision["status"]}, {"lookup_task_sha256",checked["lookup_task_sha256"]},
+                       {"specification_file_sha256",digest(job / "specification.json")},
+                       {"lookup_task_file_sha256",digest(job / task_path)}, {"job_report_sha256",digest(job / "report.json")}});
+  if (linked) {
+    const Path member = "reviewed/requirement-links.json";
+    const auto path = job / member;
+    check(fs::canonical(path) == path && fs::is_regular_file(path) && fs::file_size(path) <= 65536,
+          "Invalid original desktop requirement link");
+    const auto raw = bytes(path);
+    check(compact_hash(parse(raw)) == source["links_sha256"].asString(),
+          "Desktop requirement link differs from the checked source");
+    proof["obligation_ids"] = gap["obligation_ids"];
+    proof["requirement_source"] = source;
+    proof["requirement_link"] = object({{"member",member.generic_string()},{"sha256",sha(raw)}});
+  }
+  return proof;
 }
 
 struct Export {
@@ -359,14 +380,26 @@ void record_empty_search(Batch &batch, const Export &row) {
       disposition["disposition"] = "no_source_lead";
 }
 
-J plan_verified_nominations(Batch verified) {
+J plan_verified_nominations(Batch verified, const J &previous = {}) {
   const auto experiments = experiment_root();
+  std::map<std::string, const J *> searches;
+  for (const auto *group : {"pending_families", "empty_searches"})
+    for (const auto &record : previous[group])
+      check(searches.emplace(record["export_evidence_sha256"].asString(), &record).second,
+            "Duplicate prior discovery evidence");
   auto pending = array(), empty = array();
   for (const auto &row : verified.exports) {
-    const auto &gap = row.entry["gap"];
-    const auto packet = rank_upstream_declarations(verified.policy, verified.module["policy"]["sha256"].asString(),
-        reference_path(experiments, gap), gap["sha256"].asString());
-    auto record = search_record(verified, row, packet);
+    const auto cached = searches.find(row.evidence_key);
+    J record;
+    if (cached != searches.end()) {
+      record = search_record(verified, row, (*cached->second)["packet"]);
+      check(record == *cached->second, "Prior search differs from the updated pickup evidence");
+    } else {
+      const auto &gap = row.entry["gap"];
+      const auto packet = rank_upstream_declarations(verified.policy, verified.module["policy"]["sha256"].asString(),
+          reference_path(experiments, gap), gap["sha256"].asString());
+      record = search_record(verified, row, packet);
+    }
     if (record["state"] == "no_source_lead") {
       record_empty_search(verified, row);
       empty.append(std::move(record));
@@ -388,6 +421,25 @@ J plan_gap_nominations(const J &registry, const Path &batch, const std::string &
 
 J plan_producer_gap_nominations(const J &registry, const Path &root) {
   return plan_verified_nominations(checked_batch(registry, discover_producer_reports(root), true));
+}
+
+J plan_producer_gap_update(const J &registry, const J &previous) {
+  const auto &summary = previous["gap_batch"];
+  check(summary["schema"] == pickup_schema, "Pickup requires a frozen producer-root queue");
+  const auto &original = summary["input"];
+  const auto current = discover_producer_reports(checked_producer_root(original["root"].asString()));
+  const auto &reports = current["reports"];
+  for (const auto &report : original["reports"])
+    check(std::find(reports.begin(), reports.end(), report) != reports.end(),
+          "Frozen producer report is missing or changed: " + report["path"].asString());
+  if (current == original)
+    return {};
+  auto fields = plan_verified_nominations(checked_batch(registry, current, true), previous);
+  auto successor = previous;
+  successor.removeMember("empty_searches");
+  for (const auto &key : fields.getMemberNames())
+    successor[key] = std::move(fields[key]);
+  return successor;
 }
 
 void verify_gap_nominations(const J &registry, const J &nomination) {

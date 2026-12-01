@@ -5,5 +5,6 @@ namespace v5 {
 miner::J plan_gap_nominations(const miner::J &registry, const miner::Path &batch,
                               const std::string &pin);
 miner::J plan_producer_gap_nominations(const miner::J &registry, const miner::Path &root);
+miner::J plan_producer_gap_update(const miner::J &registry, const miner::J &previous);
 void verify_gap_nominations(const miner::J &registry, const miner::J &nomination);
 }

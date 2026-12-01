@@ -241,6 +241,24 @@ J queue_pins(const J &batch, const J &registry) {
   return pins;
 }
 } // namespace
+J plan_pickup_update(const Path &work) {
+  validate_location(work);
+  Database db(work / "queue.sqlite", true);
+  db.script("PRAGMA busy_timeout=5000; BEGIN");
+  check(setting(db, "schema") == "unllm.acquisition-ledger/1" && setting(db, "cancelled") == "0",
+        "Pickup requires an active acquisition ledger");
+  auto batch = frozen_batch(db, work);
+  const auto registry = registry_config();
+  check(batch["nomination"].isMember("gap_batch") && batch["candidates"].empty(),
+        "Pickup requires a discovery queue");
+  check(sha(dump(queue_pins(batch, registry))) == setting(db, "config_hash"),
+        "Inputs or executable environment changed; use a new pickup run");
+  auto successor = plan_producer_gap_update(registry, batch["nomination"]);
+  if (successor.isNull())
+    return {};
+  batch["nomination"] = std::move(successor);
+  return batch;
+}
 void check_queue_space(const Path &work, const J &limits) {
   check_corpus(work);
   struct stat expected{}, actual{};
