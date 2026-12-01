@@ -45,15 +45,27 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
         "Crossed desktop job or action evidence");
   const auto experiments = experiment_root();
   const auto gap_path = reference_path(experiments, entry["gap"]);
-  const auto job = gap_path.parent_path();
-  const auto task_path = Path("reviewed") / (action.asString() + ".task.json");
-  check(gap_path == job / "gap.json" && reference_path(experiments, entry["decision"]) ==
-            job / "reviewed" / (action.asString() + ".decision.json"),
+  const auto action_name = action.asString();
+  const auto gap_dir = gap_path.parent_path();
+  const bool per_action = gap_dir.filename() == "reviewed" &&
+                          gap_path.filename() == action_name + ".gap.json";
+  const auto job = per_action ? gap_dir.parent_path() : gap_dir;
+  const auto task_path = Path("reviewed") / (action_name + ".task.json");
+  check((per_action || gap_path == job / "gap.json") && reference_path(experiments, entry["decision"]) ==
+            job / "reviewed" / (action_name + ".decision.json"),
         "Crossed desktop job or action evidence");
 
-  const auto &policy = registry["gap_verifiers"]["desktop-qt"];
-  check(policy["schema"] == "unllm.desktop-gap-verifier/1" && policy["runtime"].isArray() &&
-            !policy["runtime"].empty(), "Missing registered desktop gap verifier");
+  const auto &verifiers = registry["gap_verifiers"];
+  const auto &singleton = verifiers["desktop-qt"];
+  check(singleton["schema"] == "unllm.desktop-gap-verifier/1" && singleton["runtime"].isArray() &&
+            !singleton["runtime"].empty(), "Missing registered desktop gap verifier runtime");
+  auto policy = singleton;
+  if (per_action) {
+    policy = verifiers["desktop-qt-actions"];
+    check(policy.isObject() && policy.size() == 2 && policy["schema"] == "unllm.desktop-action-gap-verifier/1",
+          "Missing registered multi-action desktop gap verifier");
+    policy["runtime"] = singleton["runtime"];
+  }
   auto command = sandbox(pinned_verifier_file(policy["checker"]));
   command.pop_back(); // Add the read-only proof mounts before launching the pinned checker.
   append(command, {"--ro-bind", job, "/job", "--setenv", "LD_LIBRARY_PATH", "/proof-lib"});
@@ -61,13 +73,13 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
     const auto path = pinned_verifier_file(library);
     append(command, {"--ro-bind", path, Path("/proof-lib") / path.filename()});
   }
-  append(command, {"/probe", "/job/specification.json", action.asString(), gap["catalog_sha256"].asString(), "/job"});
+  append(command, {"/probe", "/job/specification.json", action_name, gap["catalog_sha256"].asString(), "/job"});
   const auto result = execute(command, {.probe_limits=true, .wall_ms=5000,
       .max_output_bytes=1024 * 1024, .own_process_group=true});
   check(result.status == 0 && !result.timed_out && !result.output_exhausted,
         "Desktop gap verifier refused: " + result.err);
   check(entry["checked"]["sha256"] == sha(result.out), "Desktop verifier output differs from the checked export");
-  return object({{"schema","unllm.desktop-gap-verifier/1"}, {"policy_sha256",compact_hash(policy)},
+  return object({{"schema",policy["schema"]}, {"policy_sha256",compact_hash(policy)},
                  {"checker_sha256",policy["checker"]["sha256"]}, {"action",action},
                  {"raw_decision_status",decision["status"]}, {"lookup_task_sha256",checked["lookup_task_sha256"]},
                  {"specification_file_sha256",digest(job / "specification.json")},

@@ -1658,6 +1658,13 @@
     }
   },
   "gap_verifiers": {
+    "desktop-qt-actions": {
+      "schema": "unllm.desktop-action-gap-verifier/1",
+      "checker": {
+        "path": "v5-h4-desktop-batch-gaps-cAVr50gl/native-build/native/v5-desktop-gap-check",
+        "sha256": "2af0f3597a404e6d385201bfcfdaa64c416d26236f7f61f4b67730d4de2f808a"
+      }
+    },
     "desktop-qt": {
       "schema": "unllm.desktop-gap-verifier/1",
       "checker": {
