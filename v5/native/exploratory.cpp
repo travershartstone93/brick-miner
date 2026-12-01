@@ -11,6 +11,7 @@
 namespace v5 {
 namespace {
 constexpr auto schema = "brick-miner.exploratory-declarations/1";
+constexpr auto dispatch_schema = "brick-miner.exploratory-api-replay/1";
 
 J pinned(const Path &root, const std::string &member, const J &pin) {
   const auto file = project_file(root, member);
@@ -23,11 +24,11 @@ J pinned(const Path &root, const std::string &member, const J &pin) {
 
 using ApiKey = std::tuple<std::string,std::string,std::string,std::string>;
 struct Inventory {
-  J comparison, live, detached;
+  J comparison, live, detached, limits;
   std::map<ApiKey, J> known;
 };
 
-Inventory load_inventory(const Path &catalog, const std::string &pin, const J &ref) {
+Inventory load_inventory(const Path &catalog, const std::string &pin, const J &ref, bool dispatch) {
   const auto manifest = pinned(catalog, "manifest.json", pin);
   const auto &pins = manifest["files"];
   constexpr auto raw = "bundle/providers/contracts.json", contracts_path = "contracts.json";
@@ -41,7 +42,11 @@ Inventory load_inventory(const Path &catalog, const std::string &pin, const J &r
   Inventory result{object({{"live_manifest_sha256",pin},{"live_raw_sha256",pins[raw]},
       {"live_contracts_sha256",pins[contracts_path]},{"live_rows_scanned",live.size()},
       {"detached_review",ref},{"detached_review_parent",review["catalog_sha256"]},
-      {"detached_review_rows_scanned",detached.size()}}),live,array(),{}};
+      {"detached_review_rows_scanned",detached.size()}}),live,array(),{},{}};
+  if (dispatch) {
+    result.limits = pinned(catalog, "sources.json", pins["sources.json"])["queue_policy"]["limits"];
+    result.comparison["budget_registry_sha256"] = pins["sources.json"];
+  }
   for (const auto &row : detached) {
     const auto &state = row["disposition"];
     if (state == "detached-current-parent" || state == "isolated-stage")
@@ -118,6 +123,93 @@ ApiKey api_key(const J &packet, const J &row) {
           row["symbol"].asString(),row["signature"].asString()};
 }
 
+J reviewed_grant(const J &registry, const DiscoveryModule &module, const Inventory &inventory) {
+  // Only the exact-header route has a local replay rule backed by the original pilot.
+  if (module.registration["declaration_scope"] != "signed-public-header")
+    return {};
+  const J *approved = nullptr;
+  for (const auto &source : registry["sources"])
+    if (source["id"] == module.source["id"])
+      approved = &source;
+  if (!approved || !reviewed_pilot_api(*approved))
+    return {};
+  const auto &source = *approved;
+  const auto &jobs = source["jobs"];
+  check(jobs.isArray() && jobs.size() == 1 && jobs[0]["route"] == "api" &&
+            source["symbols"].isArray() && source["symbols"].size() == 1 &&
+            source["adapter_sha256"].isString() && source["method"] == "signed-local-package" &&
+            !source["approval_reference"].asString().empty(), "Exploratory replay lacks one exact API approval");
+  const auto limits = registry["queue_policy"]["limits"];
+  check(limits.isObject() && limits == inventory.limits && limits["workers"] == 1 && limits["download_bytes"] == 0,
+        "Exploratory replay budget differs from the pinned comparison catalog");
+
+  const auto annotations = load(v5_root() / "fixtures/annotations.json");
+  J annotation;
+  for (const auto &row : annotations)
+    if (row["source_id"] == source["id"] && row["source_job"] == jobs[0]["selector"]) {
+      check(annotation.isNull(), "Exploratory replay matches more than one approved operation");
+      annotation = row;
+    }
+  check(annotation["id"].isString() && annotation["binding"].isObject(), "Missing exploratory replay operation");
+  const auto operation = annotation["id"].asString();
+  const auto &tests = source["tests"];
+  const auto original_inputs_path = project_file(root, "contracts/inputs.json");
+  const auto original_inputs = load(original_inputs_path);
+  check(tests["oracle_sha256"] == original_inputs["tasks_sha256"] &&
+            tests["client_sha256"] == original_inputs["client_sha256"],
+        "Exploratory replay oracle or client differs from the original pilot pins");
+  const auto reference = tests["oracle"].asString();
+  const auto fragment = reference.find('#');
+  check(fragment != reference.npos && reference.substr(fragment + 1) == operation,
+        "Exploratory replay oracle names a different operation");
+  const auto oracle = pinned(root, reference.substr(0,fragment), tests["oracle_sha256"])[operation];
+  const auto client = project_file(root, tests["client"].asString());
+  check(tests["client_sha256"] == digest(client) && oracle["symbol"] == source["symbols"][0] &&
+            oracle["to"] == annotation["binding"]["to"] && oracle["packages"] == source["pkg_config"] &&
+            oracle["cases"].isArray() && !oracle["cases"].empty(), "Exploratory replay oracle or client differs from approval");
+
+  const auto policy = pinned(runs, module.registration["policy"]["path"].asString(),
+      module.registration["policy"]["sha256"]);
+  const auto &header = policy["public_header"];
+  const auto historical_path = project_file(root, "evidence/pilot/run-1.json");
+  const auto historical = load(historical_path);
+  const auto &proof = historical["provenance"][operation];
+  check(historical["header_sha256"][operation] == source["adapter_sha256"] &&
+            proof["archive_sha256"] == source["sha256"] && proof["symbol"] == oracle["symbol"] &&
+            proof["signature"].isString() && !proof["signature"].asString().empty() &&
+            proof["files"][Path(header["member"].asString()).filename().string()] == header["sha256"],
+        "Exploratory replay scope differs from the original signed API pilot");
+
+  return object({{"schema",dispatch_schema},{"source",source["id"]},{"source_sha256",compact_hash(source)},
+      {"package_sha256",source["sha256"]},{"revision",source["revision"]},{"job",jobs[0]},
+      {"operation",operation},{"binding",annotation["binding"]},{"adapter_sha256",source["adapter_sha256"]},
+      {"symbol",proof["symbol"]},{"signature",proof["signature"]},{"member",header["member"]},
+      {"member_sha256",header["sha256"]},{"signer",policy["signer"]},{"tests",tests},
+      {"original_pilot_sha256",digest(historical_path)},{"original_inputs_sha256",digest(original_inputs_path)},
+      {"budget",limits},{"budget_sha256",compact_hash(limits)}});
+}
+
+bool matches_grant(const J &row, const J &grant) {
+  return !grant.isNull() && row["kind"] == "Function" && row["owner"] == "" &&
+      row["symbol"] == grant["symbol"] && row["signature"] == grant["signature"] &&
+      row["member"] == grant["member"] && row["member_sha256"] == grant["member_sha256"];
+}
+
+J replay_record(const Inventory &inventory, const J &packet, const J &row, const J &grant) {
+  const auto line = row["source_line"].asString(), symbol = grant["symbol"].asString();
+  const auto column = row["column"].asUInt();
+  check(matches_grant(row,grant) && packet["source"]["package"]["sha256"] == grant["package_sha256"] &&
+            packet["source"]["source_id"] == grant["source"] && !inventory.known.contains(api_key(packet,row)) &&
+            column > 0 && column <= line.size() && line.compare(column - 1, symbol.size(), symbol) == 0,
+        "Exploratory replay declaration is outside the pinned API scope");
+  const bool collision = std::any_of(inventory.live.begin(), inventory.live.end(),
+      [&](const J &binding) { return binding["id"] == grant["operation"]; });
+  check(!collision, "Exploratory replay conflicts with an existing unverified binding identity");
+  return object({{"declaration",row},{"approval",grant},{"state","ready"},
+      {"comparison_manifest_sha256",inventory.comparison["live_manifest_sha256"]},
+      {"scope","Previously approved standalone pilot replay"}});
+}
+
 J duplicate_evidence(const Inventory &inventory, const J &packet, const J &rows) {
   auto results = array();
   std::set<ApiKey> keys;
@@ -137,24 +229,32 @@ struct Family {
   std::map<std::string,J> names;
 };
 
-J shortlist(J packet, const Inventory &inventory, const J &policy) {
+J shortlist(J packet, const Inventory &inventory, const J &policy, const J &grant, bool dispatch) {
   J calls;
   check(packet.removeMember("scanned_callables", &calls) && calls.isArray(), "Missing exploratory declaration inventory");
   std::set<ApiKey> unique;
   std::map<std::pair<std::string,std::string>, Family> groups;
-  auto duplicate_rows = array();
+  auto duplicate_rows = array(), replay_rows = array();
+  bool reviewed_declaration = false;
   for (const auto &row : calls) {
     const auto key = api_key(packet,row);
     if (!unique.insert(key).second)
       continue;
+    const bool approved = matches_grant(row,grant);
+    reviewed_declaration |= approved;
     if (inventory.known.contains(key)) {
       duplicate_rows.append(row);
+      continue;
+    }
+    if (approved) {
+      replay_rows.append(row);
       continue;
     }
     const auto member = row["member"].asString(), owner = row["owner"].asString();
     auto &group = groups.try_emplace(std::make_pair(member,owner), Family{member,owner,{}}).first->second;
     group.names.try_emplace(row["symbol"].asString(),row);
   }
+  check(grant.isNull() || reviewed_declaration, "Approved API declaration absent from full exploratory scan");
   std::vector<const Family *> ranked;
   for (const auto &[key, family] : groups)
     if (family.names.size() >= 2)
@@ -166,6 +266,8 @@ J shortlist(J packet, const Inventory &inventory, const J &policy) {
       {"redeclaration_sites",Json::UInt(calls.size() - unique.size())},{"discovered_families",Json::UInt(groups.size())},
       {"multi_callable_families",Json::UInt(ranked.size())},{"exact_live_api_duplicates",duplicate_rows.size()}});
   auto families = array(), samples = duplicate_rows;
+  for (const auto &row : replay_rows)
+    samples.append(row);
   const auto lead_limit = std::min<std::size_t>(ranked.size(),policy["families_per_source"].asUInt());
   for (std::size_t i = 0; i < lead_limit; ++i) {
     const auto &group = *ranked[i];
@@ -183,6 +285,12 @@ J shortlist(J packet, const Inventory &inventory, const J &policy) {
   Json::ArrayIndex index = 0;
   for (auto &row : duplicate_rows)
     row = witnesses[index++];
+  if (dispatch) {
+    auto replays = array();
+    for (auto &row : replay_rows)
+      replays.append(replay_record(inventory,packet,witnesses[index++],grant));
+    packet["approved_replays"] = std::move(replays);
+  }
   for (auto &family : families)
     for (auto &row : family["samples"])
       row = witnesses[index++];
@@ -202,8 +310,9 @@ J enrich_family(const Inventory &inventory, const J &packet, const J &family) {
   return result;
 }
 
-J source_result(const DiscoveryModule &module, const Inventory &inventory, const J &policy, const J &frozen) {
-  auto packet = frozen.isNull() ? shortlist(scan_public_callables(module),inventory,policy) : frozen;
+J source_result(const DiscoveryModule &module, const Inventory &inventory, const J &policy,
+                const J &grant, bool dispatch, const J &frozen) {
+  auto packet = frozen.isNull() ? shortlist(scan_public_callables(module),inventory,policy,grant,dispatch) : frozen;
   if (!frozen.isNull())
     verify_public_callable_source(module,packet);
   const auto &counts = std::as_const(packet)["counts"];
@@ -221,6 +330,18 @@ J source_result(const DiscoveryModule &module, const Inventory &inventory, const
   for (const auto &duplicate : packet["duplicates"]) {
     duplicates.append(duplicate["declaration"]);
     sites.append(duplicate["declaration"]);
+  }
+  if (dispatch) {
+    const auto &replays = std::as_const(packet)["approved_replays"];
+    const bool already_covered = std::any_of(duplicates.begin(), duplicates.end(),
+        [&](const J &row) { return matches_grant(row, grant); });
+    check(replays.isArray() && replays.size() == (!grant.isNull() && !already_covered ? 1u : 0u),
+          "Exploratory replay list differs from matched declaration scope");
+    for (const auto &replay : replays) {
+      check(dump(replay) == dump(replay_record(inventory,packet,replay["declaration"],grant)),
+            "Exploratory replay approval, oracle or budget changed");
+      sites.append(replay["declaration"]);
+    }
   }
   std::set<std::pair<std::string,std::string>> scopes;
   for (const auto &family : packet["families"]) {
@@ -268,14 +389,22 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
   if (!frozen.isNull())
     check(frozen["policy_sha256"] == compact_hash(policy) && frozen["sources"].isArray() &&
               frozen["sources"].size() == modules.size(), "Frozen exploratory policy or source set changed");
-  const auto inventory = load_inventory(catalog,pin,ref);
-  auto reports = array();
-  unsigned leads = 0, exact = 0, sites = 0, discovered = 0;
+  const bool dispatch = frozen.isNull() || frozen.isMember("dispatch_schema");
+  const auto inventory = load_inventory(catalog,pin,ref,dispatch);
+  std::vector<std::pair<DiscoveryModule, J>> sources;
   for (const auto &name : modules.getMemberNames()) {
-    const auto entry = registered_module(registry,name);
+    auto entry = registered_module(registry,name);
+    auto grant = dispatch ? reviewed_grant(registry,entry,inventory) : J();
+    sources.emplace_back(std::move(entry),std::move(grant));
+  }
+  auto reports = array();
+  unsigned leads = 0, exact = 0, sites = 0, discovered = 0, eligible = 0;
+  for (const auto &[entry, grant] : sources) {
     const auto previous = frozen.isNull() ? J() : frozen["sources"][reports.size()];
     check(frozen.isNull() || previous.isObject(), "Missing frozen exploratory source evidence");
-    auto packet = source_result(entry,inventory,policy,previous);
+    auto packet = source_result(entry,inventory,policy,grant,dispatch,previous);
+    if (dispatch)
+      eligible += packet["approved_replays"].size();
     leads += packet["families"].size();
     exact += packet["duplicates"].size();
     sites += packet["coverage"]["ranked_declaration_inventory"].asUInt();
@@ -287,13 +416,29 @@ J exploratory_batch(const J &registry, const Path &catalog, const std::string &p
       {"selection_rule","Group public callables by packaged header and class owner. Skip identical witnessed live APIs. "
                         "Sample smallest groups with two or more names, then sort by header and owner."},
       {"counts",object({{"source_scans",reports.size()},{"declaration_sites",sites},{"discovered_families",discovered},
-          {"exact_live_api_duplicates",exact},{"family_leads",leads},{"eligible_for_qualification",0},
+          {"exact_live_api_duplicates",exact},{"family_leads",leads},{"eligible_for_qualification",eligible},
           {"staged",0},{"new_distinct_capabilities",0}})},
       {"inputs",object({{"gap",false},{"user_search_terms",0},{"user_symbols",0},
           {"per_candidate_registry_edits",0},{"preselected_inputs",array({"registered declaration scopes",
               "live catalog","detached review","shared budgets"})}})},
       {"candidate_executions",0}});
+  if (dispatch)
+    result["dispatch_schema"] = dispatch_schema;
+  check(eligible <= 1, "Exploratory replay exceeds the one-operation pilot budget");
   check(frozen.isNull() || dump(frozen) == dump(result), "Frozen exploratory nomination differs from reviewed evidence");
   return result;
+}
+
+J exploratory_replay(const J &batch) {
+  const auto &exploration = batch["nomination"]["exploratory"];
+  if (!exploration.isMember("dispatch_schema"))
+    return {};
+  J selected;
+  for (const auto &source : exploration["sources"])
+    for (const auto &replay : source["approved_replays"]) {
+      check(selected.isNull(), "More than one exploratory replay in scope");
+      selected = replay;
+    }
+  return selected;
 }
 } // namespace v5

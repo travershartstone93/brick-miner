@@ -794,7 +794,7 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
   return chosen;
 }
 
-std::vector<Job> backfill_jobs(const J &batch) {
+std::vector<Job> backfill_jobs(const J &batch, const J &registry) {
   check(batch["schema"] == schema && batch["candidates"].isObject(), "Unknown backfill plan");
   std::vector<Job> jobs;
   for (const auto &name : batch["candidates"].getMemberNames()) {
@@ -803,6 +803,20 @@ std::vector<Job> backfill_jobs(const J &batch) {
     jobs.push_back({name, batch["profile"]["source"].asString(),
                     candidate["origin"] == "acquired" ? "api" : "direct",
                     "foundational", candidate["control"].asBool() ? 1u : 0u, {}});
+  }
+  const auto replay = exploratory_replay(batch);
+  if (!replay.isNull()) {
+    const auto &approval = replay["approval"], &scope = approval["job"];
+    unsigned selected = 0;
+    for (auto job : pilot_jobs(registry)) {
+      if (job.name != "inventory" &&
+          (job.source != approval["source"].asString() || job.route != scope["route"].asString()))
+        continue;
+      job.stream = "exploratory";
+      jobs.push_back(std::move(job));
+      ++selected;
+    }
+    check(selected == 3, "Reviewed replay lacks the existing pilot inventory, extraction and test phases");
   }
   return jobs;
 }

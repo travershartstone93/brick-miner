@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "exploratory.hpp"
 #include <QProcess>
 #include <algorithm>
 #include <chrono>
@@ -213,6 +214,9 @@ J environment_pins() {
 }
 J worker_step(const std::string &name, const Path &work, const Path &out) {
   const auto start = std::chrono::steady_clock::now();
+  const auto replay = fs::is_regular_file(work / "batch.json")
+      ? exploratory_replay(load(work / "batch.json")) : J();
+  const auto &approval = replay["approval"];
   if (name.starts_with("qualify-")) {
     const auto batch = load(work / "batch.json");
     check(batch["candidates"].isMember(name), "Unscheduled batch worker");
@@ -234,14 +238,26 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
       write(out / "result.json", result);
     }
   } else if (name == "inventory")
-    inventory(out);
+    inventory(out, approval["source"].asString());
   else if (name == "test-api")
     qualify_pilot_api(work, out);
   else if (name == "extract-xxhash")
     extract_xxhash(out);
-  else if (name == "test-xxhash")
+  else if (name == "test-xxhash") {
+    if (!replay.isNull()) {
+      const auto extraction = load(work / "extract-xxhash/xxhash-source.json");
+      const auto inputs = load(work / "inventory/inputs.json");
+      const auto &source = approval["source"];
+      check(source == extraction["source_id"] && approval["package_sha256"] == extraction["archive_sha256"] &&
+                approval["symbol"] == extraction["discovery"]["symbol"] &&
+                approval["signature"] == extraction["discovery"]["signature"] &&
+                approval["adapter_sha256"] == extraction["implementation_sha256"] &&
+                approval["member_sha256"] == extraction["members"]["/" + approval["member"].asString()] &&
+                inputs["package_signers"][source.asString()] == approval["signer"],
+            "Exploratory worker extraction differs from the approved declaration");
+    }
     qualify_xxhash(work, out);
-  else if (name == "extract-latch")
+  } else if (name == "extract-latch")
     extract_latch(out);
   else if (name == "test-latch")
     qualify_latch(work / "extract-latch", out);
@@ -282,6 +298,8 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
 }
 Result launch(const Job &job, const Path &work, const Path &out,
               const J &limits) {
+  const auto batch = fs::is_regular_file(work / "batch.json") ? load(work / "batch.json") : J();
+  const auto replay = job.stream == "exploratory" ? exploratory_replay(batch) : J();
   cpu_set_t mask;
   CPU_ZERO(&mask);
   check(sched_getaffinity(0, sizeof(mask), &mask) == 0,
@@ -356,6 +374,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
   ro(verified_base());
   auto registry = sources();
   for (auto &s : registry) {
+    if (!replay.isNull() && s["id"] != replay["approval"]["source"])
+      continue;
     if (s["approval"] == "local-pilot") {
       Path arc = s["archive"].asString();
       ro(arc);
@@ -371,8 +391,11 @@ Result launch(const Job &job, const Path &work, const Path &out,
     append(cmd, {"--ro-bind", tantivy_reference() / name,
                  Path("/opt/brick-reference") / name});
   // Only dependencies committed by the parent enter the worker namespace.
-  if (job.name.starts_with("qualify-")) {
-    const auto batch = load(work / "batch.json");
+  if (!replay.isNull()) {
+    ro(work / "batch.json");
+    for (const auto &parent : job.parents)
+      ro(work / parent);
+  } else if (job.name.starts_with("qualify-")) {
     ro(work / "batch.json");
     ro(batch["parent"].asString());
     if (batch["profile"]["probe_schema"] == tar_alias_probes) {

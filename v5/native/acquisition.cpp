@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 namespace v5 {
 std::string compact_hash(const J &j) {
@@ -46,10 +47,16 @@ J sources() {
   }
   return result;
 }
-void inventory(const Path &dest) {
+void inventory(const Path &dest, const std::string &selected_source) {
   auto base = verified_base();
   J seen = object();
   auto registry = sources();
+  if (!selected_source.empty()) {
+    const auto source = std::as_const(registry)[selected_source];
+    check(source["approval"] == "local-pilot" && source["method"] == "signed-local-package",
+          "Scoped worker inventory requires an approved signed source");
+    registry = object({{selected_source, source}});
+  }
   for (const auto &id : registry.getMemberNames()) {
     const auto &s = registry[id];
     if (s["approval"] == "local-pilot") {
@@ -71,7 +78,7 @@ void inventory(const Path &dest) {
        "/usr/share/pacman/keyrings/archlinux.gpg"});
   J signers = object();
   for (const auto &s : registry) {
-    if (s["method"] != "signed-local-package")
+    if (s["approval"] != "local-pilot" || s["method"] != "signed-local-package")
       continue;
     auto arc = s["archive"].asString();
     auto status =
@@ -87,12 +94,14 @@ void inventory(const Path &dest) {
                 s["files"][file].asString(),
             "package member mismatch: " + file);
   }
-  auto lzip = registry["gnu-lzip"];
-  for (const auto &file : lzip["files"].getMemberNames())
-    check(sha(run({"bsdtar", "-xOf", lzip["archive"].asString(),
-                   "lzip-1.26/" + Path(file).filename().string()})) ==
-              lzip["files"][file].asString(),
-          "lzip member mismatch");
+  if (selected_source.empty()) {
+    const auto &lzip = std::as_const(registry)["gnu-lzip"];
+    for (const auto &file : lzip["files"].getMemberNames())
+      check(sha(run({"bsdtar", "-xOf", lzip["archive"].asString(),
+                     "lzip-1.26/" + Path(file).filename().string()})) ==
+                lzip["files"][file].asString(),
+            "lzip member mismatch");
+  }
   write(
       dest / "inputs.json",
       object({{"sources", seen},

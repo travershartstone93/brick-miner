@@ -303,8 +303,8 @@ void check_queue_space(const Path &work, const J &limits) {
 void initialize_queue(const Path &work, const J &batch) {
   check_corpus(work);
   auto registry = registry_config();
-  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
   auto pins = queue_pins(batch, registry);
+  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch, registry);
   auto identity = sha(dump(pins));
   auto limits = registry["queue_policy"]["limits"];
   check_queue_space(work, limits);
@@ -366,7 +366,7 @@ void advance(const Path &work, unsigned max_steps) {
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
   const auto limits = registry["queue_policy"]["limits"];
-  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch);
+  auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch, registry);
   recover(db, work, limits["max_attempts"].asUInt());
   for (unsigned i = 0; i < max_steps; ++i) {
     check(setting(db, "cancelled") == "0", "queue cancelled at checkpoint");
@@ -470,7 +470,7 @@ J queue_status(const Path &work) {
     verify_discovery(registry_config(), batch["nomination"]);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
-  unsigned qualified = 0, staged = 0;
+  unsigned qualified = 0, staged = 0, exploratory_tests = 0;
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -499,12 +499,16 @@ J queue_status(const Path &work) {
     if (r[0] == "stage" && r[4] == "done")
       status["manifest_sha256"] =
           load(work / "stage/checkpoint.json")["manifest_sha256"];
+    if (r[0].starts_with("test-") && r[3] == "exploratory" && r[4] == "done")
+      ++exploratory_tests;
   }
   if (batch.isMember("nomination")) {
     status["nomination"] = batch["nomination"];
     status["outcomes"] = object({{"qualified_known_bindings", qualified},
         {"staged_known_bindings", staged}, {"new_distinct_capabilities", 0},
         {"production_activation", false}});
+    if (!exploratory_replay(batch).isNull())
+      status["outcomes"]["exploratory_standalone_replays"] = exploratory_tests;
   }
   db.script("COMMIT");
   return status;

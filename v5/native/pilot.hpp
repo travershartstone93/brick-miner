@@ -36,7 +36,7 @@ Path tantivy_reference();
 J select_binding(const J &rows, const std::string &capability,
                  const std::string &brick, const std::string &input,
                  const std::string &output);
-void inventory(const Path &dest);
+void inventory(const Path &dest, const std::string &selected_source = {});
 void extract(const Path &dest, const std::string &route);
 void extract_latch(const Path &dest);
 J retained_source(const Path &dest, const std::string &id,
