@@ -65,6 +65,12 @@ J site(const J &row, const Lines &lines, const std::string &member, const J &pin
       {"owner",row["owner"]},{"symbol",row["symbol"]},{"signature",row["signature"]},{"kind",row["kind"]}});
 }
 
+bool named_at(const J &row, const Lines &lines, const std::string &name) {
+  const auto &line = at(lines,row["line"].asUInt());
+  const auto column = row["column"].asUInt();
+  return column > 0 && column <= line.size() && line.compare(column - 1, name.size() + 1, name + "(") == 0;
+}
+
 J byte_witness(const std::string &member, const J &pin, const Lines &lines,
                const J &begin, const J &end, const J &extent) {
   const auto &owner = end["owner"];
@@ -82,18 +88,148 @@ J byte_witness(const std::string &member, const J &pin, const Lines &lines,
   const auto alias_line = char_alias_line(lines,first,alias);
   if (!alias_line || std::numeric_limits<unsigned char>::digits != 8)
     return {};
-  const auto names_line = [&](const J &row, const std::string &name) {
-    const auto &line = at(lines,row["line"].asUInt());
-    const auto column = row["column"].asUInt();
-    return column > 0 && column <= line.size() && line.compare(column - 1, name.size() + 1, name + "(") == 0;
-  };
-  if (!names_line(begin,"begin") || !names_line(end,"end") || !names_line(extent,extent_name))
+  if (!named_at(begin,lines,"begin") || !named_at(end,lines,"end") || !named_at(extent,lines,extent_name))
     return {};
   const auto &type = at(lines,alias_line);
   return object({{"rule","const_char_pointer_range_extent"},{"unit","byte"},
       {"extent",site(extent,lines,member,pin)},{"begin",site(begin,lines,member,pin)},
       {"end",site(end,lines,member,pin)},
       {"iterator_alias",object({{"line",alias_line},{"line_sha256",sha(type)},{"source_line",type}})}});
+}
+
+// Keep matching confined to short definitions at scanner-identified declaration sites.
+struct Definition {
+  std::string parameters, body;
+  J fragment;
+};
+
+Definition definition(const Lines &lines, const J &row, const std::string &result_type) {
+  const auto first = row["line"].asUInt();
+  const auto symbol = row["symbol"].asString(), owner = row["owner"].asString();
+  if (owner.empty() || !symbol.starts_with(owner + "::"))
+    return {};
+  const auto name = symbol.substr(owner.size() + 2);
+  const auto declaration = result_type + " " + symbol;
+  if (!at(lines,first).starts_with(declaration + "(") || !named_at(row,lines,name))
+    return {};
+  std::string text;
+  for (unsigned i = first; i < lines.size() && i - first < 10; ++i) {
+    text += lines[i] + "\n";
+    const auto open = text.find('{',declaration.size());
+    const auto semicolon = text.find(';',declaration.size());
+    if (semicolon < open)
+      return {};
+    const auto close = open == std::string::npos ? open : text.find('}',open + 1);
+    if (close != std::string::npos)
+      return {text.substr(declaration.size(),open - declaration.size()),text.substr(open + 1,close - open - 1),
+          object({{"first_line",first},{"last_line",i},{"source_sha256",sha(text)},{"source",text}})};
+  }
+  return {};
+}
+
+std::string utf_string_result(const J &method) {
+  const auto signature = method["signature"].asString();
+  for (const auto *type : {"std::u16string","std::u32string"})
+    if (signature == std::string(type) + " () const")
+      return type;
+  return {};
+}
+
+J conversion_shape(const Lines &lines, const Definition &conversion, bool utf32) {
+  static const std::regex const_receiver(R"(\(\) const\s*)");
+  static const std::regex copy_units(
+      R"(\s*return\s+std::u16string\(reinterpret_cast<const char16_t\s*\*>\(\w+\(\)\),\s*\w+\(\)\);\s*)");
+  static const std::regex converted_units(
+      R"(\s*std::u32string\s+(\w+)\((\w+)\(\),\s*char32_t\(0\)\);)"
+      R"(\s*const\s+(\w+)\s+(\w+)\s*=\s*(\w+)\(reinterpret_cast<const char16_t\s*\*>\(\w+\(\)\),\s*\2\(\),\s*\1\.data\(\)\);)"
+      R"(\s*\1\.resize\(\4\);\s*return\s+\1;\s*)");
+  if (!std::regex_match(conversion.parameters,const_receiver))
+    return {};
+  if (!utf32)
+    return std::regex_match(conversion.body,copy_units) ? object({{"kind","copies_utf16_units"}}) : J();
+
+  std::smatch match;
+  if (!std::regex_match(conversion.body,match,converted_units))
+    return {};
+  const std::regex helper("\\s*static\\s+" + match[3].str() + "\\s+" + match[5].str() +
+      "\\(const char16_t\\s*\\*\\s*\\w+,\\s*" + match[3].str() + "\\s+\\w+,\\s*char32_t\\s*\\*\\s*\\w+\\);\\s*");
+  unsigned found = 0;
+  for (unsigned i = 1; i < conversion.fragment["first_line"].asUInt(); ++i) {
+    if (std::regex_match(lines[i],helper)) {
+      if (found)
+        return {};
+      found = i;
+    }
+  }
+  return found ? object({{"kind","transcodes_utf16_into_utf32_elements"},{"helper_declaration_line",found},
+      {"helper_declaration",lines[found]},{"helper_declaration_sha256",sha(lines[found])}}) : J();
+}
+
+J composition_witness(const std::string &member, const J &pin, const Lines &lines,
+                      const J &convert, const J &consumer) {
+  const auto type = utf_string_result(convert), owner = convert["owner"].asString();
+  if (type.empty() || owner.empty() || convert["kind"] != "CXXMethod" || consumer["kind"] != "CXXMethod" ||
+      consumer["owner"] != owner || consumer["signature"] != owner + " (const " + type + " &)")
+    return {};
+  const bool utf32 = type == "std::u32string";
+  const auto conversion = definition(lines,convert,type);
+  const auto shape = conversion_shape(lines,conversion,utf32);
+  if (shape.isNull())
+    return {};
+  const auto use = definition(lines,consumer,owner);
+  const std::regex argument("\\(const " + type + "\\s*&\\s*(\\w+)\\)\\s*");
+  std::smatch match;
+  if (!std::regex_match(use.parameters,match,argument))
+    return {};
+  const auto receiver = match[1].str();
+  const std::regex length_use("\\s*return\\s+\\w+\\(" + receiver +
+      "\\.data\\(\\),\\s*\\w+\\(" + receiver + "\\.size\\(\\)\\)\\);\\s*");
+  if (!std::regex_match(use.body,length_use))
+    return {};
+  return object({{"rule","utf_string_conversion_then_element_count"},
+      {"unit",utf32 ? "unicode_code_point" : "utf16_code_unit"},
+      {"condition",utf32 ? "Well-formed UTF-16 and conversion preserves one UTF-32 element per decoded scalar."
+                         : "Counts UTF-16 units; a supplementary scalar can occupy two units."},
+      {"input_representation","utf16_code_units"},{"intermediate_type",type},
+      {"intermediate_element_unit",utf32 ? "utf32_code_unit" : "utf16_code_unit"},
+      {"conversion",object({{"declaration",site(convert,lines,member,pin)},{"definition",conversion.fragment},
+                             {"shape",shape}})},
+      {"element_count",object({{"receiver_type",type},{"member_function","size"},
+          {"evidence_kind","signed_typed_call_site_and_standard_string_element_extent"},
+          {"usage_declaration",site(consumer,lines,member,pin)},{"usage_definition",use.fragment}})}});
+}
+
+J compositions(const J &declarations, const std::map<std::string, std::string> &headers,
+               const std::string &scope, const J &pins) {
+  using Key = std::pair<std::string,std::string>;
+  std::map<Key,std::vector<const J *>> methods;
+  for (const auto &row : declarations)
+    if (row["kind"] == "CXXMethod")
+      methods[{row["member"].asString(),row["owner"].asString()}].push_back(&row);
+  auto found = array();
+  std::set<std::tuple<std::string,std::string,std::string>> seen;
+  for (const auto &convert : declarations) {
+    const auto type = utf_string_result(convert);
+    if (type.empty() || convert["kind"] != "CXXMethod")
+      continue;
+    const auto file = convert["member"].asString(), owner = convert["owner"].asString();
+    const auto full = scope + "/" + file;
+    const auto key = std::make_tuple(file,convert["symbol"].asString(),type);
+    if (seen.contains(key))
+      continue;
+    const auto lines = lines_of(headers.at(file));
+    for (const auto *use : methods.at({file,owner})) {
+      const auto proof = composition_witness(full,pins[full],lines,convert,*use);
+      if (proof.isNull())
+        continue;
+      found.append(proof);
+      seen.insert(key);
+      break;
+    }
+    if (found.size() == max_witnesses)
+      break;
+  }
+  return found;
 }
 
 J screen(const J &request, const J &witnesses, unsigned raw_matches) {
@@ -105,7 +241,7 @@ J screen(const J &request, const J &witnesses, unsigned raw_matches) {
     item["relation_to_requested_unit"] = fits ? "matches" : "different_unit";
     evidence.append(std::move(item));
   }
-  return object({{"schema",measurement_screen_schema},{"request",request},{"raw_ranked_matches",raw_matches},
+  return object({{"schema",legacy_measurement_screen_schema},{"request",request},{"raw_ranked_matches",raw_matches},
       {"state",matches ? "plausible_unit_lead" : "measurement_evidence_gap"},
       {"matching_unit_leads",matches},{"signed_unit_witnesses",evidence},
       {"scope","Bounded static recognition of octet extents from signed C++ pointer ranges. Other measures require their own evidence."},
@@ -114,6 +250,29 @@ J screen(const J &request, const J &witnesses, unsigned raw_matches) {
           : array({"no supported signed declaration establishes the requested quantity",
                    "lexical hits do not establish a measured unit"})},
       {"qualification_authorized",false}});
+}
+
+J composition_screen(const J &request, const J &direct, const J &composed, unsigned raw_matches) {
+  auto result = screen(request,direct,raw_matches);
+  result["schema"] = measurement_screen_schema;
+  auto links = array();
+  unsigned matches = 0;
+  for (auto link : composed) {
+    const bool fits = link["unit"] == request["unit"]["id"];
+    matches += fits;
+    link["relation_to_requested_unit"] = fits ? "conditional_match" : "different_unit";
+    links.append(std::move(link));
+  }
+  result["signed_composition_witnesses"] = links;
+  result["matching_composition_leads"] = matches;
+  result["matching_unit_leads"] = result["matching_unit_leads"].asUInt() + matches;
+  result["scope"] = "Signed static octet extents and bounded UTF string conversion followed by element count.";
+  if (matches) {
+    result["state"] = "conditional_composition_lead";
+    result["unresolved"] = array({"record input encoding and bridge to UTF-16",
+        "malformed-input behavior","runtime ABI and conversion behavior","per-record adapter and ordering"});
+  }
+  return result;
 }
 } // namespace
 
@@ -141,7 +300,8 @@ J measurement_request(const J &task, const J &vocabulary, const std::string &voc
 
 J screen_measurements(const J &request, const J &declarations,
                       const std::map<std::string, std::string> &headers,
-                      const std::string &scope, const J &pins, unsigned raw_matches) {
+                      const std::string &scope, const J &pins, unsigned raw_matches,
+                      std::string_view schema) {
   using Key = std::tuple<std::string,std::string,std::string>;
   std::map<Key,std::vector<const J *>> methods;
   for (const auto &row : declarations)
@@ -173,23 +333,38 @@ J screen_measurements(const J &request, const J &declarations,
     if (witnesses.size() == max_witnesses)
       break;
   }
-  return screen(request,witnesses,raw_matches);
+  if (schema == legacy_measurement_screen_schema)
+    return screen(request,witnesses,raw_matches);
+  check(schema == measurement_screen_schema, "Unknown measured API screen schema");
+  return composition_screen(request,witnesses,compositions(declarations,headers,scope,pins),raw_matches);
 }
 
-void verify_measurement_screen(const J &request, const Path &archive, const J &report) {
+void verify_measurement_screen(const J &request, const Path &archive, const J &report, std::string_view schema) {
   if (request.isNull()) {
     check(!report.isMember("measurement_screen"), "Unexpected measured API evidence");
     return;
   }
   const auto &saved = report["measurement_screen"];
   const auto &witnesses = saved["signed_unit_witnesses"], &pins = report["coverage"]["header_sha256"];
+  const bool with_composition = schema == measurement_screen_schema;
+  check((with_composition || schema == legacy_measurement_screen_schema) && saved["schema"].asString() == schema,
+        "Frozen measured API screen schema changed");
   check(witnesses.isArray() && witnesses.size() <= max_witnesses, "Invalid frozen measured API witnesses");
+  const auto &links = saved["signed_composition_witnesses"];
+  check(!with_composition || (links.isArray() && links.size() <= max_witnesses),
+        "Invalid frozen measured API composition witnesses");
   std::set<std::string> members;
-  for (const auto &item : witnesses) {
-    const auto member = item["extent"]["member"].asString();
-    check(pins[member].isString() && !member.empty(), "Measured API witness is outside signed declaration coverage");
+  const auto add_member = [&](const J &row) {
+    const auto member = row["member"].asString();
+    check(!member.empty() && member.starts_with(report["coverage"]["scope"].asString() + "/") &&
+          pins[member].isString(), "Measured API witness is outside signed declaration coverage");
     members.insert(member);
-  }
+  };
+  for (const auto &item : witnesses)
+    add_member(item["extent"]);
+  if (with_composition)
+    for (const auto &item : links)
+      add_member(item["conversion"]["declaration"]);
   const auto contents = members.empty() ? std::map<std::string,std::string>() : packaged_evidence_members(archive,members);
   auto checked = array();
   std::set<std::pair<std::string,std::string>> seen;
@@ -203,7 +378,23 @@ void verify_measurement_screen(const J &request, const Path &archive, const J &r
     check(!proof.isNull(), "Frozen measured API witness lacks a signed octet extent");
     checked.append(std::move(proof));
   }
-  check(dump(saved) == dump(screen(request,checked,report["ranking"]["direct_matches"].asUInt())),
+  auto checked_links = array();
+  seen.clear();
+  if (with_composition)
+    for (const auto &item : links) {
+      const auto &convert = item["conversion"]["declaration"];
+      const auto member = convert["member"].asString();
+      const auto &bytes = contents.at(member);
+      check(sha(bytes) == pins[member].asString() && seen.emplace(member,convert["symbol"].asString()).second,
+            "Measured API composition member or declaration changed");
+      auto proof = composition_witness(member,pins[member],lines_of(bytes),convert,item["element_count"]["usage_declaration"]);
+      check(!proof.isNull(), "Frozen measured API composition lacks a signed conversion or count use");
+      checked_links.append(std::move(proof));
+    }
+  const auto raw_matches = report["ranking"]["direct_matches"].asUInt();
+  const auto expected = with_composition ? composition_screen(request,checked,checked_links,raw_matches)
+                                        : screen(request,checked,raw_matches);
+  check(dump(saved) == dump(expected),
         "Frozen measured API evidence differs from its typed request or signed witnesses");
 }
 } // namespace v5

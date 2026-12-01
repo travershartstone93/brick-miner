@@ -2,7 +2,6 @@
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "gap_admission.hpp"
-#include "measurement_discovery.hpp"
 #include "pilot.hpp"
 #include "retained_import.hpp"
 #include "upstream_documentation.hpp"
@@ -658,7 +657,7 @@ J declaration_sites(const J &source, const J &rows) {
 
 void verify_declaration_ranking(const Path &policy, const std::string &policy_pin,
                                 const Path &demand, const std::string &demand_pin, const J &report,
-                                const J &measurement) {
+                                const J &measurement, std::string_view measurement_schema) {
   const auto request = read_request(policy, policy_pin);
   const auto input = read_demand(demand, demand_pin);
   check(report["schema"] == "unllm.upstream-declaration-ranking/2" && report["source"] == request.policy &&
@@ -671,7 +670,7 @@ void verify_declaration_ranking(const Path &policy, const std::string &policy_pi
             report["candidate_executions"].asUInt() == 0,
         "Frozen upstream declaration evidence differs from the pinned request or scanner");
   verify_coverage(request, report["coverage"]);
-  verify_measurement_screen(measurement,request.archive,report);
+  verify_measurement_screen(measurement,request.archive,report,measurement_schema);
   if (report.isMember("upstream_documentation"))
     check(request.policy.isMember("public_headers") &&
               dump(report["upstream_documentation"]) == dump(packaged_callable_documentation(
@@ -681,7 +680,7 @@ void verify_declaration_ranking(const Path &policy, const std::string &policy_pi
 
 J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
                              const Path &demand_path, const std::string &demand_pin,
-                             const J &measurement) {
+                             const J &measurement, std::string_view measurement_schema) {
   const auto request = read_request(policy_path, policy_pin);
   const auto input = read_demand(demand_path, demand_pin), task = task_from(input);
   const auto &policy = request.policy;
@@ -713,7 +712,7 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
   if (!measurement.isNull()) {
     check(measurement["typed_task_sha256"] == compact_hash(task), "Measured API request differs from the scanned task");
     report["measurement_screen"] = screen_measurements(measurement,scan.declarations,scan.module.headers,scope,
-        scan.coverage["header_sha256"],report["ranking"]["direct_matches"].asUInt());
+        scan.coverage["header_sha256"],report["ranking"]["direct_matches"].asUInt(),measurement_schema);
   }
   return report;
 }
