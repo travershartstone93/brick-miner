@@ -2,6 +2,7 @@
 #include "declaration_rank.hpp"
 #include "gap_admission.hpp"
 #include "pilot.hpp"
+#include "upstream_documentation.hpp"
 #include <QTemporaryDir>
 #include <archive.h>
 #include <archive_entry.h>
@@ -488,6 +489,11 @@ void verify_declaration_ranking(const Path &policy, const std::string &policy_pi
               coverage["archive_bytes_extracted"].asUInt64() <= policy["max_bytes"].asUInt() &&
               coverage["skipped_headers"].isArray(), "Frozen package header discovery differs from the pinned policy");
   }
+  if (report.isMember("upstream_documentation"))
+    check(request.policy.isMember("public_headers") &&
+              dump(report["upstream_documentation"]) == dump(packaged_callable_documentation(
+                request.archive, request.policy["package"]["sha256"], report["ranking"]["ranked"])),
+          "Frozen packaged documentation differs from callable-bound archive evidence");
 }
 
 J rank_upstream_declarations(const Path &policy_path, const std::string &policy_pin,
@@ -570,6 +576,9 @@ J rank_upstream_declarations(const Path &policy_path, const std::string &policy_
         {"headers_with_declarations",Json::UInt(producing.size())},{"directories_scanned",inventory["directories"]},
         {"archive_bytes_extracted",Json::UInt64(module.bytes)},{"ranked_declaration_inventory",declarations.size()},
         {"declaration_inventory_sha256",compact_hash(declarations)},{"header_sha256",pins},{"skipped_headers",skipped}});
+    if (!report["ranking"]["ranked"].empty())
+      report["upstream_documentation"] = packaged_callable_documentation(request.archive,
+          policy["package"]["sha256"], report["ranking"]["ranked"]);
   }
   return report;
 }

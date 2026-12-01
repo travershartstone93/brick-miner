@@ -85,7 +85,7 @@ J assess_declaration(const J &declaration, const std::string &algorithm) {
 }
 } // namespace
 
-J assess_file_digest_adapters(const J &task, const J &roles, const J &declarations) {
+J assess_file_digest_adapters(const J &task, const J &roles, const J &declarations, const J &documentation) {
   const auto &input = task["input"], &output = task["output"];
   const auto port = output["port"].asString();
   constexpr std::string_view suffix = "_hex";
@@ -104,8 +104,26 @@ J assess_file_digest_adapters(const J &task, const J &roles, const J &declaratio
         "Missing admitted file digest role descriptions");
   const bool lower_hex = output_meaning.asString().find("lowercase hexadecimal") != std::string::npos;
   auto candidates = array();
-  for (const auto &declaration : declarations)
-    candidates.append(assess_declaration(declaration, algorithm));
+  const auto &manuals = documentation["callables"];
+  check(documentation.isNull() || (manuals.isArray() && manuals.size() == declarations.size()),
+        "Packaged documentation differs from ranked declaration count");
+  for (Json::ArrayIndex i = 0; i < declarations.size(); ++i) {
+    auto candidate = assess_declaration(declarations[i], algorithm);
+    if (!documentation.isNull()) {
+      const auto &manual = manuals[i];
+      check(manual["declaration_sha256"] == candidate["declaration"]["sha256"],
+            "Crossed callable documentation assessment");
+      auto unknown = array();
+      for (const auto *category : {"buffer", "ownership", "return", "interaction"})
+        if (manual["claims"][category].empty())
+          unknown.append(category);
+      candidate["prototype_unknown"] = candidate["unknown"];
+      candidate.removeMember("unknown");
+      candidate["upstream_documentation"] = object({{"state",manual["state"]},{"page",manual["page"]},
+          {"record_sha256",compact_hash(manual)},{"claims",manual["claims"]},{"unknown_categories",unknown}});
+    }
+    candidates.append(std::move(candidate));
+  }
   return object({{"schema","unllm.static-adapter-assessment/1"},{"state","review_required"},
       {"algorithm_requested",algorithm},{"typed_task_sha256",compact_hash(task)},
       {"role_contracts",object({{"input",input_meaning},{"output",output_meaning}})},

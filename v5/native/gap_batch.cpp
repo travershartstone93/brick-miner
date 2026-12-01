@@ -433,11 +433,14 @@ J search_record(const Batch &batch, const Export &row, const J &packet) {
       {"export_evidence_sha256",row.evidence_key},{"packet",packet}});
   if (row.verification["schema"] == verifier_v2 &&
       (packet["source"].isMember("public_headers") || packet["source"].isMember("public_header"))) {
-    auto assessment = assess_file_digest_adapters(row.gap["typed_task"], row.roles, ranking["ranked"]);
+    const auto &documentation = packet["upstream_documentation"];
+    auto assessment = assess_file_digest_adapters(row.gap["typed_task"], row.roles, ranking["ranked"], documentation);
     if (!assessment.isNull()) {
       assessment["evidence"] = object({{"gap_sha256",row.entry["gap"]["sha256"]},
           {"checked_sha256",row.entry["checked"]["sha256"]},{"checker_sha256",row.verification["checker_sha256"]},
           {"origin_vocabulary",row.entry["origin"]["vocabulary"]},{"ranking_packet_sha256",record["packet_sha256"]}});
+      if (!documentation.isNull())
+        assessment["evidence"]["upstream_documentation_sha256"] = sha(dump(documentation));
       record["adapter_assessment"] = std::move(assessment);
     }
   }
@@ -633,12 +636,12 @@ void verify_gap_nominations(const J &registry, const J &nomination) {
     const bool missed = next_empty < empty.size() && empty[next_empty]["export_evidence_sha256"] == row.evidence_key;
     const auto &record = missed ? empty[next_empty++] : pending[next_pending++];
     const auto &packet = record["packet"];
+    verify_declaration_ranking(verified.policy, verified.module["policy"]["sha256"].asString(),
+        reference_path(experiment_root(), gap), gap["sha256"].asString(), packet);
     check(dump(record) == dump(search_record(verified, row, packet)) &&
               (record["state"] == "no_source_lead") == missed, "Frozen gap nomination evidence changed");
     if (missed)
       record_empty_search(verified, row);
-    verify_declaration_ranking(verified.policy, verified.module["policy"]["sha256"].asString(),
-        reference_path(experiment_root(), gap), gap["sha256"].asString(), packet);
   }
   check(next_empty == empty.size() && next_pending == pending.size() &&
             dump(nomination["gap_batch"]) == dump(verified.summary), "Frozen gap batch differs from verified exports");
