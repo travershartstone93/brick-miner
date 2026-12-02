@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "family_batch.hpp"
 #include "migration_reports.hpp"
 #include "retained_import.hpp"
 #include "qualified_bindings.hpp"
@@ -893,11 +894,16 @@ J input_claim_parent(const Path &package, const J &manifest) {
 } // namespace
 
 J verify(const Path &package, const std::string &expected) {
-  return verify_projection(package, verified_manifest(package, expected));
+  const auto manifest = verified_manifest(package,expected);
+  if (manifest["interfaces"].isMember("scoped_family_stage"))
+    return verify_family_stage(package,manifest);
+  return verify_projection(package,manifest);
 }
 
 J verify_intake_inventory(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package, expected);
+  if (manifest["interfaces"].isMember("scoped_family_stage"))
+    return verify_family_stage(package,manifest);
   if (!manifest["interfaces"].isMember("input_record_claims"))
     return verify_projection(package, manifest);
   const auto parent = input_claim_parent(package, manifest);

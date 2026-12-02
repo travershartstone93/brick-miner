@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "family_batch.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -7,7 +8,8 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR] [--discovery-module ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR | --family-batch FREEZE SHA256 | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
+                 "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
@@ -24,6 +26,11 @@ int main(int argc, char **argv) try {
   if (cmd == "verify") {
     check(argc == 4, "expected package and manifest digest");
     std::cout << dump(verify(fs::canonical(argv[2]), argv[3]));
+    return 0;
+  }
+  if (cmd == "freeze-family-batch") {
+    check(argc == 6, "Expected family parent, manifest, approval and source revision");
+    std::cout << dump(freeze_family_batch(fs::canonical(argv[2]),argv[3],argv[4],argv[5]));
     return 0;
   }
   if (cmd == "status" || cmd == "cancel") {
@@ -49,8 +56,9 @@ int main(int argc, char **argv) try {
         "unknown command " + cmd);
   int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : cmd == "unattended" ? 6 : 3;
   std::string profile = "path-parts";
-  Path gap_batch, producer_root;
-  std::string gap_pin, discovery_module;
+  Path gap_batch, producer_root, family_freeze;
+  std::string gap_pin, discovery_module, family_pin;
+  bool family_controls = false;
   if (cmd == "backfill" && argc >= offset + 2 &&
       std::string(argv[offset]) == "--profile") {
     profile = argv[offset + 1];
@@ -65,6 +73,14 @@ int main(int argc, char **argv) try {
       std::string_view(argv[offset]) == "--producer-root") {
     producer_root = fs::absolute(argv[offset + 1]).lexically_normal();
     offset += 2;
+  }
+  if (cmd == "unattended" && gap_batch.empty() && producer_root.empty() &&
+      argc >= offset + 3 && (std::string_view(argv[offset]) == "--family-batch" ||
+                             std::string_view(argv[offset]) == "--family-controls")) {
+    family_controls = std::string_view(argv[offset]) == "--family-controls";
+    family_freeze = fs::canonical(argv[offset + 1]);
+    family_pin = argv[offset + 2];
+    offset += 3;
   }
   if ((!gap_batch.empty() || !producer_root.empty()) && argc >= offset + 2 &&
       std::string_view(argv[offset]) == "--discovery-module") {
@@ -90,7 +106,12 @@ int main(int argc, char **argv) try {
     initialize_queue(work);
   } else if (cmd == "backfill" || cmd == "unattended") {
     const auto package = fs::canonical(argv[2]);
-    if (cmd == "unattended" && gap_batch.empty() && producer_root.empty()) {
+    if (!family_freeze.empty()) {
+      check(package == fs::canonical(argv[4]) && std::string_view(argv[3]) == argv[5],
+            "Scoped family comparison must use its approved parent");
+      work = reserve_family_batch(package,argv[3],family_freeze,family_pin,family_controls);
+      std::cout << work.string() << std::endl;
+    } else if (cmd == "unattended" && gap_batch.empty() && producer_root.empty()) {
       work = reserve_exploratory_run(package,argv[3],fs::canonical(argv[4]),argv[5]);
       std::cout << work.string() << std::endl;
     } else {

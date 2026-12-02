@@ -1,0 +1,29 @@
+#pragma once
+#include "queue.hpp"
+
+namespace v5 {
+inline constexpr auto family_batch_schema = "unllm.scoped-family-batch/1";
+inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
+inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
+
+J freeze_family_batch(const Path &parent, const std::string &pin, const Path &approval,
+                      const std::string &revision);
+J validate_family_freeze(const Path &parent, const std::string &pin, const Path &frozen,
+                         const std::string &frozen_pin);
+J family_release_pin(const J &frozen, const std::string &frozen_pin, bool controls);
+J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
+                    const std::string &frozen_pin, Json::Int64 started, bool controls);
+Path reserve_family_batch(const Path &parent, const std::string &pin, const Path &frozen,
+                          const std::string &frozen_pin, bool controls);
+void verify_family_batch(const J &batch);
+std::vector<Job> family_batch_jobs(const J &batch);
+void qualify_family_declaration(const J &batch, const std::string &name, const Path &out);
+void stage_family_batch(const J &batch, const Path &work, const Path &out);
+J verify_family_stage(const Path &package, const J &manifest);
+void rebuild_additive_projections(const Path &package, const Path &reader);
+J family_member_bytes(const J &family, const Path &out = {});
+void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);
+J family_profile(const J &declaration);
+void verify_family_observation(const J &receipt, const J &profile);
+J family_reference_controls();
+} // namespace v5

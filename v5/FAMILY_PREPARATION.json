@@ -1,0 +1,22 @@
+{
+  "schema": "brick-miner.family-preparation/1",
+  "scope": "first approved three-family batch",
+  "prepared_controls": [
+    {"meaning": "next_lexicographic_permutation", "source": "GNU libstdc++", "basis": "Inspected specific declaration and Doxygen before writing its matching rule."},
+    {"meaning": "previous_lexicographic_permutation", "source": "GNU libstdc++", "basis": "Inspected specific declaration and Doxygen before writing its matching rule."},
+    {"meaning": "is_nondecreasing_sequence", "source": "GNU libstdc++", "basis": "Inspected declaration, documentation and a call to the boundary-returning variant."},
+    {"meaning": "sequence_nondecreasing_prefix_length", "source": "GNU libstdc++", "basis": "Boundary-returning variant of the prepared sortedness meaning."},
+    {"meaning": "gregorian_iso_weekday", "source": "QtCore", "basis": "Inspected the public Gregorian getter declaration before the matching rule."},
+    {"meaning": "gregorian_ordinal_day", "source": "QtCore", "basis": "Inspected the public Gregorian getter declaration before the matching rule."},
+    {"meaning": "gregorian_month_day_count", "source": "QtCore", "basis": "Inspected the public Gregorian getter declaration before the matching rule."},
+    {"meaning": "gregorian_year_day_count", "source": "QtCore", "basis": "Inspected the public Gregorian getter declaration before the matching rule."}
+  ],
+  "fresh_signature_families": [
+    "two iterator inputs with a compatible iterator-position result",
+    "const, parameter-free byte-array operation with an owned byte-array result"
+  ],
+  "fresh_hypotheses_provenance": "Finite independent sequence-position and ASCII byte models were authored with synthetic probe inputs before inspecting unprepared API names. The scored worker applies the same observation adapter shape and probe generator to each compatible declaration. A unique measured match is required before the ordinary typed trial.",
+  "known_scope": "Identity, retained live matches, retained detached matches, and variants of prepared meanings are ineligible for unfamiliar acquisition credit.",
+  "manual_input": "Source-family approvals, header scopes, native signature and oracle families, shared adapters, and this exclusion ledger were authored during preparation. Scored runs receive a frozen approval, parent and native worker pin. No per-candidate selector, adapter, expected output or runtime edit is supplied.",
+  "oracle_claim_limit": "Only observations over the frozen finite domain. Broader formal, resource and platform claims remain unknown."
+}

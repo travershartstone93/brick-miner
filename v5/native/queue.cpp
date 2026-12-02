@@ -2,6 +2,7 @@
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
+#include "family_batch.hpp"
 #include "gap_batch.hpp"
 #include "utc_family.hpp"
 #include <algorithm>
@@ -219,6 +220,10 @@ J frozen_batch(Database &db, const Path &work) {
 }
 
 void verify_discovery(const J &registry, const J &batch) {
+  if (batch["schema"] == family_batch_schema) {
+    verify_family_batch(batch);
+    return;
+  }
   const auto &nomination = batch["nomination"];
   if (nomination.isMember("gap_batch"))
     verify_gap_nominations(registry, nomination);
@@ -449,6 +454,46 @@ void prepare_exploratory_queue(const Path &work) {
   sync_path(survey);
 }
 
+Path reserve_family_batch(const Path &parent, const std::string &pin, const Path &frozen,
+                          const std::string &frozen_pin, bool controls) {
+  check_corpus(frozen);
+  check(digest(frozen) == frozen_pin, "Family freeze pin differs");
+  const auto marker = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/BASELINE.READY";
+  check(controls || (fs::is_regular_file(marker) && !fs::is_symlink(marker)),"Awaiting public BASELINE.READY");
+  const auto scope = frozen.parent_path();
+  check(scope.parent_path() == runs, "Family freeze must be stored in a reserved experiment directory");
+  const auto locked_inputs = validate_family_freeze(parent,pin,frozen,frozen_pin);
+  const auto release_pin = family_release_pin(locked_inputs,frozen_pin,controls);
+  Lock lease(runs / ".v5-worker.lock");
+  const auto work = scope / (controls ? "development" : "scored");
+  const auto request = scope / (controls ? "development-request.json" : "request.json");
+  const auto identity = object({{"parent",parent.string()},{"parent_sha256",pin},
+      {"freeze_sha256",frozen_pin},{"ready_sha256",controls ? J() : J(digest(marker))},
+      {"release_sha256",release_pin}});
+  if (!controls) {
+    const auto reservation = runs / ".v5-first-family-batch-reservation.json";
+    const auto authority = object({{"queue_root",scope.string()},{"identity",identity}});
+    if (!fs::exists(reservation))
+      write_exploration_checkpoint(reservation,dump(authority));
+    check(load(reservation) == authority,"Approved scored family batch was already reserved");
+  }
+  if (!fs::exists(request))
+    write_exploration_checkpoint(request,dump(object({{"identity",identity},
+        {"started_at",Json::Int64(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()))}})));
+  const auto saved = load(request);
+  check(saved["identity"] == identity,"Reserved family batch differs from its frozen identity");
+  if (fs::exists(work / "queue.sqlite"))
+    return work;
+  check(!fs::exists(work),"Unsafe scoped family queue directory");
+  const auto batch = plan_family_batch(parent,pin,locked_inputs,frozen_pin,saved["started_at"].asInt64(),controls);
+  QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
+  check(temp.isValid(),"Cannot reserve scoped family queue");
+  initialize_queue(temp.path().toStdString(),batch);
+  fs::rename(temp.path().toStdString(),work);
+  sync_path(scope);
+  return work;
+}
+
 J plan_pickup_update(const Path &work) {
   validate_location(work);
   Database db(work / "queue.sqlite", true);
@@ -532,6 +577,15 @@ void initialize_queue(const Path &work, const J &batch) {
            s.get(ok ? "approval_reference" : "reason", "requires source review")
                .asString()});
     }
+    if (batch["schema"] == family_batch_schema) {
+      for (const auto &source : batch["inventory"]) {
+        const auto &origin = source["source"];
+        db.insert("INSERT INTO source VALUES(?,?,?)",
+            {origin["id"].asString(), "scoped local family",
+             source["scheduled"].asUInt() ? "Finite approved source with scheduled signature comparisons"
+                                           : "Finite approved source retained at inventory"});
+      }
+    }
     auto weights = registry["queue_policy"]["stream_weights"];
     for (auto &name : weights.getMemberNames())
       db.insert("INSERT INTO stream(name,weight) VALUES(?,?)",
@@ -566,6 +620,7 @@ void advance(const Path &work, unsigned max_steps) {
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
   const auto limits = registry["queue_policy"]["limits"];
+  const bool family = batch["schema"] == family_batch_schema;
   auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch, registry);
   recover(db, work, limits["max_attempts"].asUInt());
   for (unsigned i = 0; i < max_steps; ++i) {
@@ -575,7 +630,12 @@ void advance(const Path &work, unsigned max_steps) {
     check(blocked.empty(),
           blocked.empty() ? ""
                           : "qualification requires review: " + blocked[0][0]);
-    auto next = db.query(
+    auto next = family ? db.query(
+        R"sql(SELECT j.name,j.id,j.state,j.attempts,j.receipt FROM job j
+       WHERE j.state='ready' AND NOT EXISTS (SELECT 1 FROM dependency d JOIN job p ON d.requires=p.name WHERE d.job=j.name AND p.state!='done')
+       ORDER BY COALESCE((SELECT SUM(a.finished-a.started) FROM attempt a JOIN job other ON other.name=a.job
+                          WHERE a.finished IS NOT NULL AND other.source=j.source),0) >= CAST(? AS INTEGER), j.name LIMIT 1)sql",
+        {batch["freeze"]["initial_family_seconds"].asString()}) : db.query(
         R"sql(SELECT j.name,j.id,j.state,j.attempts,j.receipt FROM job j JOIN stream s ON s.name=j.stream
        WHERE j.state='ready' AND NOT EXISTS (SELECT 1 FROM dependency d JOIN job p ON d.requires=p.name WHERE d.job=j.name AND p.state!='done')
        ORDER BY CAST(s.service AS REAL)/s.weight, j.score DESC, j.name LIMIT 1)sql");
@@ -585,6 +645,14 @@ void advance(const Path &work, unsigned max_steps) {
       return;
     }
     check_queue_space(work, limits);
+    auto step_limits = limits;
+    if (family) {
+      const auto remaining = batch["deadline"].asInt64() -
+          std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+      check(remaining > 0,"Scoped family batch exceeded its one-hour wall budget");
+      step_limits["wall_seconds_per_step"] = Json::UInt(
+          std::min<Json::Int64>(remaining,limits["wall_seconds_per_step"].asUInt()));
+    }
     auto row = next[0];
     auto selected = std::find_if(jobs.begin(), jobs.end(), [&](const Job &j) {
       return j.name == row[0];
@@ -608,7 +676,7 @@ void advance(const Path &work, unsigned max_steps) {
     check(fs::create_directory(tmp), "attempt directory collision");
     Result p;
     try {
-      p = launch(*selected, work, tmp, limits);
+      p = launch(*selected, work, tmp, step_limits);
       if (p.status == 0 && selected->name == "stage")
         check(sha(dump(environment_pins())) == setting(db, "config_hash"),
               "qualification inputs changed before staged publication");
@@ -670,7 +738,7 @@ J queue_status(const Path &work) {
     verify_discovery(registry_config(), batch);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
-  unsigned qualified = 0, staged = 0, exploratory_tests = 0;
+  unsigned qualified = 0, staged = 0, exploratory_tests = 0, family_qualified = 0, family_staged = 0;
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -695,6 +763,17 @@ J queue_status(const Path &work) {
         staged += result["manifest_sha256"].isString();
       }
     }
+    if (batch["schema"] == family_batch_schema && r[4] == "done") {
+      check(digest(work / r[0] / "checkpoint.json") == r[6],"Changed family checkpoint");
+      job["qualification"] = load(work / r[0] / "result.json");
+      if (r[0] == "family-stage") {
+        family_staged = job["qualification"]["members"].size();
+        if (family_staged)
+          status["family_stage"] = object({{"package",(work / r[0] / "package").string()},
+              {"manifest_sha256",job["qualification"]["manifest_sha256"]}});
+      } else if (job["qualification"]["disposition"] == "ordinary-qualified")
+        ++family_qualified;
+    }
     status["jobs"].append(job);
     if (r[0] == "stage" && r[4] == "done")
       status["manifest_sha256"] =
@@ -709,6 +788,12 @@ J queue_status(const Path &work) {
         {"production_activation", false}});
     if (!exploratory_replay(batch).isNull())
       status["outcomes"]["exploratory_standalone_replays"] = exploratory_tests;
+    if (batch["schema"] == family_batch_schema) {
+      status["outcomes"]["family_ordinary_qualified"] = family_qualified;
+      status["outcomes"]["development_controls"] = batch["development_controls"];
+      status["outcomes"]["family_staged"] = family_staged;
+      status["outcomes"]["new_distinct_capabilities"] = family_staged;
+    }
   }
   db.script("COMMIT");
   return status;

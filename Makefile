@@ -37,7 +37,7 @@ check-project: $(BUILD_DIR)/project-miner $(BUILD_DIR)/brick-scan $(BUILD_DIR)/p
 $(BUILD_DIR)/package-pilot: project-input/package.cpp $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,common probes project link))
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
 
-V5_OBJECTS = acquisition integration pilot_api projections retained_import qualified_bindings category_coverage category_discovery database worker queue latch fifo measures xxhash sequences prefix file_qualification binding_identity archive_names decoded_text backfill digest_nomination declaration_rank upstream_documentation gap_admission gap_batch adapter_assessment measurement_discovery exploratory registered_source_pass utc_family cli
+V5_OBJECTS = acquisition integration pilot_api projections retained_import qualified_bindings category_coverage category_discovery database worker queue latch fifo measures xxhash sequences prefix file_qualification binding_identity archive_names decoded_text backfill digest_nomination declaration_rank upstream_documentation gap_admission gap_batch adapter_assessment measurement_discovery exploratory registered_source_pass utc_family family_batch family_profile family_stage cli
 V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
@@ -227,3 +227,10 @@ $(BUILD_DIR)/v5-xpath-input: tests/v5/xpath-input.cpp tests/v5/xpath-input.hpp
 
 $(BUILD_DIR)/v5-xpath-admission: tests/v5/xpath-admission.cpp tests/v5/xpath-input.hpp $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS))) | $(BUILD_DIR)/v5-xpath-input
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(V5_LIBS) -o "$@"
+
+.PHONY: check-v5-family
+check-v5-family: $(BUILD_DIR)/v5-family-check
+	"$<"
+
+$(BUILD_DIR)/v5-family-check: tests/v5/family_batch.cpp $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS)))
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $^ $(V5_LIBS) -o "$@"

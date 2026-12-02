@@ -4,6 +4,7 @@
 #include "gap_batch.hpp"
 #include "migration_reports.hpp"
 #include "queue.hpp"
+#include "family_batch.hpp"
 #include "utc_family.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
@@ -806,6 +807,8 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
 }
 
 std::vector<Job> backfill_jobs(const J &batch, const J &registry) {
+  if (batch["schema"] == family_batch_schema)
+    return family_batch_jobs(batch);
   check(batch["schema"] == schema && batch["candidates"].isObject(), "Unknown backfill plan");
   std::vector<Job> jobs;
   for (const auto &name : batch["candidates"].getMemberNames()) {

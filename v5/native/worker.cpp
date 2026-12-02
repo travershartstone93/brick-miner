@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "family_batch.hpp"
 #include "exploratory.hpp"
 #include <QProcess>
 #include <algorithm>
@@ -214,10 +215,29 @@ J environment_pins() {
 }
 J worker_step(const std::string &name, const Path &work, const Path &out) {
   const auto start = std::chrono::steady_clock::now();
-  const auto replay = fs::is_regular_file(work / "batch.json")
-      ? exploratory_replay(load(work / "batch.json")) : J();
+  const auto batch_config = fs::is_regular_file(work / "batch.json") ? load(work / "batch.json") : J();
+  const auto replay = exploratory_replay(batch_config);
   const auto &approval = replay["approval"];
-  if (name.starts_with("qualify-")) {
+  if (batch_config["schema"] == family_batch_schema) {
+    if (name == "family-stage")
+      stage_family_batch(batch_config,work,out);
+    else {
+      check(batch_config["candidates"].isMember(name),"Unscheduled family worker");
+      try {
+        qualify_family_declaration(batch_config,name,out);
+      } catch (const std::exception &error) {
+        auto result = object({{"disposition","pending"},{"reason",std::string(error.what()).substr(0,8192)}});
+        if (fs::is_directory(out / ".test-programs")) {
+          result["program_sha256"] = tree_hashes(out / ".test-programs");
+          write(out / "result.json",result);
+          run({"sync","-f",out / "result.json"});
+          fs::remove_all(out / ".test-programs");
+        } else
+          write(out / "result.json",result);
+        fs::remove_all(out / ".bundle");
+      }
+    }
+  } else if (name.starts_with("qualify-")) {
     const auto batch = load(work / "batch.json");
     check(batch["candidates"].isMember(name), "Unscheduled batch worker");
     try {
@@ -374,6 +394,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
   ro(verified_base());
   auto registry = sources();
   for (auto &s : registry) {
+    if (batch["schema"] == family_batch_schema)
+      break;
     if (!replay.isNull() && s["id"] != replay["approval"]["source"])
       continue;
     if (s["approval"] == "local-pilot") {
@@ -391,7 +413,19 @@ Result launch(const Job &job, const Path &work, const Path &out,
     append(cmd, {"--ro-bind", tantivy_reference() / name,
                  Path("/opt/brick-reference") / name});
   // Only dependencies committed by the parent enter the worker namespace.
-  if (!replay.isNull()) {
+  if (batch["schema"] == family_batch_schema) {
+    ro(work / "batch.json");
+    ro(batch["parent"].asString());
+    ro(runs / family_detached_review);
+    for (const auto &f : batch["freeze"]["packages"])
+      if (job.source == f["id"].asString()) {
+        const auto archive = f["archive"].asString();
+        ro(archive);
+        ro(archive + ".sig");
+      }
+    for (const auto &parent : job.parents)
+      ro(work / parent);
+  } else if (!replay.isNull()) {
     ro(work / "batch.json");
     for (const auto &parent : job.parents)
       ro(work / parent);

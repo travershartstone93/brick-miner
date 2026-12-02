@@ -1,6 +1,7 @@
 #include "reviewed_batch.hpp"
 #include "bundle.hpp"
 #include "category_discovery.hpp"
+#include "family_batch.hpp"
 #include "database.hpp"
 #include "migration_reports.hpp"
 #include "numeric_demand.hpp"
@@ -385,16 +386,7 @@ Path stage(const Path &parent, const Batch &batch, bool historical = false) {
     const auto bundle_pin = seal(bundle);
     for (const auto *path : {"SHA256SUMS", "verification.json"})
       save(package / "bundle" / path, bundle.at(path));
-    rebuild_review_projections(package, work / "tantivy-query");
-    const auto discovery = category_discovery_interface();
-    for (const auto *field : {"lexical_pack", "facts", "rules"})
-      fs::remove_all(package / discovery[field].asString());
-    const auto records = load(package / qualified_records)["records"];
-    auto exact = array();
-    for (const auto &record : records)
-      exact.append(record["binding"]);
-    add_exact_binding_table(package / "contracts.sqlite", exact);
-    build_qualified_categories(package, records);
+    rebuild_additive_projections(package, work / "tantivy-query");
 
     auto manifest = expected_manifest(batch, bundle_pin, historical);
     fs::remove(package / "manifest.json");
