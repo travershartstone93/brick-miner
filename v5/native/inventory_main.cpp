@@ -846,11 +846,23 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (action == "--stage-reviewed-binding" || action == "--stage-reviewed-bindings") {
-    check(argc == 8 && std::string_view(argv[5]) == "--source-registry",
+    check(argc >= 8 && std::string_view(argv[5]) == "--source-registry",
           "Expected --stage-reviewed-binding BINDING or --stage-reviewed-bindings BATCH, "
           "followed by PACKAGE SHA256 --source-registry FILE SHA256");
-    const auto out = stage_reviewed_bindings(fs::canonical(argv[3]), argv[4], argv[6], argv[7],
-                                             argv[2], action == "--stage-reviewed-bindings");
+    const auto parent = fs::canonical(argv[3]);
+    const bool batch = action == "--stage-reviewed-bindings";
+    CurrentContractImportReview review;
+    int next = 8;
+    if (argc >= 11 && std::string_view(argv[next]) == "--current-contract-review") {
+      review = {fs::canonical(argv[next + 1]),argv[next + 2],verify_numeric_demand};
+      next += 3;
+    }
+    if (argc == next + 1 && std::string_view(argv[next]) == "--preflight") {
+      std::cout << dump(preflight_reviewed_bindings(parent,argv[4],argv[6],argv[7],argv[2],batch,review));
+      return 0;
+    }
+    check(argc == next,"Expected optional --current-contract-review FILE SHA256 and --preflight");
+    const auto out = stage_reviewed_bindings(parent,argv[4],argv[6],argv[7],argv[2],batch,review);
     std::cout << out.string() << '\n' << digest(out) << '\n';
     return 0;
   }
@@ -1010,7 +1022,8 @@ int main(int argc, char **argv) try {
       "[--git-leads-sha256 SHA256], "
       "--prepare-pending-source-review PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 --git-leads FILE SHA256, "
       "--review-staged-bindings PACKAGE SHA256 --source-registry FILE SHA256 [--parent PACKAGE], "
-      "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256, "
+      "--stage-reviewed-binding BINDING PACKAGE SHA256 --source-registry FILE SHA256 "
+      "[--current-contract-review FILE SHA256] [--preflight], "
       "--stage-reviewed-bindings BATCH PACKAGE SHA256 --source-registry FILE SHA256, "
       "--stage-qualified-archives PACKAGE SHA256 REGULAR --source-registry FILE SHA256, "
       "--stage-qualified-categories PACKAGE SHA256, "

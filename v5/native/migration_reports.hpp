@@ -215,9 +215,19 @@ miner::Path review_staged_bindings(const miner::Path &package, const std::string
                                    const miner::Path &registry,
                                    const std::string &registry_pin,
                                    const miner::Path &parent = {});
+struct CurrentContractImportReview {
+  miner::Path file;
+  std::string pin;
+  miner::J (*verify_numeric)(const miner::Path &, const std::string &) = nullptr;
+};
+miner::J preflight_reviewed_bindings(const miner::Path &parent, const std::string &pin,
+                                     const miner::Path &registry, const std::string &registry_pin,
+                                     const std::string &selection, bool batch,
+                                     const CurrentContractImportReview &review = {});
 miner::Path stage_reviewed_bindings(const miner::Path &parent, const std::string &pin,
                                     const miner::Path &registry, const std::string &registry_pin,
-                                    const std::string &selection, bool batch);
+                                    const std::string &selection, bool batch,
+                                    const CurrentContractImportReview &review = {});
 miner::Path stage_qualified_archives(const miner::Path &parent, const std::string &pin,
                                     const miner::Path &regular, const miner::Path &registry,
                                     const std::string &registry_pin);

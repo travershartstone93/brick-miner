@@ -224,8 +224,9 @@ J import_disposition(const Catalog &catalog, const J &binding, const J &source) 
 }
 } // namespace
 
-J review_current_run_relation(const Path &handoff, const std::string &pin,
-                              NumericStageVerifier &verify_numeric) {
+namespace {
+J derive_current_run_relation(const Path &handoff, const std::string &pin,
+                               NumericStageVerifier &verify_numeric, bool include_historical_admission) {
   const auto handoff_ref = object({{"path",handoff.string()},{"sha256",pin}});
   const auto packet = load(evidence_file(handoff_ref));
   check(packet["schema"] == "unllm.station-itinerary-checkpoint/1" &&
@@ -367,8 +368,7 @@ J review_current_run_relation(const Path &handoff, const std::string &pin,
                            "sources.json","contracts.json","contracts.sqlite","semantic-ports.json",
                            "semantic-vocabulary.json",qualified_records})
     artifacts[member] = catalog.manifest["files"][member];
-  const auto admission = import_disposition(catalog,binding,source);
-  return object({{"schema","unllm.current-run-relation-review/1"},{"status","verified_observations_pending_admission"},
+  auto review = object({{"schema","unllm.current-run-relation-review/1"},{"status","verified_observations_pending_admission"},
       {"producer_handoff",handoff_ref},{"goal",goal_ref},{"gap_id",compact_hash(identity)},
       {"catalog",selected_origin["catalog"]},{"checked_origins",origins},{"historical_intake",packet["frozen_baseline"]},
       {"selection",match},{"contract",contract},{"implementation",source},{"artifact_sha256",artifacts},
@@ -381,8 +381,36 @@ J review_current_run_relation(const Path &handoff, const std::string &pin,
               {"binary_sha256",staged["binary_sha256"]},{"emitted_sha256",staged["emitted_sha256"]},
               {"exact_removal",removed}})}})},
       {"current_ports",array({(*lead)["input"],(*lead)["output"]})},{"proposed_ports",proposed_ports},
-      {"same_shape_comparisons",comparisons},{"same_shape_outside_observation_cohort",pending},{"admission",admission},
+      {"same_shape_comparisons",comparisons},{"same_shape_outside_observation_cohort",pending},
       {"remaining_endpoint","LF writing and preservation obligations need independent consumer evidence. Existing detached writer scope is unchanged."},
       {"new_selectable_capabilities",0},{"provider_invocations",0},{"staged",false},{"production_activation",false}});
+  if (include_historical_admission)
+    review["admission"] = import_disposition(catalog,binding,source);
+  return review;
+}
+} // namespace
+
+J review_current_run_relation(const Path &handoff, const std::string &pin,
+                              NumericStageVerifier &verify_numeric) {
+  return derive_current_run_relation(handoff,pin,verify_numeric,true);
+}
+
+J verify_current_run_relation_evidence(const Path &review, const std::string &pin,
+                                       const Path &package, const std::string &package_pin,
+                                       const std::string &selection, NumericStageVerifier &verify_numeric) {
+  auto recorded = load(evidence_file(object({{"path",review.string()},{"sha256",pin}})));
+  check(recorded["catalog"] == object({{"path",package.string()},{"sha256",package_pin}}) &&
+        recorded["selection"]["identity"]["key"]["binding_id"] == selection,
+        "Current-contract review crosses the retained import parent or binding");
+  check(recorded["admission"]["disposition"] == "pending_exact_import_review" &&
+        recorded["admission"]["runtime_transfer_authorized"] == false,
+        "Expected observational review without transfer authority");
+  const auto &producer = recorded["producer_handoff"];
+  const auto derived = derive_current_run_relation(producer["path"].asString(),producer["sha256"].asString(),
+                                                   verify_numeric,false);
+  // Admission is rechecked by the importer. The archived gate result is not evidence of authority.
+  recorded.removeMember("admission");
+  check(dump(recorded) == dump(derived),"Current-contract review differs from the verified binding and observations");
+  return derived;
 }
 } // namespace v5

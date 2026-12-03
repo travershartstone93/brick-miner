@@ -4,6 +4,7 @@
 #include "retained_import.hpp"
 #include "qualified_bindings.hpp"
 #include "category_discovery.hpp"
+#include "run_relation_review.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -420,6 +421,8 @@ struct ReviewedInput {
 
 ReviewedInput reviewed_input(const J &member, const J &registrations, const J &active,
                              const Path &registry, const std::string &registry_pin, bool batch) {
+  check(!member.isMember("current_contract_import"),
+        "Current-contract approval requires composed-parent evidence verification");
   const auto target = member["binding_id"].asString();
   J selected;
   const auto &rows = active.isMember("active_dispositions") ? active["active_dispositions"]
@@ -586,22 +589,132 @@ Path prepare_qualified_batch(const Path &package, const std::string &pin,
   return out;
 }
 
-Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
-                             const Path &registry, const std::string &registry_pin,
-                             const std::string &selection, bool batch) {
+namespace {
+struct ReviewedImportPreparation {
+  std::vector<ReviewedInput> inputs;
+  J receipt;
+};
+
+J composed_import_decision(const J &batches, const std::string &selection,
+                           const std::string &scope_pin) {
+  auto matches = array();
+  J decision;
+  for (const auto &batch : batches.getMemberNames()) {
+    const auto &record = batches[batch];
+    const auto &members = record.isArray() ? record : record["members"];
+    for (const auto &member : members) {
+      if (member["binding_id"] != selection || !member.isMember("current_contract_import"))
+        continue;
+      const auto &grant = member["current_contract_import"];
+      check(grant.isObject() && grant.size() == 2 && grant["request_sha256"].isString() &&
+            (grant["decision"] == "approved" || grant["decision"] == "declined"),
+            "Malformed current-contract decision in reviewed import batch: " + batch);
+      if (grant["request_sha256"] != scope_pin)
+        continue;
+      check(decision.isNull() || decision == grant["decision"],
+            "Conflicting current-contract decisions for this exact scope");
+      decision = grant["decision"];
+      matches.append(batch);
+    }
+  }
+  return object({{"status",decision.isNull() ? J("missing") : decision},{"matched_batches",matches},
+                 {"registry_section","reviewed_import_batches"}});
+}
+
+J prepare_composed_import(const Path &parent, const std::string &pin, const J &manifest,
+                          const Path &registry, const J &registrations, const std::string &registry_pin,
+                          const std::string &selection, bool batch, const CurrentContractImportReview &review) {
+  check(!batch && !review.file.empty() && review.verify_numeric,
+        "Composed retained import requires a single binding and a pinned current-contract review");
+  const auto trusted = v5_root() / "sources.json";
+  check(fs::canonical(registry) == trusted && !fs::is_symlink(trusted),
+        "Composed retained import requires the trusted source admission registry");
+  check(registrations["schema"] == "unllm.source-registry/1" &&
+        registrations["reviewed_import_batches"].isObject(),"Invalid retained import registry");
+  const auto verified = verify_current_run_relation_evidence(review.file,review.pin,parent,pin,selection,*review.verify_numeric);
+  // This verification reconstructs the reviewed siblings. The legacy migration ledger is tied
+  // to its original path and bundle and cannot be rebased to a composed catalog.
+  const auto &files = manifest["files"];
+  constexpr auto composition = "evidence/reviewed-siblings/composition.json";
+  const auto coverage = load(parent / "coverage.json")["exact_binding_scope"];
+  const auto &binding = verified["selection"]["identity"];
+  const auto &ports = verified["proposed_ports"];
+  const auto &relation = verified["observation"];
+  const auto scope = object({{"schema","unllm.current-contract-import-scope/1"},
+      {"permission","isolated_exact_binding_import"},{"parent_sha256",pin},{"composition_sha256",files[composition]},
+      {"goal_sha256",verified["goal"]["sha256"]},{"gap_id",verified["gap_id"]},
+      {"current_review_sha256",review.pin},{"binding",binding},
+      {"observation_sha256",compact_hash(relation)},{"ordered_ports_sha256",compact_hash(ports)}});
+  const auto scope_pin = compact_hash(scope);
+  auto authority = composed_import_decision(registrations["reviewed_import_batches"],selection,scope_pin);
+  authority["registry"] = object({{"path",trusted.string()},{"sha256",registry_pin}});
+  const auto approval = authority["status"].asString();
+  const auto disposition = approval == "missing" ? "pending_exact_import_approval" :
+      approval == "declined" ? "exact_import_declined" : "exact_scope_approved";
+  return object({{"schema","unllm.retained-import-preflight/1"},{"disposition",disposition},
+      {"catalog",verified["catalog"]},
+      {"parent_verification",object({{"kind","reviewed-sibling-catalog"},{"proof",composition},
+          {"composition_sha256",files[composition]},{"coverage",coverage},
+          {"qualified_bindings_sha256",files[qualified_records]},
+          {"semantic_ports_sha256",files["semantic-ports.json"]},
+          {"conditional_view",manifest["interfaces"]["conditional_bindings"]},
+          {"conditional_document_sha256",files["conditional-bindings.json"]}})},
+      {"current_review",object({{"path",review.file.string()},{"sha256",review.pin}})},
+      {"goal",verified["goal"]},{"producer_handoff",verified["producer_handoff"]},
+      {"observed_relation",relation},{"current_ports",verified["current_ports"]},{"proposed_ports",ports},
+      {"original_postcondition_evidence",verified["contract"]["claims"]["postconditions"]["evidence"]},
+      {"requested_scope",scope},{"requested_scope_sha256",scope_pin},{"authority",authority},
+      {"selected_bindings",array()},{"provider_invocations",0},{"qualification_jobs",0},
+      {"reserved",false},{"generations_allocated",0},{"staged",false},{"activated",false}});
+}
+
+ReviewedImportPreparation prepare_reviewed_import(const Path &parent, const std::string &pin,
+    const Path &registry, const std::string &registry_pin, const std::string &selection, bool batch,
+    const CurrentContractImportReview &review) {
   const auto registry_bytes = bytes(registry);
   check(sha(registry_bytes) == registry_pin, "Reviewed binding registry pin mismatch");
   const auto registrations = parse(registry_bytes);
+  const auto source = bytes(parent / "manifest.json");
+  check(sha(source) == pin,"Retained import parent manifest pin differs");
+  const auto manifest = parse(source);
+  if (manifest["files"].isMember("evidence/reviewed-siblings/composition.json"))
+    return {{},prepare_composed_import(parent,pin,manifest,registry,registrations,registry_pin,selection,batch,review)};
+  check(review.file.empty(),"Current-contract review is outside the composed retained import route");
   const auto members = batch ? reviewed_import_members(registrations["reviewed_import_batches"], selection)
                              : array({object({{"binding_id", selection}, {"qualification_batch", "text-trim"}})});
   check(members.isArray() && !members.empty(), "Unknown reviewed import batch: " + selection);
   const auto active = reconcile_active_bindings(parent, pin, registry, registry_pin);
   std::vector<ReviewedInput> inputs;
+  auto proved = array();
   std::set<std::string> ids;
   for (const auto &member : members) {
     check(member["binding_id"].isString() && ids.insert(member["binding_id"].asString()).second,
           "Missing or duplicate reviewed import binding");
     inputs.push_back(reviewed_input(member, registrations, active, registry, registry_pin, batch));
+    proved.append(object({{"binding",inputs.back().binding},{"evidence",inputs.back().evidence}}));
+  }
+  return {std::move(inputs),object({{"schema","unllm.retained-import-preflight/1"},
+      {"disposition","verified_legacy_import_inputs"},{"parent_sha256",pin},{"registry_sha256",registry_pin},
+      {"reviewed_inputs",proved},{"provider_invocations",0},{"reserved",false},{"generations_allocated",0}})};
+}
+} // namespace
+
+J preflight_reviewed_bindings(const Path &parent, const std::string &pin, const Path &registry,
+                             const std::string &registry_pin, const std::string &selection, bool batch,
+                             const CurrentContractImportReview &review) {
+  return prepare_reviewed_import(parent,pin,registry,registry_pin,selection,batch,review).receipt;
+}
+
+Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
+                             const Path &registry, const std::string &registry_pin,
+                             const std::string &selection, bool batch,
+                             const CurrentContractImportReview &review) {
+  const auto prepared = prepare_reviewed_import(parent,pin,registry,registry_pin,selection,batch,review);
+  if (prepared.receipt.isMember("requested_scope")) {
+    const auto decision = prepared.receipt["authority"]["status"].asString();
+    check(decision == "approved","Composed retained import requires an approved exact decision: " +
+          prepared.receipt["requested_scope_sha256"].asString() + " (" + decision + ")");
+    throw std::runtime_error("Composed retained import needs its exact projection publisher after approval");
   }
 
   const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";
@@ -613,7 +726,7 @@ Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
   auto ports = load(package / "semantic-ports.json");
   auto coverage = load(package / "coverage.json");
   auto records = array();
-  for (const auto &input : inputs) {
+  for (const auto &input : prepared.inputs) {
     const auto destination = package / input.destination;
     fs::create_directories(destination.parent_path());
     fs::copy(input.archive, destination, fs::copy_options::recursive);
