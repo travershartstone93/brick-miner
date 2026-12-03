@@ -9,6 +9,7 @@
 #include "qualified_bindings.hpp"
 #include "reviewed_batch.hpp"
 #include "run_relation_review.hpp"
+#include "typed_reader_import.hpp"
 #include "utc_family.hpp"
 #include <algorithm>
 #include <iostream>
@@ -761,6 +762,19 @@ int main(int argc, char **argv) try {
         fs::canonical(argv[4]),argv[5],fs::canonical(argv[6]),argv[7],verify_numeric_demand));
     return 0;
   }
+  if (action == "--stage-reviewed-typed-reader") {
+    check(argc == 4,"Expected DECISION SHA256");
+    std::cout << dump(stage_reviewed_typed_reader(fs::canonical(argv[2]),argv[3]));
+    return 0;
+  }
+  if (action == "--lookup-reviewed-typed-reader") {
+    check(argc == 6,"Expected PACKAGE SHA256 QUERY SHA256");
+    const auto query = fs::canonical(argv[4]);
+    const auto input = bytes(query);
+    check(sha(input) == argv[5],"Typed reader query pin changed");
+    std::cout << dump(lookup_reviewed_typed_reader(fs::canonical(argv[2]),argv[3],parse(input)));
+    return 0;
+  }
   if (action == "--review-current-run-relation" || action == "--verify-current-run-relation") {
     const bool verify_review = action == "--verify-current-run-relation";
     check(argc == (verify_review ? 6 : 4),"Expected HANDOFF SHA256 [REVIEW SHA256]");
@@ -1020,6 +1034,7 @@ int main(int argc, char **argv) try {
       "--verify-reviewed-local-batch PACKAGE SHA256 PARENT QUALIFICATION SELECTION SHA256, "
       "--stage-reviewed-sibling-catalog PLAN SHA256, --verify-reviewed-sibling-catalog PACKAGE SHA256 PLAN SHA256, "
       "--return-composed-conditional PARENT SHA256 PACKAGE SHA256 DECISION SHA256, "
+      "--stage-reviewed-typed-reader DECISION SHA256, --lookup-reviewed-typed-reader PACKAGE SHA256 QUERY SHA256, "
       "--review-current-run-relation HANDOFF SHA256, --verify-current-run-relation HANDOFF SHA256 REVIEW SHA256, "
       "--stage-reviewed-family-return PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--verify-reviewed-family-return PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256, "
