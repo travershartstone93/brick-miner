@@ -582,7 +582,7 @@ J sqlite_trace(const J &reference, const J &prediction) {
   auto expected = array({1,initial["a_bound"],initial["b_bound"]});
   for (const auto *field : {"a_remaining","b_remaining"}) {
     const auto &rows = prediction[field];
-    expected.append(rows.size());
+    expected.append(Json::Int64(rows.size()));
     for (const auto &row : rows)
       expected.append(row);
   }
