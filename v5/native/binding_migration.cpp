@@ -592,12 +592,13 @@ Path prepare_qualified_batch(const Path &package, const std::string &pin,
 namespace {
 struct ReviewedImportPreparation {
   std::vector<ReviewedInput> inputs;
-  J receipt;
+  J receipt, verified_parent_return;
 };
 
 J prepare_composed_import(const Path &parent, const std::string &pin, const J &manifest,
                           const Path &registry, const J &registrations, const std::string &registry_pin,
-                          const std::string &selection, bool batch, const CurrentContractImportReview &review) {
+                          const std::string &selection, bool batch, const CurrentContractImportReview &review,
+                          J &verified_parent_return) {
   check(!batch && !review.file.empty() && review.verify_numeric,
         "Composed retained import requires a single binding and a pinned current-contract review");
   const auto trusted = v5_root() / "sources.json";
@@ -605,7 +606,8 @@ J prepare_composed_import(const Path &parent, const std::string &pin, const J &m
         "Composed retained import requires the trusted source admission registry");
   check(registrations["schema"] == "unllm.source-registry/1" &&
         registrations["reviewed_import_batches"].isObject(),"Invalid retained import registry");
-  const auto verified = verify_current_run_relation_evidence(review.file,review.pin,parent,pin,selection,*review.verify_numeric);
+  const auto verified = verify_current_run_relation_evidence(review.file,review.pin,parent,pin,selection,
+                                                              *review.verify_numeric,&verified_parent_return);
   // This verification reconstructs the reviewed siblings. The legacy migration ledger is tied
   // to its original path and bundle and cannot be rebased to a composed catalog.
   const auto &files = manifest["files"];
@@ -651,8 +653,12 @@ ReviewedImportPreparation prepare_reviewed_import(const Path &parent, const std:
   const auto source = bytes(parent / "manifest.json");
   check(sha(source) == pin,"Retained import parent manifest pin differs");
   const auto manifest = parse(source);
-  if (manifest["files"].isMember("evidence/reviewed-siblings/composition.json"))
-    return {{},prepare_composed_import(parent,pin,manifest,registry,registrations,registry_pin,selection,batch,review)};
+  if (manifest["files"].isMember("evidence/reviewed-siblings/composition.json")) {
+    J parent_return;
+    auto receipt = prepare_composed_import(parent,pin,manifest,registry,registrations,registry_pin,
+                                           selection,batch,review,parent_return);
+    return {{},std::move(receipt),std::move(parent_return)};
+  }
   check(review.file.empty(),"Current-contract review is outside the composed retained import route");
   const auto members = batch ? reviewed_import_members(registrations["reviewed_import_batches"], selection)
                              : array({object({{"binding_id", selection}, {"qualification_batch", "text-trim"}})});
@@ -688,7 +694,7 @@ Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
     const auto decision = prepared.receipt["authority"]["status"].asString();
     check(decision == "approved","Composed retained import requires an approved exact decision: " +
           prepared.receipt["requested_scope_sha256"].asString() + " (" + decision + ")");
-    return publish_composed_retained_import(parent,prepared.receipt,bytes(registry));
+    return publish_composed_retained_import(parent,prepared.receipt,bytes(registry),prepared.verified_parent_return);
   }
 
   const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";

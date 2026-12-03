@@ -20,7 +20,10 @@ J current_contract_import_decision(const J &batches, const std::string &selectio
                                    const std::string &scope_pin);
 // The ordinary importer supplies a verified preflight from the trusted registry.
 Path publish_composed_retained_import(const Path &parent, const J &preflight,
-                                      const std::string &registry_bytes);
+                                      const std::string &registry_bytes, const J &verified_parent_return = {});
+J composed_conditional_transfer_disposition(const Path &parent, const std::string &parent_pin,
+                                            const Path &package, const std::string &package_pin,
+                                            const J &verified_parent_return);
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,
                             const Path &trial, const std::string &trial_pin,
                             NumericStageVerifier &verify_numeric);

@@ -43,7 +43,7 @@ struct Catalog {
   }
 };
 
-Catalog open_catalog(const J &origin, NumericStageVerifier &verify_numeric) {
+Catalog open_catalog(const J &origin, NumericStageVerifier &verify_numeric, J *verified_return) {
   const Path package = origin["path"].asString();
   check_corpus(package);
   const auto file = evidence_file(object({{"path",(package / "manifest.json").string()},
@@ -52,8 +52,10 @@ Catalog open_catalog(const J &origin, NumericStageVerifier &verify_numeric) {
   constexpr auto composition = "evidence/reviewed-siblings/composition.json";
   if (catalog.manifest["files"].isMember(composition)) {
     const auto reviewed = load(catalog.member(composition));
-    verify_reviewed_sibling_catalog(package,catalog.pin.asString(),
+    auto handoff = verify_reviewed_sibling_catalog(package,catalog.pin.asString(),
         catalog.member("evidence/reviewed-siblings/inputs.json"),reviewed["inputs_sha256"].asString(),verify_numeric);
+    if (verified_return)
+      *verified_return = std::move(handoff);
   } else
     verify(package,catalog.pin.asString());
   return catalog;
@@ -226,7 +228,8 @@ J import_disposition(const Catalog &catalog, const J &binding, const J &source) 
 
 namespace {
 J derive_current_run_relation(const Path &handoff, const std::string &pin,
-                               NumericStageVerifier &verify_numeric, bool include_historical_admission) {
+                               NumericStageVerifier &verify_numeric, bool include_historical_admission,
+                               J *verified_parent_return = nullptr) {
   const auto handoff_ref = object({{"path",handoff.string()},{"sha256",pin}});
   const auto packet = load(evidence_file(handoff_ref));
   check(packet["schema"] == "unllm.station-itinerary-checkpoint/1" &&
@@ -257,7 +260,7 @@ J derive_current_run_relation(const Path &handoff, const std::string &pin,
   const auto &lookup = selected_origin["lookup"];
   check(lookup["reader_status"] == "reviewed_lf_framing" && lookup["required_operation"] == operation &&
         lookup["eligible_transforms"] == array(),"No checked current transform evidence gap");
-  const auto catalog = open_catalog(selected_origin["catalog"],verify_numeric);
+  const auto catalog = open_catalog(selected_origin["catalog"],verify_numeric,verified_parent_return);
   const auto rows = load(catalog.member(raw_member))["providers"], contracts = load(catalog.member("contracts.json"));
   const auto cases = load(catalog.member(cases_member)), direct = load(catalog.member(direct_member));
   const auto ordinary = load(catalog.member(emitted_member));
@@ -397,7 +400,8 @@ J review_current_run_relation(const Path &handoff, const std::string &pin,
 
 J verify_current_run_relation_evidence(const Path &review, const std::string &pin,
                                        const Path &package, const std::string &package_pin,
-                                       const std::string &selection, NumericStageVerifier &verify_numeric) {
+                                       const std::string &selection, NumericStageVerifier &verify_numeric,
+                                       J *verified_parent_return) {
   auto recorded = load(evidence_file(object({{"path",review.string()},{"sha256",pin}})));
   check(recorded["catalog"] == object({{"path",package.string()},{"sha256",package_pin}}) &&
         recorded["selection"]["identity"]["key"]["binding_id"] == selection,
@@ -407,7 +411,7 @@ J verify_current_run_relation_evidence(const Path &review, const std::string &pi
         "Expected observational review without transfer authority");
   const auto &producer = recorded["producer_handoff"];
   const auto derived = derive_current_run_relation(producer["path"].asString(),producer["sha256"].asString(),
-                                                   verify_numeric,false);
+                                                   verify_numeric,false,verified_parent_return);
   // Admission is rechecked by the importer. The archived gate result is not evidence of authority.
   recorded.removeMember("admission");
   check(dump(recorded) == dump(derived),"Current-contract review differs from the verified binding and observations");

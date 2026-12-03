@@ -54,6 +54,11 @@ constexpr auto composition_version = "unllm.reviewed-sibling-composition/1";
 constexpr auto composition_member = "evidence/reviewed-siblings/composition.json";
 using Rows = std::vector<Strings>;
 
+J ascii_argument_requirement(const J &input_port) {
+  return object({{"argument_index",0},{"input_port",input_port},{"predicate","ascii_byte_records"},
+                 {"scope","every_byte_of_every_record"},{"failure","reject_before_consumer"}});
+}
+
 Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
 Path export_authorities() { return v5_root() / "reviewed-family-exports.json"; }
 
@@ -66,7 +71,7 @@ struct Batch {
   J conditional_members;
   Files conditional_overlay;
   J composition, guarded_receipt;
-  J current_import;
+  J current_import, verified_parent_return;
 };
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
@@ -414,9 +419,7 @@ void record_conditional_member(Batch &batch, const Path &trial, const J &member,
           {"program_sha256",tested["program_sha256"]}})},
       {"input",facts["input"]},{"output",facts["output"]},{"output_role_definition",facts["output_role_definition"]},
       {"observation_scope",facts["observation_scope"]},{"restriction",restriction},{"witnesses",witnesses},
-      {"required_argument_proof",object({{"argument_index",0},{"input_port",key["from"]},
-          {"predicate",restriction["domain"]},{"scope","every_byte_of_every_record"},
-          {"failure","reject_before_consumer"}})},
+      {"required_argument_proof",ascii_argument_requirement(key["from"])},
       {"additional_limits","The ASCII predicate proves only byte range. Length and allocation bounds, framing, destination effects and any narrower domain need separate evidence."}}));
 }
 
@@ -764,9 +767,7 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
       const auto &key = member["key"];
       const auto id = key["binding_id"].asString();
       check(member["disposition"] == "requires_argument_proof" &&
-                member["required_argument_proof"] == object({{"argument_index",0},{"input_port",key["from"]},
-                    {"predicate","ascii_byte_records"},{"scope","every_byte_of_every_record"},
-                    {"failure","reject_before_consumer"}}) &&
+                member["required_argument_proof"] == ascii_argument_requirement(key["from"]) &&
                 by_id(ordinary,"id",id).isNull() && by_id(ordinary,"brick",key["component_id"]).isNull() &&
                 std::find(sql.begin(),sql.end(),Strings{id}) == sql.end(),
             "Conditional sibling became ordinary or changed its argument proof: " + id);
@@ -780,6 +781,8 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
           {"manifest_sha256",pin},{"record_sha256",files[current_import_record]},
           {"request_sha256",batch.selection_pin},{"members",batch.identities},
           {"memberships",membership_proof},{"conditional_binding_ids",conditional_ids},
+          {"conditional_return",composed_conditional_transfer_disposition(parent,
+              batch.current_import["requested_scope"]["parent_sha256"].asString(),package,pin,batch.verified_parent_return)},
           {"semantic_ports_sha256",files["semantic-ports.json"]},{"new_distinct_capabilities",0}});
     }
     auto result = batch.guarded_receipt;
@@ -1461,8 +1464,93 @@ J verify_reviewed_sibling_catalog(const Path &package, const std::string &pin,
   return handoff;
 }
 
+J composed_conditional_transfer_disposition(const Path &parent, const std::string &parent_pin,
+                                            const Path &package, const std::string &package_pin,
+                                            const J &verified_parent_return) {
+  const auto parent_bytes = selection_input(parent / "manifest.json",parent_pin);
+  const auto inherited = parse(parent_bytes);
+  const auto target = parse(selection_input(package / "manifest.json",package_pin));
+  const auto &import = target["interfaces"]["current_contract_import"];
+  const auto &view = inherited["interfaces"]["conditional_bindings"];
+  const auto member_bytes = [&](const std::string &name) {
+    const auto pin = inherited["files"][name].asString();
+    check(target["files"][name] == pin,"Conditional transfer changed inherited pin: " + name);
+    auto data = selection_input(project_file(package,name),pin);
+    check(digest(project_file(parent,name)) == pin,"Conditional transfer parent artifact changed: " + name);
+    return data;
+  };
+  check(parent_pin != package_pin && import["version"] == "unllm.current-contract-import/1" &&
+        import["record"] == current_import_record && import["parent_sha256"] == parent_pin &&
+        view == target["interfaces"]["conditional_bindings"] &&
+        view["schema"] == conditional_version && view["document"] == conditional_records &&
+        view["ordinary_lookup"] == "excluded","Conditional transfer crossed the source or successor catalog");
+  const auto record_pin = target["files"][current_import_record].asString();
+  const auto record = parse(selection_input(project_file(package,current_import_record),record_pin));
+  const auto &request = record["requested_scope"];
+  check(record["authority"]["status"] == "approved" &&
+        record["request_sha256"] == import["request_sha256"] &&
+        compact_hash(request) == record["request_sha256"].asString() &&
+        request["parent_sha256"] == parent_pin && request["composition_sha256"] == inherited["files"][composition_member] &&
+        selection_input(project_file(package,"evidence/current-contract-import/parent-manifest.json"),parent_pin) == parent_bytes,
+        "Conditional transfer does not join to the exact retained import");
+  const auto document = parse(member_bytes(conditional_records));
+  for (const auto &key : view.getMemberNames())
+    check(document[key] == view[key],"Conditional document differs from its inherited lineage");
+  auto members = array();
+  for (const auto &member : document["members"]) {
+    const auto &proof = member["required_argument_proof"], &key = member["key"];
+    check(member["disposition"] == "requires_argument_proof" &&
+          proof == ascii_argument_requirement(key["from"]),
+          "Inherited conditional member lost its argument-zero proof");
+    for (const auto &name : member["witnesses"].getMemberNames())
+      check(sha(member_bytes(name)) == member["witnesses"][name].asString(),"Inherited conditional witness changed");
+    const auto &implementation = member["implementation"];
+    check(sha(member_bytes(implementation["path"].asString())) == implementation["sha256"].asString() &&
+          sha(member_bytes(member["contract"].asString())) == member["producer_contract_sha256"].asString(),
+          "Inherited conditional contract or implementation changed");
+    members.append(object({{"key",key},{"logical_id",member["logical_id"]},{"binding_sha256",member["binding_sha256"]},
+        {"contract_sha256",member["producer_contract_sha256"]},{"implementation",implementation},
+        {"required_argument_proof",proof}}));
+  }
+  check(!members.empty(),"Conditional transfer requires an inherited guarded cohort");
+  J source;
+  if (!verified_parent_return.isNull()) {
+    const auto &handoff = verified_parent_return;
+    const auto handoff_path = parent.parent_path() / "handoff.json", receipt_path = parent.parent_path() / "receipt.json";
+    check(handoff["schema"] == "unllm.conditional-family-queue-return/1" && handoff["status"] == "verified" &&
+          handoff["package"] == parent.string() && handoff["manifest_sha256"] == parent_pin &&
+          handoff["receipt"] == receipt_path.string() &&
+          handoff["conditional_bindings_sha256"] == inherited["files"][conditional_records] &&
+          handoff["composition_sha256"] == inherited["files"][composition_member],
+          "Verified conditional source return crosses the import parent");
+    const auto source_bytes = bytes(handoff_path);
+    check(source_bytes == dump(handoff),"Verified conditional source handoff changed");
+    const auto receipt = parse(selection_input(receipt_path,handoff["receipt_sha256"].asString()));
+    check(receipt["schema"] == "unllm.conditional-family-return-receipt/1" && receipt["status"] == "verified" &&
+          receipt["manifest_sha256"] == parent_pin && receipt["lineage"] == view &&
+          receipt["conditional_members"].asUInt() == members.size() && receipt["production_activation"] == false,
+          "Conditional source receipt differs from its inherited guarded scope");
+    source = object({{"handoff",handoff_path.string()},{"handoff_sha256",sha(source_bytes)},
+                     {"receipt",receipt_path.string()},{"receipt_sha256",handoff["receipt_sha256"]}});
+  }
+  const auto scope = object({{"schema","unllm.conditional-successor-transfer-scope/1"},
+      {"permission","isolated_guarded_successor_return"},{"parent_sha256",parent_pin},{"successor_sha256",package_pin},
+      {"source_return",source},{"composition_sha256",request["composition_sha256"]},
+      {"import_request_sha256",record["request_sha256"]},{"import_record_sha256",record_pin},
+      {"conditional_document_sha256",inherited["files"][conditional_records]},{"lineage",view},{"members",members}});
+  // Frozen family authority and the exact ordinary import decision do not
+  // authorize a conditional return to a new target. Preserve the source
+  // release and record the decision needed for this successor.
+  return object({{"schema","unllm.conditional-successor-transfer-disposition/1"},
+      {"status","pending_conditional_transfer_approval"},
+      {"missing",source.isNull() ? array({"verified_conditional_return_for_parent","exact_successor_transfer_decision"}) :
+                                   array({"exact_successor_transfer_decision"})},
+      {"request",scope},{"request_sha256",compact_hash(scope)},{"ordinary_lookup","excluded"},
+      {"conditional_handoff_issued",false},{"production_activation",false}});
+}
+
 Path publish_composed_retained_import(const Path &parent, const J &preflight,
-                                      const std::string &registry_bytes) {
+                                      const std::string &registry_bytes, const J &verified_parent_return) {
   const auto &scope = preflight["requested_scope"], &binding = scope["binding"],
              &observation = preflight["observed_relation"], &authority = preflight["authority"];
   const auto pin = preflight["requested_scope_sha256"].asString();
@@ -1490,6 +1578,7 @@ Path publish_composed_retained_import(const Path &parent, const J &preflight,
         review["proposed_ports"] == preflight["proposed_ports"],
         "Current contract review crossed its exact scope");
   Batch batch;
+  batch.verified_parent_return = verified_parent_return;
   const auto parent_bytes = selection_input(parent / "manifest.json",scope["parent_sha256"].asString());
   batch.baseline = parse(parent_bytes);
   auto actual = tree_hashes(parent);
