@@ -1,6 +1,7 @@
 #include "family_semantics.hpp"
 #include "family_batch.hpp"
 #include "retained_import.hpp"
+#include "digest_qualification.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -107,8 +108,40 @@ void insert_term(J &terms, const std::string &name, const std::string &definitio
 }
 } // namespace
 
+namespace {
+bool guarded_digest(const J &facts) {
+  return facts["operator"] == "bounded_record_digest" &&
+      facts["relation"] == object({{"kind","map_each_record"},{"order","input"}}) &&
+      dump(facts["input_restriction"]) == dump(object({{"status","declared_by_adapter"},
+          {"discharge_required",true},{"argument_index",0},{"domain",object({{"max_bytes",4096}})}}));
+}
+
+J derive_digest_semantics(const Path &evidence, const J &result) {
+  const auto grant = load(evidence.parent_path() / "grant.json");
+  verify_digest_ordinary_member(evidence,result,grant);
+  const auto scope = load(evidence / "scope.json");
+  const auto algorithm = scope["algorithm"].asString();
+  const auto output_role = "record_" + algorithm + "_lowercase_hex";
+  auto pins = object();
+  for (const auto *name : {"adapter.hpp","result.json","scope.json","inference.json","cases.json",
+                           "standalone.json","integration.json","tested-programs.json","terminal-checkpoint.json",
+                           "main.cpp","component.hpp","resolved-runtime.txt"})
+    pins[name] = digest(evidence / name);
+  return object({{"schema",family_semantics_version},{"operator","bounded_record_digest"},
+      {"relation",object({{"kind","map_each_record"},{"order","input"}})},
+      {"input",port("ordered_text_records","sequence")},
+      {"output",port(output_role.c_str(),"per_input_item")},
+      {"output_role_definition","The lowercase hexadecimal " + algorithm + " digest of one byte record."},
+      {"observation_scope",witness_scope},{"witness_sha256",pins},
+      {"input_restriction",object({{"status","declared_by_adapter"},{"discharge_required",true},
+          {"argument_index",0},{"domain",object({{"max_bytes",scope["input"]["max_bytes_per_record"]}})}})}});
+}
+} // namespace
+
 J derive_family_semantics(const Path &evidence) {
   const auto result = load(evidence / "result.json");
+  if (result["declaration"]["form"] == digest_ordinary_form)
+    return derive_digest_semantics(evidence,result);
   const auto &profile = result["profile"];
   const auto inference = load(evidence / "inference.json");
   const auto cases = load(evidence / "cases.json");
@@ -159,14 +192,15 @@ J derive_family_semantics(const Path &evidence) {
 }
 
 void extend_family_vocabulary(J &vocabulary, const J &facts) {
-  check(facts["input_restriction"]["discharge_required"] == false,"Restricted observations cannot extend the ordinary selector");
+  check(facts["input_restriction"]["discharge_required"] == false || guarded_digest(facts),
+        "Restricted observations cannot extend the ordinary selector");
   insert_term(vocabulary["roles"],facts["output"]["role"].asString(),facts["output_role_definition"].asString());
   if (facts["output"]["unit"] == position_unit)
     insert_term(vocabulary["units"],position_unit,position_definition);
 }
 
 J family_semantic_ports(const J &contract, const J &raw, const J &facts, const std::string &citation) {
-  check(facts["input_restriction"]["discharge_required"] == false,
+  check(facts["input_restriction"]["discharge_required"] == false || guarded_digest(facts),
         "Refinement lacks a supported ordinary input-discharge path");
   auto result = array();
   const auto id = raw["id"].asString();

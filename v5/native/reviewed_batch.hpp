@@ -37,6 +37,8 @@ J verify_numeric_additive(const Path &package, const std::string &pin,
                           NumericStageVerifier &verify_numeric);
 Path stage_reviewed_family_return(const Path &parent, const Path &trial,
                                  const Path &direction, const std::string &direction_pin);
+J reviewed_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin,
+                         const Path &package = {}, const std::string &pin = {});
 J verify_reviewed_family_return(const Path &package, const std::string &pin, const Path &parent,
                                const Path &trial, const Path &direction, const std::string &direction_pin);
 std::string prospective_family_export_pin(const J &batch);

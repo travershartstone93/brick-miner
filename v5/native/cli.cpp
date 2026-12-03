@@ -2,6 +2,7 @@
 #include "family_batch.hpp"
 #include "gap_batch.hpp"
 #include "digest_qualification.hpp"
+#include "reviewed_batch.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -15,7 +16,8 @@ int main(int argc, char **argv) try {
                  "prepare-sqlite-proposal PACKAGE SHA256 PRIOR SHA256 REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256 | qualify-record-digests DECISION SHA256 | "
-                 "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES\n";
+                 "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES | "
+                 "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256]\n";
     return 0;
   }
   if (cmd == "--worker") {
@@ -44,6 +46,13 @@ int main(int argc, char **argv) try {
     const auto parsed = std::from_chars(input.begin(),input.end(),bound);
     check(parsed.ec == std::errc{} && parsed.ptr == input.end(),"Invalid admitted maximum record bytes");
     std::cout << dump(select_qualified_record_digest(fs::canonical(argv[2]),argv[3],argv[4],bound));
+    return 0;
+  }
+  if (cmd == "export-reviewed-record-digests") {
+    check(argc == 5 || argc == 7,"Expected parent, pinned digest qualification and optional pinned review");
+    const auto review = argc == 7 ? fs::canonical(argv[5]) : Path{};
+    std::cout << dump(reviewed_digest_export(fs::canonical(argv[2]),fs::canonical(argv[3]),argv[4],review,
+                                             argc == 7 ? argv[6] : ""));
     return 0;
   }
   if (cmd == "freeze-family-batch") {

@@ -4,6 +4,7 @@
 #include "family_batch.hpp"
 #include "family_semantics.hpp"
 #include "database.hpp"
+#include "digest_qualification.hpp"
 #include "migration_reports.hpp"
 #include "qualified_bindings.hpp"
 #include "retained_import.hpp"
@@ -286,7 +287,8 @@ J seal_exact_archive(const Path &target, Batch &batch, const J &exact, J manifes
 }
 
 J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, const J &member,
-                        const J &contract, const J &source_entry, const std::string &prefix) {
+                        const J &contract, const J &source_entry, const std::string &prefix,
+                        bool digest_form = false) {
   auto exact = member["binding"];
   const auto logical = exact["logical_id"].asString();
   const auto target = scratch / logical;
@@ -313,18 +315,26 @@ J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, co
   const auto integration = load(target / "integration.json");
   const auto &arms = integration["arms"];
   const auto tested = load(target / prefix / "tested-programs.json");
-  check(tested["checked_outputs"]["standalone.json"] == digest(target / "standalone.json") &&
+  J programs;
+  if (digest_form) {
+    verify_digest_ordinary_member(trial / prefix,load(trial / prefix / "result.json"),
+                                  load(trial / "evidence/family-batch/grant.json"));
+    programs = object({{"direct",standalone["program_sha256"]},{"staged/program",tested["ordinary"]}});
+  } else {
+    check(tested["checked_outputs"]["standalone.json"] == digest(target / "standalone.json") &&
         tested["checked_outputs"]["integration.json"] == digest(target / "integration.json") &&
         tested["program_sha256"]["direct"] == standalone["binary_sha256"] &&
         tested["program_sha256"]["staged/program"] == arms["staged"]["binary_sha256"] &&
         arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
         standalone["observations"].size() == load(target / "spec.json").size() &&
         standalone["observations"].size() == arms["staged"]["observations"].size(),
-        "Saved direct or ordinary qualification was not established through the scored worker");
+          "Saved direct or ordinary qualification was not established through the scored worker");
+    programs = tested["program_sha256"];
+  }
   write(target / "environment.json",object({{"standalone",standalone["build"]},
       {"emitted",arms["staged"]["build"]},{"returned_manifest_sha256",batch.approval["qualification_sha256"]}}));
   write(target / "tested-programs.json",object({{"verdict","passed"},
-      {"programs_sha256",tested["program_sha256"]},{"standalone_sha256",digest(target / "standalone.json")},
+      {"programs_sha256",programs},{"standalone_sha256",digest(target / "standalone.json")},
       {"integration_sha256",digest(target / "integration.json")},{"spec_sha256",digest(target / "spec.json")},
       {"environment_sha256",digest(target / "environment.json")}}));
   return seal_exact_archive(target,batch,exact,object({{"catalog_sha256",batch.approval["parent_sha256"]},
@@ -455,9 +465,20 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyR
   auto compatibility_contracts = load(parent / "contracts.json");
   auto compatibility_ports = load(parent / "semantic-ports.json");
   auto vocabulary = load(parent / "semantic-vocabulary.json");
+  const auto digest_batch = !frozen["digest_ordinary"].isNull();
+  if (digest_batch) {
+    check(semantic && !conditional && frozen["digest_ordinary"]["approval_sha256"] == pin,
+          "Bounded digest import requires its exact scoped authority");
+    auto paths = array({"evidence/family-batch/grant.json"});
+    for (const auto &name : frozen["digest_ordinary"]["capsule"].getMemberNames())
+      paths.append("evidence/family-batch/digest-capsule/" + name);
+    preserve_evidence(batch,trial,paths);
+  }
   if (semantic) {
     batch.semantic_review = object({{"schema",family_semantics_version}});
     batch.approval["scope"] = "Exact and semantic selection of evidence-reviewed sequence positions. Restricted transforms need input refinement discharge.";
+    if (digest_batch)
+      batch.approval["scope"] = "Exact bounded record-map selection only with the consumer's argument-zero byte-limit discharge.";
   }
   auto cards = load(parent / "bundle/catalog.json"), components = load(parent / "bundle/components.json"), ops = old_raw;
   const auto trial_cards = load(trial / "bundle/catalog.json"), trial_components = load(trial / "bundle/components.json");
@@ -498,8 +519,10 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyR
                                   by_id(frozen["packages"],"id",c["source"]["id"]),result,prefix);
       continue;
     }
-    check(form == "two-iterator-position" && key["from"] == "strings" && key["to"] == "integers" &&
-          c["claims"]["preconditions"]["detail"] == "Uses a finite ordered sequence of stored byte strings.",
+    const bool digest_form = digest_batch && form == digest_ordinary_form;
+    check((digest_form && key["from"] == "strings" && key["to"] == "strings") ||
+          (form == "two-iterator-position" && key["from"] == "strings" && key["to"] == "integers" &&
+           c["claims"]["preconditions"]["detail"] == "Uses a finite ordered sequence of stored byte strings."),
           "No reviewed broad-domain exact-binding profile for the returned declaration");
     const auto raw = by_id(trial_raw["providers"],"id",id);
     const auto component = key["component_id"];
@@ -529,7 +552,7 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyR
       registry["sources"].append(source);
     else
       check(prior == source,"The exact return would revise an inherited source approval");
-    const auto entry = sealed_family_archive(scratch.path().toStdString(),batch,trial,member,c,source,prefix);
+    const auto entry = sealed_family_archive(scratch.path().toStdString(),batch,trial,member,c,source,prefix,digest_form);
     const auto &identity = entry["binding"];
     batch.exact_document["records"].append(entry);
     batch.identities.append(identity);
@@ -553,7 +576,10 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyR
     check(ops["outcomes"][id].isNull(),"Returned effect would revise an inherited outcome");
     ops["outcomes"][id] = trial_raw["outcomes"][id];
     append_row(cards,by_id(trial_cards,"id",component),"id");
-    append_row(components,by_id(trial_components,"id",component),"id");
+    auto executable_component = by_id(trial_components,"id",component);
+    if (digest_form)
+      executable_component["packages"] = array({"libcrypto"});
+    append_row(components,executable_component,"id");
     const auto header = "bundle/" + c["source"]["header"].asString();
     check(!batch.baseline["files"].isMember(header),"Returned archive would replace an inherited header");
     batch.overlay[header] = bytes(project_file(trial,header));
@@ -1765,6 +1791,32 @@ Path stage_reviewed_family_return(const Path &parent, const Path &trial,
 J verify_reviewed_family_return(const Path &package, const std::string &pin, const Path &parent,
                                const Path &trial, const Path &direction, const std::string &direction_pin) {
   return readback(parent,package,pin,prepare_saved_family_return(parent,trial,direction,direction_pin));
+}
+
+J reviewed_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin,
+                         const Path &package, const std::string &pin) {
+  const auto review_path = trial / "evidence/family-batch/qualification.json";
+  const auto review = load(review_path);
+  const auto grant = load(trial / "evidence/family-batch/grant.json");
+  const auto &authority = grant["digest_ordinary"]["approval_sha256"];
+  const auto parent_pin = review["parent_sha256"].asString();
+  const auto qualified = verify_scoped_family_stage(trial,trial_pin,parent_pin);
+  check(authority.isString() && !authority.asString().empty() &&
+        load(trial / "evidence/family-batch/digest-capsule/ordinary-decision.json")["baseline"]["path"] == parent.string(),
+        "Expected an approved digest stage and its original parent");
+  const auto evidence = object({{"parent_sha256",parent_pin},{"stage",object({{"manifest_sha256",trial_pin},
+      {"verified_capabilities",qualified},{"members",review["members"]}})}});
+  const auto batch = prepare_family_return(parent,trial,{evidence,digest(review_path),authority.asString(),
+                                          "bounded-record-digests",true});
+  if (!package.empty())
+    return readback(parent,package,pin,batch);
+  const auto work = fresh_run("v5-reviewed-bounded-digests");
+  const auto staged = stage_in(parent,batch,work);
+  for (const auto *name : {"qualified-query","tantivy-query","category-query"})
+    fs::remove(work / name);
+  return object({{"package",object({{"path",staged.string()},{"sha256",digest(staged / "manifest.json")}})},
+      {"receipt",object({{"path",(work / "receipt.json").string()},{"sha256",digest(work / "receipt.json")}})},
+      {"qualification",object({{"path",trial.string()},{"sha256",trial_pin}})},{"production_activation",false}});
 }
 
 std::string prospective_family_export_pin(const J &batch) {
