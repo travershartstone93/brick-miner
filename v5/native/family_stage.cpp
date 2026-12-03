@@ -23,6 +23,7 @@ J make_contract(const Path &package, const J &result, const J &row) {
   const auto id = p["id"].asString(), path = prefix(id);
   const auto seq = decl["form"] == "two-iterator-position" || decl["form"] == "two-iterator-bool";
   const auto text = decl["form"] == "bytearray-transform";
+  const auto sqlite = decl["form"] == sqlite_lifecycle_form;
   const auto qualification = "ordinary-emission-tested";
   auto claims = object();
   for (const auto *field : {"refinements","formal_predicates","mathematical_properties",
@@ -31,14 +32,22 @@ J make_contract(const Path &package, const J &result, const J &row) {
     claims[field] = claim("unknown","No independently established claim for this field.");
   const auto direct = path + "/standalone.json", emitted = path + "/integration.json";
   claims["preconditions"] = claim("declared",seq ? "Uses a finite ordered sequence of stored byte strings." :
-      text ? "Uses ASCII bytes within each record." : "Uses valid Gregorian ASCII YYYY-MM-DD records.",
+      text ? "Uses ASCII bytes within each record." : sqlite ?
+        "Uses at most 64 signed integer records with two owned read cursors positioned on a row." :
+        "Uses valid Gregorian ASCII YYYY-MM-DD records.",
       array({path + "/adapter.hpp"}));
   claims["postconditions"] = claim("observed",p["description"].asString(),array({direct,emitted}));
-  claims["effects"] = claim("observed",seq || text ? "Produces an owned output on the observed finite sequences."
+  claims["effects"] = claim("observed",seq || text ? "Produces an owned output on the observed finite sequences." : sqlite ?
+      "Unsupported cursor state refused before invoking the transition or changing the observed file destination."
       : "Malformed or invalid date records refused before the observed file writer altered its destination.",
       array({direct,emitted}));
   claims["ownership"] = claim("declared","Uses transient input/copy storage and returns an owned vector.",
       array({path + "/adapter.hpp"}));
+  if (sqlite) {
+    claims["ownership"] = claim("declared","Both statements and their private in-memory connection are owned within one invocation.",
+        array({path + "/adapter.hpp"}));
+    claims["state_protocol"] = claim("observed",p["description"].asString(),array({direct,emitted}));
+  }
   claims["upstream_usage"] = claim("declared","Invokes the exact signed declaration cited by the family proposal.",
       array({path + "/result.json",path + "/provenance.json"}));
   const auto header = "headers/" + row["header"].asString();
@@ -47,18 +56,20 @@ J make_contract(const Path &package, const J &result, const J &row) {
       {"capability_id",id},{"provider_id",row["brick"]},{"legacy_brick",row["brick"]},
       {"description",p["description"]},{"primary_family",p["category"]},
       {"facets",object({{"technical_hierarchy",array({p["category"],seq ? "sequence_algorithms" :
-                                                    text ? "text_processing" : "calendar_arithmetic"})},
-          {"application",array({seq ? "data processing" : "calendar and scheduling"})},
+                                                    text ? "text_processing" : sqlite ? "relational_database" : "calendar_arithmetic"})},
+          {"application",array({seq || sqlite ? "data processing" : "calendar and scheduling"})},
           {"construction_role",array({"transform"})},{"abstraction",array({"record sequence"})},
           {"implementation_form",array({"generated public API invocation adapter"})},
           {"platform",array({"tested Linux x86_64"})},
-          {"dependencies",seq ? array({"GNU libstdc++ 15.3 algorithm headers"}) : array({"Qt6Core 6.12.0", "GNU C++17 runtime"})},
+          {"dependencies",seq ? array({"GNU libstdc++ 15.3 algorithm headers"}) :
+              sqlite ? array({"exact archived SQLite 3.53.3-1 header and libsqlite3.so.0"}) :
+              array({"Qt6Core 6.12.0", "GNU C++17 runtime"})},
           {"resources",array({"bounded local probes; wider resource profile unknown"})},
           {"license",array({s["license"],"Local execution and isolated staged review only"})},
           {"qualification",array({qualification})}})},
       {"interface",object({{"callable",row["call"]},{"structural_input","strings"},
           {"structural_output",structural_output},{"semantic_input",seq ? "ordered byte-string records" :
-                                                   text ? "ASCII byte records" : "strict Gregorian date records"},
+                                                   text ? "ASCII byte records" : sqlite ? "signed decimal row records" : "strict Gregorian date records"},
           {"semantic_output",p["description"]},{"parameters",object()}})},
       {"claims",claims},
       {"source",object({{"id",s["id"]},{"revision",s["version"]},{"archive_sha256",s["sha256"]},
@@ -135,7 +146,11 @@ J verify_family_stage(const Path &package, const J &manifest,
     const auto &c = rows[rows.size() - members.size() + i];
     const auto cases = load(package / path / "cases.json");
     const auto direct = load(package / path / "standalone.json");
-    verify_family_observation(load(package / path / "inference.json"),result["profile"]);
+    const bool sqlite = result["declaration"]["form"] == sqlite_lifecycle_form;
+    if (sqlite)
+      verify_sqlite_lifecycle_evidence(package / path,result);
+    else
+      verify_family_observation(load(package / path / "inference.json"),result["profile"]);
     const auto &result_source = result["source"];
     bool authority = false;
     for (const auto &p : grant["packages"])
@@ -148,8 +163,9 @@ J verify_family_stage(const Path &package, const J &manifest,
           arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
           direct["observations"].size() == cases.size() && arms["staged"]["observations"].size() == cases.size(),
           "Scoped family qualification does not join to the exact provider: " + id);
-    for (Json::ArrayIndex j=0; j<cases.size(); ++j)
-      check(direct["observations"][j] == cases[j]["json"],"Scoped family oracle differs from observed results");
+    if (!sqlite)
+      for (Json::ArrayIndex j=0; j<cases.size(); ++j)
+        check(direct["observations"][j] == cases[j]["json"],"Scoped family oracle differs from observed results");
     check(file_binding_identity(r,package / "bundle")["header_sha256"] ==
           digest(package / path / "adapter.hpp"),"Scoped family stored adapter differs from binding");
     permitted_additions.insert("bundle/" + c["source"]["header"].asString());
@@ -257,6 +273,8 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
     for (const auto *file : {"adapter.hpp","client.cpp","cases.json","typed-goal.json","result.json",
                              "provenance.json","standalone.json","integration.json","tested-programs.json","inference.json"})
       fs::copy_file(src / file,dest / file);
+    if (res["declaration"]["form"] == sqlite_lifecycle_form)
+      fs::copy_file(src / "reference.json",dest / "reference.json");
     fs::copy(src / "notices",dest / "notices",fs::copy_options::recursive);
     const auto r = select_binding(definitions["providers"],id,"miner_" + id,"strings",task["to"].asString());
     const auto c = make_contract(package,res,r);

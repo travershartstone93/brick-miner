@@ -7,6 +7,8 @@ inline constexpr auto family_proposal_schema = "unllm.proposed-family-batch/1";
 inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
 inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
 inline constexpr auto sqlite_lifecycle_form = "sqlite-owned-read-statement-transition";
+inline constexpr auto sqlite_dispatch_schema = "unllm.sqlite-family-dispatch/1";
+inline constexpr auto sqlite_fixture_member = "fixtures/sqlite-lifecycle-dispatch.hpp";
 
 J freeze_family_batch(const Path &parent, const std::string &pin, const Path &approval,
                       const std::string &revision, const Path &sqlite_control_direction = {});
@@ -20,6 +22,12 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
 J preflight_family_batch(const Path &parent, const std::string &pin, const Path &proposal,
                          const std::string &proposal_pin);
 J family_preflight_source(const J &archived_freeze, const std::string &family);
+J sqlite_launch_authority(const J &proposal, const Path &file, const std::string &pin);
+J plan_sqlite_dispatch(const J &preflight, const Path &parent, const Path &proposal,
+                       const J &authority, const J &identity, Json::Int64 start);
+void verify_sqlite_dispatch(const J &batch);
+J sqlite_dispatch_declarations(const J &source, const J &material, bool development);
+J family_queue_limits(const J &batch, const J &defaults);
 void verify_family_batch(const J &batch);
 std::vector<Job> family_batch_jobs(const J &batch);
 void qualify_family_declaration(const J &batch, const std::string &name, const Path &out);
@@ -33,6 +41,7 @@ J family_member_bytes(const J &family, const Path &out = {});
 void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);
 J family_profile(const J &declaration);
 J sqlite_lifecycle_reference(const J &fixture);
+void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result);
 Path bind_sqlite_family_runtime(const J &source, const J &material, const Path &work);
 void verify_family_observation(const J &receipt, const J &profile);
 void verify_family_adapter(const J &result, const std::string &implementation);

@@ -220,6 +220,26 @@ J frozen_batch(Database &db, const Path &work) {
   return batch;
 }
 
+void verify_dispatch_reservation(const Path &work, const J &batch) {
+  if (batch["dispatch_schema"] != sqlite_dispatch_schema)
+    return;
+  const auto scope_id = (batch["development_controls"].asBool() ? "v5-family-dev-" : "v5-family-") +
+      batch["proposal_sha256"].asString();
+  const auto scope = runs / scope_id;
+  const auto reservation = runs / ("." + scope_id + "-reservation.json");
+  const auto request = scope / "request.json";
+  check(work == scope / (batch["development_controls"].asBool() ? "development" : "scored") &&
+        !fs::is_symlink(reservation) && !fs::is_symlink(request),
+        "Documented family queue is outside its spent reservation");
+  const auto &identity = batch["launch_identity"];
+  check(load(reservation) == object({{"queue_root",scope.string()},{"identity",identity}}) &&
+        load(request) == object({{"identity",identity},{"started_at",batch["started_at"]}}) &&
+        identity["proposal_sha256"] == batch["proposal_sha256"] && identity["parent"] == batch["parent"] &&
+        identity["parent_sha256"] == batch["parent_sha256"] &&
+        identity["grant_sha256"] == batch["freeze"]["dispatch_grant_sha256"] &&
+        identity["decision_sha256"] == batch["release_sha256"],"Documented family queue crossed its spent grant");
+}
+
 void verify_discovery(const J &registry, const J &batch) {
   if (batch["schema"] == family_batch_schema) {
     verify_family_batch(batch);
@@ -461,8 +481,41 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
   check(digest(frozen) == frozen_pin, "Family freeze pin differs");
   if (load(frozen)["schema"] == family_proposal_schema) {
     const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
-    throw std::runtime_error("Prospective family launch refused: " + report["first_blocker"].asString() +
-                             "; no launch authority");
+    const auto &authority = report["launch_authority"], &paths = report["proposed_locations"];
+    check(!controls,"Use the ordinary proposal entry for documented SQLite dispatch");
+    check(!authority.isNull(),"Prospective family launch refused: " + report["first_blocker"].asString());
+    const Path scope = paths["root"].asString(), work = paths["queue"].asString();
+    const Path reservation = paths["reservation"].asString(), request = scope / "request.json";
+    const auto identity = object({{"parent",parent.string()},{"parent_sha256",pin},
+        {"proposal_sha256",frozen_pin},{"grant_sha256",compact_hash(authority)},
+        {"decision_sha256",authority["decision_sha256"]}});
+    const auto spent = object({{"queue_root",scope.string()},{"identity",identity}});
+    Lock lease(runs / ".v5-worker.lock");
+    if (!fs::exists(reservation)) {
+      check(!fs::exists(scope),"Unclaimed documented family run directory");
+      write_exploration_checkpoint(reservation,dump(spent));
+    }
+    check(!fs::is_symlink(reservation) && load(reservation) == spent,
+          "Documented family grant was already reserved for another identity");
+    ensure_directory(scope);
+    if (!fs::exists(request))
+      write_exploration_checkpoint(request,dump(object({{"identity",identity},
+          {"started_at",Json::Int64(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()))}})));
+    const auto saved = load(request);
+    check(!fs::is_symlink(request) && saved["identity"] == identity,"Documented family request differs from its reservation");
+    if (fs::exists(work / "queue.sqlite"))
+      return work;
+    const auto started = saved["started_at"].asInt64();
+    const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    check(!fs::exists(work) && started <= now && now-started < report["limits"]["wall_seconds"].asInt64(),
+          "Documented family scope has no remaining preparation budget");
+    const auto batch = plan_sqlite_dispatch(report,parent,frozen,authority,identity,started);
+    QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
+    check(temp.isValid(),"Cannot reserve documented family queue");
+    initialize_queue(temp.path().toStdString(),batch);
+    fs::rename(temp.path().toStdString(),work);
+    sync_path(scope);
+    return work;
   }
   const auto marker = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/BASELINE.READY";
   check(controls || (fs::is_regular_file(marker) && !fs::is_symlink(marker)),"Awaiting public BASELINE.READY");
@@ -559,7 +612,7 @@ void initialize_queue(const Path &work, const J &batch) {
   auto pins = queue_pins(batch, registry);
   auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch, registry);
   auto identity = sha(dump(pins));
-  auto limits = registry["queue_policy"]["limits"];
+  auto limits = family_queue_limits(batch,registry["queue_policy"]["limits"]);
   check_queue_space(work, limits);
   fs::create_directory(work / "attempts");
   if (!batch.isNull()) {
@@ -624,8 +677,9 @@ void advance(const Path &work, unsigned max_steps) {
         "unknown ledger schema");
   check(setting(db, "cancelled") == "0", "queue cancelled");
   const auto batch = frozen_batch(db, work);
+  verify_dispatch_reservation(work,batch);
   const auto registry = registry_config();
-  const auto limits = registry["queue_policy"]["limits"];
+  const auto limits = family_queue_limits(batch,registry["queue_policy"]["limits"]);
   const bool family = batch["schema"] == family_batch_schema;
   const auto export_completed = [&] {
     if (!family)
@@ -762,6 +816,7 @@ J queue_status(const Path &work) {
                         {"jobs", array()},
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
+  verify_dispatch_reservation(work,batch);
   J completion;
   if (batch["schema"] == family_batch_schema && status["cancelled"] == false) {
     const bool terminal = db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty();
@@ -846,7 +901,7 @@ J verified_terminal_family_ledger(const Path &work, const J &batch) {
   check(setting(db,"schema") == "unllm.acquisition-ledger/1" && setting(db,"cancelled") == "0" &&
         sha(stored) == config && frozen_batch(db,work) == batch &&
         dump(frozen_environment) == dump(batch["freeze"]["environment"]) &&
-        dump(limits) == dump(registry_config()["queue_policy"]["limits"]) &&
+        dump(limits) == dump(family_queue_limits(batch,registry_config()["queue_policy"]["limits"])) &&
         rows.size() == jobs.size() && !jobs.empty() && jobs.back().name == "family-stage",
         "Coordinator family ledger crossed the frozen worker or queue limits");
   check(batch["nomination"]["family_batch"]["jobs"] == batch["candidates"] &&

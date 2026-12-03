@@ -455,6 +455,10 @@ J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
 }
 
 void verify_family_batch(const J &batch) {
+  if (batch["dispatch_schema"] == sqlite_dispatch_schema) {
+    verify_sqlite_dispatch(batch);
+    return;
+  }
   const auto &frozen = batch["freeze"], &nomination = batch["nomination"]["family_batch"];
   approved_header(batch["parent"].asString(),batch["parent_sha256"].asString(),frozen["approval"].asString());
   const auto ready = family_public() / "BASELINE.READY";

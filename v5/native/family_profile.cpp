@@ -285,6 +285,7 @@ std::string adapter(const J &candidate) {
         std::regex_match(id,std::regex("[a-z][a-z0-9_]*")), "Unsafe adapter identity");
   if (candidate["form"] == sqlite_lifecycle_form)
     return bytes(v5_root() / "fixtures/sqlite-lifecycle-adapter.hpp") +
+        (candidate["fixture"] == true ? "\n" + bytes(v5_root() / sqlite_fixture_member) : "") +
         "\nnamespace brick_miner {\ninline std::vector<std::int64_t> " + id +
         "(const std::vector<std::string>& input) {\n  return sqlite_lifecycle::observe<&" + symbol + ">(input);\n}\n}\n";
   auto start = std::string("#pragma once\n#include <cstdint>\n#include <vector>\n#include <string>\n");
@@ -373,7 +374,8 @@ J build_context(const Path &exe, Strings preprocessing, const J &declaration, co
   const auto member = private_runtime.empty() ? "/" + declaration["member"].asString() :
       (private_runtime / "include/sqlite3.h").string();
   check(dependencies.find(member) != dependencies.npos &&
-        digest(member) == declaration["header_sha256"].asString(),
+        digest(member) == (private_runtime.empty() ? declaration["header_sha256"] :
+            source["isolated_runtime"]["exact_header_sha256"]).asString(),
         "Compiled program did not use the signed family declaration header");
   auto headers = object();
   std::istringstream contents(dependencies);
@@ -591,12 +593,14 @@ J sqlite_trace(const J &reference, const J &prediction) {
 
 void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &source,
                               const J &material, const Path &out) {
-  check(batch["development_controls"] == true && batch["freeze"].isMember("sqlite_lifecycle_control") &&
-        candidate["symbol"] == "sqlite3_reset" && candidate["profile"]["preparation_control"] == true,
-        "SQLite lifecycle execution is limited to the prepared development control");
+  const bool documented = batch["dispatch_schema"] == sqlite_dispatch_schema;
+  const bool development = batch["development_controls"].asBool();
+  check(documented ? candidate["safety"].isObject() && candidate["fixture"] == development :
+        development && batch["freeze"].isMember("sqlite_lifecycle_control") && candidate["symbol"] == "sqlite3_reset",
+        "SQLite lifecycle execution requires a documented call or the authorized prepared control");
   const auto runtime = bind_sqlite_family_runtime(source,material,out);
-  const auto &p = candidate["profile"];
-  const auto header = adapter(candidate), id = p["id"].asString();
+  auto p = candidate["profile"];
+  auto header = adapter(candidate);
   const auto reference = sqlite_lifecycle_reference(load(v5_root() / "fixtures/sqlite-records.json"));
   Strings rows;
   for (const auto &value : reference["rows"])
@@ -625,11 +629,39 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
   }
   write(out / "inference.json",object({{"model",reference["model"]},{"predictions",predictions},
       {"observed",actual},{"matching",matched},{"reference_sha256",digest(out / "reference.json")}}));
-  check(matched == array({"rewind_preserve_binding"}) && dump(actual[2u]) == dump(refused),
-        "Prepared SQLite control did not distinguish bound rewind and pre-invocation state refusal");
-  const auto expected = predictions[matched[0u].asString()];
+  check(matched.size() == 1 && matched[0u] != "incorrect_shared_reset" &&
+        dump(actual[2u]) == dump(refused),"SQLite traces were ambiguous, faulty or did not establish state refusal");
+  check(documented || matched[0u] == "rewind_preserve_binding","Prepared SQLite control did not preserve its binding");
+  const auto kind = matched[0u].asString();
+  const auto expected = predictions[kind];
   const auto cases = array({probe(forward,expected),probe(reversed,expected),probe(exhausted,{},true)});
   write(out / "cases.json",cases);
+  if (!development && kind == "unchanged_cursor") {
+    write(out / "result.json",object({{"disposition","observed-no-distinct-effect"},{"observed_meaning",kind}}));
+    return;
+  }
+  if (!development) {
+    const auto capability = "sqlite_statement_" + kind;
+    const auto raw = load(Path(batch["parent"].asString()) / "bundle/providers/contracts.json");
+    const auto retained = load(runs / family_detached_review);
+    check(std::none_of(raw["providers"].begin(),raw["providers"].end(),[&](const J &row) { return row["id"] == capability; }) &&
+          std::none_of(retained["active_bindings"].begin(),retained["active_bindings"].end(),[&](const J &row) {
+            return row["binding"]["key"]["binding_id"] == capability &&
+                (row["disposition"] == "isolated-stage" || row["disposition"] == "detached-current-parent");
+          }),"Observed SQLite trace is already represented in the pinned inventories");
+    p["id"] = capability;
+    p["description"] = kind == "rewind_preserve_binding" ?
+        "Observe a read-statement rewind with its binding retained and a second cursor unaffected in a private in-memory database." :
+        "Observe a read-statement rewind with its binding cleared and a second cursor unaffected in a private in-memory database.";
+    auto resolved = candidate;
+    resolved["profile"] = p;
+    header = adapter(resolved);
+    save(out / "adapter.hpp",header);
+    const auto repeated = run_direct(out,p,neutral,{"sqlite3"},candidate,source,false,runtime);
+    check(dump(repeated["observations"]) == dump(actual),"Named SQLite adapter changed the observed behavior");
+    write(out / "standalone.json",repeated);
+  }
+  const auto id = p["id"].asString();
   const auto task = object({{"id",id},{"meaning",p["description"]},{"from","strings"},{"to",p["output"]},
       {"packages",array({"sqlite3"})},{"args",object()}});
   const auto origin = object({{"source_id",source["id"]},{"archive_sha256",source["sha256"]},
@@ -638,7 +670,10 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
   write(out / "provenance.json",origin);
   write(out / "integration.json",ordinary(out,Path(batch["parent"].asString()) / "bundle",p,cases,task,
                                            header,origin,candidate,source,runtime));
-  write(out / "result.json",object({{"disposition","prepared-control-passed"},{"profile",p},{"source",source},
+  write(out / "result.json",object({{"disposition",development ?
+      (kind == "unchanged_cursor" ? "development-observed-no-effect" : "prepared-control-passed") :
+      "ordinary-qualified"},{"profile",p},{"source",source},{"task",task},{"capability",id},
+      {"declaration",candidate},{"observed_meaning",kind},
       {"ordinary_case_count",cases.size()},{"direct_case_count",neutral.size()},{"state_refusal",refused},
       {"new_distinct_capabilities",0},{"qualification_credit",0}}));
 }
@@ -651,7 +686,7 @@ J family_profile(const J &declaration) {
         "Observe one scoped read-statement transition and the untouched cursor in an in-memory database.",
         "ordered-bound-integer-statement/1","integers","files_storage");
     prepared["mode"] = "sqlite-statement-observation";
-    prepared["preparation_control"] = true;
+    prepared["preparation_control"] = !declaration.isMember("safety") || declaration["fixture"] == true;
     return prepared;
   }
   if (form == "bytearray-transform" || form == "two-iterator-position")
@@ -687,15 +722,25 @@ void qualify_family_declaration(const J &batch, const std::string &name, const P
   const auto found = std::find_if(inventory.begin(),inventory.end(),[&](const J &item) {
     return item["source"]["id"] == family_id;
   });
-  const bool sqlite_control = form == sqlite_lifecycle_form && batch["development_controls"] == true &&
-                              batch["freeze"].isMember("sqlite_lifecycle_control");
+  const bool sqlite_control = form == sqlite_lifecycle_form && (batch["dispatch_schema"] == sqlite_dispatch_schema ||
+      (batch["development_controls"] == true && batch["freeze"].isMember("sqlite_lifecycle_control")));
   check(found != inventory.end() && ((*found)["source"]["runtime_state"] == "matched" || sqlite_control) &&
         std::count((*found)["declarations"].begin(),(*found)["declarations"].end(),candidate) == 1 &&
         p == family_profile(candidate) && !p.isNull(),"Invalid family candidate in worker");
   const auto &source = (*found)["source"];
   check(digest(source["archive"].asString()) == source["sha256"].asString(),"Unapproved family worker archive");
-  const auto material = family_member_bytes(source,out / "notices");
-  check_scoped_declaration(source,material,candidate,batch["development_controls"].asBool());
+  auto material = family_member_bytes(source,out / "notices");
+  if (batch["dispatch_schema"] == sqlite_dispatch_schema) {
+    const bool fixture = batch["development_controls"].asBool();
+    if (fixture)
+      material[sqlite_fixture_member] = bytes(v5_root() / sqlite_fixture_member);
+    const auto rows = sqlite_dispatch_declarations(source,material,fixture);
+    auto recorded = candidate;
+    recorded.removeMember("job");
+    check(std::count_if(rows.begin(),rows.end(),[&](const J &row) { return dump(row) == dump(recorded); }) == 1 &&
+          recorded["disposition"] == "scheduled","Documented SQLite call did not rebind to the exact approved declaration");
+  } else
+    check_scoped_declaration(source,material,candidate,batch["development_controls"].asBool());
   const auto member = candidate["member"].asString(), content = material[member].asString();
   const auto line = candidate["line"].asUInt();
   auto at = std::size_t{0};
@@ -813,5 +858,40 @@ void verify_family_adapter(const J &result, const std::string &implementation) {
   declaration["profile"] = result["profile"];
   check(adapter(declaration) == implementation,
         "Adapter and its declared input scope differ from the frozen call shape");
+}
+
+void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result) {
+  const auto reference = sqlite_lifecycle_reference(load(v5_root() / "fixtures/sqlite-records.json"));
+  const auto inference = load(evidence / "inference.json"), direct = load(evidence / "standalone.json");
+  const auto ordinary = load(evidence / "integration.json"), cases = load(evidence / "cases.json");
+  const auto &actual = direct["observations"], &recorded = inference["matching"];
+  const auto &declaration = result["declaration"], &source = result["source"];
+  auto matches = array();
+  auto predictions = object();
+  for (const auto &name : reference["predictions"].getMemberNames()) {
+    const auto trace = sqlite_trace(reference,reference["predictions"][name]);
+    predictions[name] = trace;
+    if (actual.size() == 3 && dump(trace) == dump(actual[0u]) && dump(trace) == dump(actual[1u]))
+      matches.append(name);
+  }
+  const auto &emitted = ordinary["arms"]["staged"]["observations"];
+  const auto &runtime = source["isolated_runtime"];
+  const auto soname = runtime["soname"].asString();
+  check(matches.size() == 1 && matches == recorded && matches[0u] == result["observed_meaning"] &&
+        (matches[0u] == "rewind_preserve_binding" || matches[0u] == "rewind_clear_binding") &&
+        digest(evidence / "reference.json") == sha(dump(reference)) &&
+        inference["reference_sha256"] == sha(dump(reference)) &&
+        dump(predictions) == dump(inference["predictions"]) && dump(inference["observed"]) == dump(actual) &&
+        actual[2u] == object({{"state","unsupported"},{"invocations",0}}) &&
+        declaration["safety"].isObject() && declaration["fixture"] == false &&
+        declaration["archive_sha256"] == source["sha256"] &&
+        direct["build"]["resolved_libraries"][soname]["sha256"] == runtime["exact_runtime_sha256"] &&
+        ordinary["arms"]["staged"]["build"]["resolved_libraries"][soname]["sha256"] == runtime["exact_runtime_sha256"] &&
+        emitted.size() == 3 && emitted[2u] == "rejected before output" && cases.size() == 3 && cases[2u]["reject"] == true,
+        "SQLite lifecycle stage lacks pinned safety, runtime or independent behavior evidence");
+  for (Json::ArrayIndex i=0; i<2; ++i)
+    check(dump(cases[i]["json"]) == dump(actual[i]) && emitted[i] == compact_hash(actual[i]),
+          "SQLite ordinary file observation disagrees with its direct trace");
+  verify_family_adapter(result,bytes(evidence / "adapter.hpp"));
 }
 } // namespace v5

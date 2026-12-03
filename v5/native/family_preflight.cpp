@@ -131,7 +131,7 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   check_corpus(proposal);
   const auto spec = pinned_input(proposal,proposal_pin);
   check(spec["schema"] == family_proposal_schema && spec.size() == (spec.isMember("prepared_control") ? 10u : 9u) &&
-        spec["intent"] == "proposal-only" &&
+        (spec["intent"] == "proposal-only" || spec["intent"] == "development-fixture-only") &&
         spec["parent_sha256"] == pin && spec["family"] == "sqlite" &&
         spec["reference_model"] == "ordered-bound-integer-statement/1" &&
         spec["novelty_policy"] == "unique-lifecycle-trace-plus-live-detached-and-ordinary-removal/1",
@@ -140,8 +140,8 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   const auto caps = load(v5_root() / "sources.json")["queue_policy"]["limits"];
   check(limits.isObject() && limits.size() == 10 && limits["workers"] == 1 &&
         limits["candidate_cap"].isUInt() && limits["candidate_cap"].asUInt() > 0 &&
-        limits["candidate_cap"].asUInt() <= 12 && limits["wall_seconds"].isUInt() &&
-        limits["wall_seconds"].asUInt() > 0 && limits["wall_seconds"].asUInt() <= 3600 &&
+        limits["candidate_cap"].asUInt() <= 4 && limits["wall_seconds"].isUInt() &&
+        limits["wall_seconds"].asUInt() > 0 && limits["wall_seconds"].asUInt() <= 600 &&
         limits["reserve_mib"] == caps["reserve_mib"] && limits["download_bytes"] == 0,
         "Invalid proposed family resource scope");
   for (const auto *key : {"wall_seconds_per_step","cpu_seconds_per_process","address_space_mib_per_process",
@@ -202,26 +202,27 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
     known_detached += key["from"] == "in:application/vnd.sqlite3";
     named_detached += mentions_lifecycle(key["binding_id"]);
   }
-  const auto scope_id = "v5-family-" + proposal_pin;
+  const bool fixture_only = spec["intent"] == "development-fixture-only";
+  const auto authority = sqlite_launch_authority(spec,proposal,proposal_pin);
+  const auto scope_id = (fixture_only ? "v5-family-dev-" : "v5-family-") + proposal_pin;
   const auto target = runs / scope_id;
   const auto reservation = runs / ("." + scope_id + "-reservation.json");
-  check(!fs::exists(target) && !fs::exists(reservation),"Prospective destination already exists");
   const auto required = (limits["disk_mib_per_run"].asUInt64()+limits["reserve_mib"].asUInt64())*1048576;
   check(fs::space(runs).available >= required,"Insufficient corpus capacity for this proposed scope");
   const auto profile = family_profile(object({{"form",sqlite_lifecycle_form}}));
   const auto control = spec.isMember("prepared_control") ?
       verify_sqlite_development(spec["prepared_control"],runtime,pin) : J();
-  const auto blocker = profile.isNull() ? "missing ordinary SQLite statement-lifecycle qualification profile" :
-      control.isNull() ? "missing verified ordinary SQLite prepared-control receipt" :
-      "scored SQLite lifecycle discovery and dispatch require a separately approved documented-call scope";
+  const auto blocker = authority.isNull() ? "missing independent SQLite launch grant for this exact proposal" : "";
   return object({{"schema","unllm.family-batch-preflight/1"},{"scope_id",scope_id},{"proposal_sha256",proposal_pin},
-      {"authorization","requires_independent_operator_approval"},{"first_blocker",blocker},
-      {"can_launch",false},{"reserved",false},{"candidate_attempts",0},{"candidate_implementations_examined",0},{"qualified",0},
+      {"authorization",authority.isNull() ? "requires_independent_operator_approval" : "trusted_scope_present"},
+      {"first_blocker",blocker},{"launch_authority",authority},{"fixture_only",fixture_only},
+      {"can_launch",!authority.isNull()},{"reserved",fs::exists(reservation)},
+      {"candidate_attempts",0},{"candidate_implementations_examined",0},{"qualified",0},
       {"production_activation",false},{"worker",worker},{"parent_sha256",pin},{"limits",limits},
       {"readiness",object({{"profile_present",!profile.isNull()},{"prepared_control",control},
-          {"scored_candidate_dispatch_supported",false},{"scored_authority_present",false}})},
-      {"proposed_locations",object({{"root",target.string()},{"queue",(target / "scored").string()},
-          {"reservation",reservation.string()},{"readiness",(target / "BASELINE.READY").string()}})},
+          {"scored_candidate_dispatch_supported",true},{"scored_authority_present",!fixture_only && !authority.isNull()}})},
+      {"proposed_locations",object({{"root",target.string()},{"queue",(target / (fixture_only ? "development" : "scored")).string()},
+          {"reservation",reservation.string()},{"readiness",(dir / "launch-decision.txt").string()}})},
       {"history",*prior_family},{"source",source},{"archived_runtime",runtime},{"reference",reference},
       {"novelty_policy",spec["novelty_policy"]},{"comparison",object({{"raw_live",raw.size()},
           {"legacy_inventory_rows",detached["active_bindings"].size()},{"retained_dispositions_compared",retained},
