@@ -947,17 +947,21 @@ J verified_terminal_family_ledger(const Path &work, const J &batch) {
   const auto attempts = db.query("SELECT job,n,started,finished,outcome,detail FROM attempt ORDER BY started,finished,job,n");
   auto frozen_environment = parse(stored);
   frozen_environment.removeMember("batch_sha256");
+  const bool standalone = batch["dispatch_schema"] == digest_dispatch_schema;
+  const auto allowed_seconds = standalone ? batch["limits"]["wall_seconds"] :
+      batch["freeze"]["time_budget_seconds"];
   check(setting(db,"schema") == "unllm.acquisition-ledger/1" && setting(db,"cancelled") == "0" &&
         sha(stored) == config && frozen_batch(db,work) == batch &&
         dump(frozen_environment) == dump(batch["freeze"]["environment"]) &&
         dump(limits) == dump(family_queue_limits(batch,registry_config()["queue_policy"]["limits"])) &&
-        rows.size() == jobs.size() && !jobs.empty() && jobs.back().name == "family-stage",
+        rows.size() == jobs.size() && !jobs.empty() &&
+        (jobs.back().name == "family-stage") != standalone,
         "Coordinator family ledger crossed the frozen worker or queue limits");
   check(batch["nomination"]["family_batch"]["jobs"] == batch["candidates"] &&
         batch["nomination"]["family_batch"]["families"] == batch["inventory"],
         "Coordinator jobs differ from frozen nominations");
   const auto start = batch["started_at"].asInt64(), deadline = batch["deadline"].asInt64();
-  check(start > 0 && deadline - start == batch["freeze"]["time_budget_seconds"].asInt64() &&
+  check(start > 0 && deadline - start == allowed_seconds.asInt64() &&
         limits["workers"] == 1 && limits["download_bytes"] == 0,
         "Coordinator family time or worker scope differs");
   J checkpoints = object(), history = array();

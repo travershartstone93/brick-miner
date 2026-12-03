@@ -11,4 +11,9 @@ J plan_digest_qualification(const J &preflight, const Path &parent, const Path &
 void verify_digest_dispatch(const J &batch);
 std::vector<Path> digest_qualification_mounts(const J &batch, const Path &work);
 void qualify_documented_digest(const J &batch, const std::string &name, const Path &work, const Path &out);
+inline constexpr auto digest_ordinary_form = "bounded-binary-span-digest";
+J qualify_ordinary_digest_batch(const Path &decision, const std::string &pin);
+J select_qualified_record_digest(const Path &package, const std::string &pin,
+                                 const std::string &algorithm, unsigned admitted_bound);
+void verify_digest_ordinary_member(const Path &evidence, const J &member, const J &grant);
 }

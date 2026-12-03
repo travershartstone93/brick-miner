@@ -4,6 +4,7 @@
 #include "migration_reports.hpp"
 #include "qualified_bindings.hpp"
 #include "retained_import.hpp"
+#include "digest_qualification.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -24,6 +25,7 @@ J make_contract(const Path &package, const J &result, const J &row) {
   const auto seq = decl["form"] == "two-iterator-position" || decl["form"] == "two-iterator-bool";
   const auto text = decl["form"] == "bytearray-transform";
   const auto sqlite = decl["form"] == sqlite_lifecycle_form;
+  const auto digest_form = decl["form"] == digest_ordinary_form;
   const auto qualification = "ordinary-emission-tested";
   auto claims = object();
   for (const auto *field : {"refinements","formal_predicates","mathematical_properties",
@@ -33,12 +35,14 @@ J make_contract(const Path &package, const J &result, const J &row) {
   const auto direct = path + "/standalone.json", emitted = path + "/integration.json";
   claims["preconditions"] = claim("declared",seq ? "Uses a finite ordered sequence of stored byte strings." :
       text ? "Uses ASCII bytes within each record." : sqlite ?
-        "Uses at most 64 signed integer records with two owned read cursors positioned on a row." :
+        "Uses at most 64 signed integer records with two owned read cursors positioned on a row." : digest_form ?
+        "Consumes caller-owned ordered byte records, each at most 4096 bytes. The bound is per record." :
         "Uses valid Gregorian ASCII YYYY-MM-DD records.",
       array({path + "/adapter.hpp"}));
   claims["postconditions"] = claim("observed",p["description"].asString(),array({direct,emitted}));
   claims["effects"] = claim("observed",seq || text ? "Produces an owned output on the observed finite sequences." : sqlite ?
-      "Unsupported cursor state refused before invoking the transition or changing the observed file destination."
+      "Unsupported cursor state refused before invoking the transition or changing the observed file destination." : digest_form ?
+      "Oversized records failed before the observed file destination changed."
       : "Malformed or invalid date records refused before the observed file writer altered its destination.",
       array({direct,emitted}));
   claims["ownership"] = claim("declared","Uses transient input/copy storage and returns an owned vector.",
@@ -48,6 +52,9 @@ J make_contract(const Path &package, const J &result, const J &row) {
         array({path + "/adapter.hpp"}));
     claims["state_protocol"] = claim("observed",p["description"].asString(),array({direct,emitted}));
   }
+  if (digest_form)
+    claims["refinements"] = claim("observed","Returns one lowercase hexadecimal digest per input record in encounter order.",
+        array({direct,emitted,path + "/scope.json"}));
   claims["upstream_usage"] = claim("declared","Invokes the exact signed declaration cited by the family proposal.",
       array({path + "/result.json",path + "/provenance.json"}));
   const auto header = "headers/" + row["header"].asString();
@@ -56,20 +63,23 @@ J make_contract(const Path &package, const J &result, const J &row) {
       {"capability_id",id},{"provider_id",row["brick"]},{"legacy_brick",row["brick"]},
       {"description",p["description"]},{"primary_family",p["category"]},
       {"facets",object({{"technical_hierarchy",array({p["category"],seq ? "sequence_algorithms" :
-                                                    text ? "text_processing" : sqlite ? "relational_database" : "calendar_arithmetic"})},
-          {"application",array({seq || sqlite ? "data processing" : "calendar and scheduling"})},
+                                                    text ? "text_processing" : sqlite ? "relational_database" :
+                                                    digest_form ? "cryptographic_digest" : "calendar_arithmetic"})},
+          {"application",array({seq || sqlite || digest_form ? "data processing" : "calendar and scheduling"})},
           {"construction_role",array({"transform"})},{"abstraction",array({"record sequence"})},
           {"implementation_form",array({"generated public API invocation adapter"})},
           {"platform",array({"tested Linux x86_64"})},
           {"dependencies",seq ? array({"GNU libstdc++ 15.3 algorithm headers"}) :
               sqlite ? array({"exact archived SQLite 3.53.3-1 header and libsqlite3.so.0"}) :
+              digest_form ? array({"exact approved OpenSSL libcrypto.so.4 and packaged public headers"}) :
               array({"Qt6Core 6.12.0", "GNU C++17 runtime"})},
           {"resources",array({"bounded local probes; wider resource profile unknown"})},
           {"license",array({s["license"],"Local execution and isolated staged review only"})},
           {"qualification",array({qualification})}})},
       {"interface",object({{"callable",row["call"]},{"structural_input","strings"},
           {"structural_output",structural_output},{"semantic_input",seq ? "ordered byte-string records" :
-                                                   text ? "ASCII byte records" : sqlite ? "signed decimal row records" : "strict Gregorian date records"},
+                                                   text ? "ASCII byte records" : sqlite ? "signed decimal row records" :
+                                                   digest_form ? "ordered byte records each at most 4096 bytes" : "strict Gregorian date records"},
           {"semantic_output",p["description"]},{"parameters",object()}})},
       {"claims",claims},
       {"source",object({{"id",s["id"]},{"revision",s["version"]},{"archive_sha256",s["sha256"]},
@@ -132,8 +142,10 @@ J compare_sqlite_lifecycle(const J &behavior, const J &prior, const J &baseline,
 J verify_family_stage(const Path &package, const J &manifest,
                       const std::string &approved_parent_pin) {
   const auto &files = manifest["files"], &view = manifest["interfaces"]["scoped_family_stage"];
+  auto core_view = view;
+  core_view.removeMember("digest_scopes");
   check(manifest["status"] == "local family qualification stage" &&
-      view == object({{"version",family_stage_interface},{"parent",parent_member},{"qualification",receipt_member}}),
+      core_view == object({{"version",family_stage_interface},{"parent",parent_member},{"qualification",receipt_member}}),
       "Unknown scoped family catalog interface");
   const auto review = load(package / receipt_member);
   const auto grant = load(package / grant_member);
@@ -152,6 +164,8 @@ J verify_family_stage(const Path &package, const J &manifest,
   const auto &members = review["members"];
   const auto &lifecycle_baseline = grant["sqlite_behavior_baseline"];
   const auto &lifecycle_review = review["sqlite_behavior_review"];
+  const auto &digest_review = grant["digest_ordinary"];
+  check(digest_review.isNull() == !view.isMember("digest_scopes"),"Digest scope index crossed its approval");
   if (!lifecycle_baseline.isNull())
     check(lifecycle_review["schema"] == sqlite_behavior_policy && lifecycle_review["development_only"] == false &&
           lifecycle_review["baseline_sha256"] == compact_hash(lifecycle_baseline) &&
@@ -165,6 +179,15 @@ J verify_family_stage(const Path &package, const J &manifest,
   const auto raw = load(package / "bundle/providers/contracts.json");
   auto ids = array();
   std::set<std::string> permitted_additions{parent_member,receipt_member,grant_member};
+  if (!digest_review.isNull()) {
+    const auto capsule = "evidence/family-batch/digest-capsule/";
+    for (const auto &name : digest_review["capsule"].getMemberNames()) {
+      const auto member = capsule + name;
+      check(files[member] == digest_review["capsule"][name],"Digest capsule member changed: " + member);
+      permitted_additions.insert(member);
+    }
+    check(view["digest_scopes"] == receipt_member,"Missing bounded digest scope index");
+  }
   auto inherited_raw = raw;
   // The native format index is recomputed over the actual successor rows.
   inherited_raw.removeMember("format_terms");
@@ -184,7 +207,12 @@ J verify_family_stage(const Path &package, const J &manifest,
     const auto cases = load(package / path / "cases.json");
     const auto direct = load(package / path / "standalone.json");
     const bool sqlite = result["declaration"]["form"] == sqlite_lifecycle_form;
-    if (sqlite)
+    const bool digest_form = result["declaration"]["form"] == digest_ordinary_form;
+    if (digest_form) {
+      verify_digest_ordinary_member(package / path,result,grant);
+      check(m["scope"] == path + "/scope.json" && m["scope_sha256"] == files[m["scope"].asString()],
+            "Digest scope changed after qualification");
+    } else if (sqlite)
       verify_sqlite_lifecycle_evidence(package / path,result);
     else
       verify_family_observation(load(package / path / "inference.json"),result["profile"]);
@@ -208,9 +236,10 @@ J verify_family_stage(const Path &package, const J &manifest,
           c == make_contract(package,result,r) && result["disposition"] == "ordinary-qualified" &&
           std::count(raw["providers"].begin(),raw["providers"].end(),r) == 1 &&
           arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
-          direct["observations"].size() == cases.size() && arms["staged"]["observations"].size() == cases.size(),
+          (digest_form || direct["observations"].size() == cases.size()) &&
+          arms["staged"]["observations"].size() == cases.size(),
           "Scoped family qualification does not join to the exact provider: " + id);
-    if (!sqlite)
+    if (!sqlite && !digest_form)
       for (Json::ArrayIndex j=0; j<cases.size(); ++j)
         check(direct["observations"][j] == cases[j]["json"],"Scoped family oracle differs from observed results");
     check(file_binding_identity(r,package / "bundle")["header_sha256"] ==
@@ -375,15 +404,25 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
       write(dest / "result.json",res);
     if (res["declaration"]["form"] == sqlite_lifecycle_form)
       fs::copy_file(src / "reference.json",dest / "reference.json");
+    if (res["declaration"]["form"] == digest_ordinary_form)
+      for (const auto *file : {"scope.json","terminal-checkpoint.json","component.hpp","main.cpp","resolved-runtime.txt"})
+        fs::copy_file(src / file,dest / file);
     fs::copy(src / "notices",dest / "notices",fs::copy_options::recursive);
     const auto r = select_binding(definitions["providers"],id,"miner_" + id,"strings",task["to"].asString());
     const auto c = make_contract(package,res,r);
     contracts.append(c);
     for (const auto &port : semantic_ports(c,r,J()))
       ports.append(port);
-    summary["members"].append(object({{"capability",id},{"contract_sha256",sha(dump(c))},
-        {"binding",file_binding_identity(r,package / "bundle")},{"source_family",res["declaration"]["family"]}}));
+    auto entry = object({{"capability",id},{"contract_sha256",sha(dump(c))},
+        {"binding",file_binding_identity(r,package / "bundle")},{"source_family",res["declaration"]["family"]}});
+    if (res["declaration"]["form"] == digest_ordinary_form) {
+      entry["scope"] = prefix(id) + "/scope.json";
+      entry["scope_sha256"] = digest(package / entry["scope"].asString());
+    }
+    summary["members"].append(entry);
   }
+  if (batch["freeze"].isMember("digest_ordinary"))
+    fs::copy(work / "digest-capsule",package / "evidence/family-batch/digest-capsule",fs::copy_options::recursive);
   save(package / parent_member,bytes(parent / "manifest.json"));
   save(package / "evidence/family-batch/parent-bindings.json",bytes(parent / "bundle/providers/contracts.json"));
   write(package / receipt_member,summary);
@@ -396,6 +435,8 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
   manifest["interfaces"]["category_coverage"] = qualified_category_interface();
   manifest["interfaces"]["scoped_family_stage"] = object({{"version",family_stage_interface},
       {"parent",parent_member},{"qualification",receipt_member}});
+  if (batch["freeze"].isMember("digest_ordinary"))
+    manifest["interfaces"]["scoped_family_stage"]["digest_scopes"] = receipt_member;
   fs::remove(package / "manifest.json");
   manifest["files"] = tree_hashes(package);
   write(package / "manifest.json",manifest);

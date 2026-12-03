@@ -175,7 +175,8 @@ Strings flags(const Strings &packages, const Path &pkg_config_dir) {
   return command_args(object({{"command", run(cmd,options)}}));
 }
 void build_emission(const J &provider, const Path &dest, const Path &exe,
-                    const std::string &compiler, const Path &pkg_config_dir) {
+                    const std::string &compiler, const Path &pkg_config_dir,
+                    const Strings &verified_dependency_flags) {
   save(dest / "component.hpp", provider["source"].asString());
   save(dest / "main.cpp",
        "#include \"component.hpp\"\nint main(int argc,char** argv) {\n    if "
@@ -187,6 +188,7 @@ void build_emission(const J &provider, const Path &dest, const Path &exe,
       packages.insert(p.asString());
   Strings argv = {compiler,        "-std=c++17",      "-fPIC", "-O1", "-I",
                   dest / "bricks", dest / "main.cpp", "-o",    exe};
+  append(argv,verified_dependency_flags);
   append(argv, flags({packages.begin(), packages.end()},pkg_config_dir));
   run(argv);
 }

@@ -1,4 +1,7 @@
 {
   "schema": "unllm.family-launch-authorities/1",
-  "approvals": {}
+  "approvals": {},
+  "ordinary_digest_decisions": [
+    "b0eaab1cbebc80a06199454ca7755f064b530b516615c4ae135522aa9c6943c7"
+  ]
 }

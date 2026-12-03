@@ -1,6 +1,7 @@
 #include "queue.hpp"
 #include "family_batch.hpp"
 #include "gap_batch.hpp"
+#include "digest_qualification.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -13,7 +14,8 @@ int main(int argc, char **argv) try {
                  "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION [--sqlite-lifecycle-control DIRECTION] | "
                  "prepare-sqlite-proposal PACKAGE SHA256 PRIOR SHA256 REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
-                 "DIR | cancel DIR | verify PACKAGE SHA256\n";
+                 "DIR | cancel DIR | verify PACKAGE SHA256 | qualify-record-digests DECISION SHA256 | "
+                 "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES\n";
     return 0;
   }
   if (cmd == "--worker") {
@@ -28,6 +30,20 @@ int main(int argc, char **argv) try {
   if (cmd == "verify") {
     check(argc == 4, "expected package and manifest digest");
     std::cout << dump(verify(fs::canonical(argv[2]), argv[3]));
+    return 0;
+  }
+  if (cmd == "qualify-record-digests") {
+    check(argc == 4,"Expected an approved ordinary digest decision and its digest");
+    std::cout << dump(qualify_ordinary_digest_batch(fs::canonical(argv[2]),argv[3]));
+    return 0;
+  }
+  if (cmd == "lookup-record-digest") {
+    check(argc == 6,"Expected package, digest, algorithm and admitted maximum record bytes");
+    unsigned bound = 0;
+    const std::string_view input(argv[5]);
+    const auto parsed = std::from_chars(input.begin(),input.end(),bound);
+    check(parsed.ec == std::errc{} && parsed.ptr == input.end(),"Invalid admitted maximum record bytes");
+    std::cout << dump(select_qualified_record_digest(fs::canonical(argv[2]),argv[3],argv[4],bound));
     return 0;
   }
   if (cmd == "freeze-family-batch") {
