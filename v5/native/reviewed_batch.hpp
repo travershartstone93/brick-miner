@@ -24,6 +24,10 @@ Path publish_composed_retained_import(const Path &parent, const J &preflight,
 J composed_conditional_transfer_disposition(const Path &parent, const std::string &parent_pin,
                                             const Path &package, const std::string &package_pin,
                                             const J &verified_parent_return);
+J return_composed_conditional(const Path &parent, const std::string &parent_pin,
+                              const Path &package, const std::string &package_pin,
+                              const Path &decision, const std::string &decision_pin,
+                              NumericStageVerifier &verify_numeric);
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,
                             const Path &trial, const std::string &trial_pin,
                             NumericStageVerifier &verify_numeric);

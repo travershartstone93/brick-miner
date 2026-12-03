@@ -1676,6 +1676,87 @@ Path publish_composed_retained_import(const Path &parent, const J &preflight,
   return stage_in(parent,batch,work) / "manifest.json";
 }
 
+J return_composed_conditional(const Path &parent, const std::string &parent_pin,
+                              const Path &package, const std::string &package_pin,
+                              const Path &decision_path, const std::string &decision_pin,
+                              NumericStageVerifier &verify_numeric) {
+  check_corpus(parent);
+  check_corpus(package);
+  const auto policy_path = v5_root() / "reviewed-conditional-transfers.json";
+  require_readonly(policy_path);
+  require_readonly(parent);
+  require_readonly(package.parent_path());
+  require_readonly(decision_path);
+  const auto policy_bytes = authority_input(policy_path), decision_bytes = authority_input(decision_path);
+  const auto policy = parse(policy_bytes), decision = parse(decision_bytes);
+  const auto request_pin = decision["request_sha256"].asString();
+  check(policy["schema"] == "unllm.conditional-transfer-authorities/1" &&
+        policy.size() == 2 && policy["decisions"].isObject() &&
+        sha(decision_bytes) == decision_pin && policy["decisions"][request_pin] == decision_pin &&
+        decision["decision"] == "approved" && decision["permission"] == "isolated_guarded_successor_return" &&
+        decision["ordinary_lookup"] == "excluded" && decision["production_activation"] == false &&
+        compact_hash(decision["request"]) == request_pin,
+        "No trusted exact conditional successor decision");
+
+  const auto parent_manifest = parse(selection_input(parent / "manifest.json",parent_pin));
+  constexpr auto plan_member = "evidence/reviewed-siblings/inputs.json";
+  const auto source = verify_reviewed_sibling_catalog(parent,parent_pin,project_file(parent,plan_member),
+      parent_manifest["files"][plan_member].asString(),verify_numeric);
+  const auto disposition = composed_conditional_transfer_disposition(parent,parent_pin,package,package_pin,source);
+  check(disposition["request_sha256"] == request_pin &&
+        dump(disposition["request"]) == dump(decision["request"]) &&
+        disposition["missing"] == array({"exact_successor_transfer_decision"}),
+        "Conditional successor decision crosses the verified source, import or target");
+  const auto import_path = package.parent_path() / "receipt.json";
+  const auto &import_ref = decision["verified_import_receipt"];
+  check(import_ref["path"] == import_path.string(),"Conditional decision names a different retained import receipt");
+  const auto import_bytes = selection_input(import_path,import_ref["sha256"].asString());
+  const auto import = parse(import_bytes);
+  check(import["schema"] == "unllm.current-contract-import-result/1" && import["status"] == "verified" &&
+        import["manifest_sha256"] == package_pin && import["production_activation"] == false &&
+        dump(import["conditional_return"]) == dump(disposition) &&
+        import["record_sha256"] == disposition["request"]["import_record_sha256"],
+        "Conditional successor lacks its independently verified exact import");
+  const auto target_bytes = selection_input(package / "manifest.json",package_pin);
+  const auto files = parse(target_bytes)["files"];
+  const auto verify_inventory = [&](const Path &root) {
+    auto actual = tree_hashes(root);
+    actual.removeMember("manifest.json");
+    check(actual == files && bytes(root / "manifest.json") == target_bytes,
+          "Conditional successor inventory differs from the verified exact import");
+  };
+  verify_inventory(package);
+  const auto &scope = disposition["request"];
+  const auto work = fresh_run("v5-guarded-successor-return");
+  const auto staged = work / ".return", published = work / "reviewed";
+  const auto returned_package = published / "package", returned_receipt = published / "receipt.json";
+  fs::create_directory(staged);
+  fs::copy(package,staged / "package",fs::copy_options::recursive);
+  verify_inventory(staged / "package");
+  const auto receipt = object({{"schema","unllm.conditional-family-return-receipt/1"},{"status","verified"},
+      {"manifest_sha256",package_pin},{"conditional_bindings_sha256",scope["conditional_document_sha256"]},
+      {"lineage",scope["lineage"]},{"conditional_members",scope["members"].size()},
+      {"source_return",scope["source_return"]},{"transfer_request_sha256",request_pin},
+      {"decision_sha256",decision_pin},{"decision_registry_sha256",sha(policy_bytes)},
+      {"verified_import_receipt_sha256",import_ref["sha256"]},{"production_activation",false}});
+  const auto handoff = object({{"schema","unllm.conditional-family-queue-return/1"},{"status","verified"},
+      {"package",returned_package.string()},{"manifest_sha256",package_pin},
+      {"receipt",returned_receipt.string()},{"receipt_sha256",sha(dump(receipt))},
+      {"conditional_bindings",(returned_package / conditional_records).string()},
+      {"conditional_bindings_sha256",scope["conditional_document_sha256"]},{"origin",source["origin"]},
+      {"transfer_request_sha256",request_pin},{"decision_sha256",decision_pin},{"production_activation",false}});
+  write(staged / "receipt.json",receipt);
+  write(staged / "handoff.json",handoff);
+  save(staged / "decision.json",decision_bytes);
+  save(staged / "exact-import-receipt.json",import_bytes);
+  check(authority_input(policy_path) == policy_bytes && authority_input(decision_path) == decision_bytes &&
+        bytes(import_path) == import_bytes,"Conditional return evidence changed before publication");
+  run({"sync","-f",staged});
+  fs::rename(staged,published);
+  run({"sync","-f",work});
+  return handoff;
+}
+
 Path stage_reviewed_family_return(const Path &parent, const Path &trial,
                                  const Path &direction, const std::string &direction_pin) {
   return stage(parent,prepare_saved_family_return(parent,trial,direction,direction_pin));

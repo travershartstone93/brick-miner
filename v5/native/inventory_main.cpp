@@ -755,6 +755,12 @@ int main(int argc, char **argv) try {
         fs::canonical(argv[4]),argv[5],verify_numeric_demand));
     return 0;
   }
+  if (action == "--return-composed-conditional") {
+    check(argc == 8,"Expected PARENT SHA256 PACKAGE SHA256 DECISION SHA256");
+    std::cout << dump(return_composed_conditional(fs::canonical(argv[2]),argv[3],
+        fs::canonical(argv[4]),argv[5],fs::canonical(argv[6]),argv[7],verify_numeric_demand));
+    return 0;
+  }
   if (action == "--review-current-run-relation" || action == "--verify-current-run-relation") {
     const bool verify_review = action == "--verify-current-run-relation";
     check(argc == (verify_review ? 6 : 4),"Expected HANDOFF SHA256 [REVIEW SHA256]");
@@ -1013,6 +1019,7 @@ int main(int argc, char **argv) try {
       "--stage-reviewed-local-batch PARENT QUALIFICATION SELECTION SHA256, "
       "--verify-reviewed-local-batch PACKAGE SHA256 PARENT QUALIFICATION SELECTION SHA256, "
       "--stage-reviewed-sibling-catalog PLAN SHA256, --verify-reviewed-sibling-catalog PACKAGE SHA256 PLAN SHA256, "
+      "--return-composed-conditional PARENT SHA256 PACKAGE SHA256 DECISION SHA256, "
       "--review-current-run-relation HANDOFF SHA256, --verify-current-run-relation HANDOFF SHA256 REVIEW SHA256, "
       "--stage-reviewed-family-return PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--verify-reviewed-family-return PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256, "
