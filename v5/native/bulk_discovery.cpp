@@ -295,8 +295,13 @@ Strings umbrella_headers(const std::string &member) {
       member.starts_with("usr/include/gio-unix-2.0/gio/")) return {"gio/gio.h"};
   if (member.starts_with("usr/include/glib-2.0/girepository/")) return {"girepository/girepository.h"};
   if (member.starts_with("usr/include/fribidi/fribidi-")) return {"fribidi.h"};
+  if (member.starts_with("usr/include/harfbuzz/hb-aat-")) return {"hb-aat.h"};
+  if (member.starts_with("usr/include/harfbuzz/hb-gobject-")) return {"hb-gobject.h"};
+  if (member.starts_with("usr/include/harfbuzz/hb-ot-")) return {"hb-ot.h"};
+  if (member.starts_with("usr/include/harfbuzz/hb-subset-")) return {"hb-subset.h"};
   if (member.starts_with("usr/include/harfbuzz/hb-")) return {"hb.h"};
   if (member.starts_with("usr/include/freetype2/freetype/")) return {"ft2build.h","freetype/freetype.h"};
+  if (member == "usr/include/pixman-1/pixman-version.h") return {"pixman.h"};
   if (member.ends_with("/jpeglib.h") || member.ends_with("/jpegint.h")) return {"stddef.h","stdio.h"};
   return {};
 }
@@ -323,11 +328,12 @@ CompilerScan scan_context(const Path &scratch, const std::string &text, bool cpp
   Strings args{cpp ? "/usr/bin/clang++" : "/usr/bin/clang",
       cpp ? "-std=c++20" : "-std=c17", "-fPIC", "-fsyntax-only", "-ferror-limit=4",
       "-I", include_root, "-I", source_root/"usr/lib/glib-2.0/include"};
-  std::set<Path> subdirectories;
-  for (const auto &entry : fs::directory_iterator(include_root))
-    if (entry.is_directory()) subdirectories.insert(entry.path());
-  for (const auto &dir : subdirectories)
-    append(args,{"-I",dir});
+  // Use conventional public include roots. Arbitrary subdirectories can shadow system
+  // headers (for example, unistring/stdint.h forwards to the real standard header).
+  for (const auto *dir : {"cairo","freetype2","fribidi","gio-unix-2.0","glib-2.0",
+      "harfbuzz","Imath","libxml2","pixman-1"})
+    if (fs::is_directory(include_root/dir))
+      append(args,{"-I",include_root/dir});
   // The dependency projection retains the actual system headers Clang opened.
   for (const auto *dir : {"/usr/include/freetype2","/usr/include/harfbuzz","/usr/include/glib-2.0",
       "/usr/lib/glib-2.0/include","/usr/include/libxml2","/usr/include/fribidi","/usr/include/pixman-1"})
