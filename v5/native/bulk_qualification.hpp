@@ -22,6 +22,9 @@ inline constexpr auto stdlib_bulk_profile = "stdlib-conformance-batch";
 J stdlib_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 J stdlib_sequence_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 std::string stdlib_candidate_header(const J &candidate,bool validation = false);
+inline constexpr auto gsl_bulk_profile = "gsl-scalar-batch";
+J gsl_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
+std::string gsl_candidate_header(const J &candidate,const J &runtime);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);

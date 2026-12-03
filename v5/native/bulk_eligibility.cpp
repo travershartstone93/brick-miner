@@ -46,6 +46,17 @@ J sequence_passive_ids(const J &scope,const J &transfer) {
   return passive;
 }
 
+J gsl_passive_ids(const J &scope) {
+  const auto partition=load(pinned_projection_input(scope["reference_partition"]));
+  auto passive=object();
+  for (const auto &row : partition["declarations"]) {
+    const auto id=row["candidate_id"].asString();
+    check(id.size()==64 && !passive.isMember(id),"Repeated or missing GSL declaration identity");
+    passive[id]=row;
+  }
+  return passive;
+}
+
 J native_passive_readback(const Path &package,const J &manifest,const J &review,const J &batch,
                          const J &verdicts) {
   const auto &scope=batch["freeze"]["native_scope"], &walk_pin=review["native_crosswalk"];
@@ -56,12 +67,14 @@ J native_passive_readback(const Path &package,const J &manifest,const J &review,
   const auto walk=load(path);
   const auto reference=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024));
   const bool sequence=scope["native_type"]=="stdlib_sequence";
+  const bool gsl=scope["native_type"]=="gsl_scalar";
   const bool stdlib=sequence || scope["native_type"]=="stdlib";
-  const auto passive=sequence ? sequence_passive_ids(scope,reference) : reference[stdlib ? "candidate_ids" : "candidates"];
+  const auto passive=gsl ? gsl_passive_ids(scope) :
+                     sequence ? sequence_passive_ids(scope,reference) : reference[stdlib ? "candidate_ids" : "candidates"];
   const auto &jobs=batch["candidates"];
-  const auto closure=stdlib ? sha(dump(batch["freeze"]["runtime"])) : std::string{};
+  const auto closure=stdlib || gsl ? sha(dump(batch["freeze"]["runtime"])) : std::string{};
   check(walk.isObject() && passive.isObject() && walk.size()==passive.size() &&
-        (sequence || passive.size()==reference["counts"]["candidate_ids"].asUInt()),
+        (sequence || passive.size()==reference["counts"][gsl ? "signed_declarations" : "candidate_ids"].asUInt()),
         "Native crosswalk has an incomplete independent denominator");
   auto dispositions=object(), counts=object(), families=object(), measured=object();
   std::set<std::string> verified_jobs;
@@ -75,20 +88,23 @@ J native_passive_readback(const Path &package,const J &manifest,const J &review,
       const auto name=link["job"].asString(), id=link["measured_candidate_id"].asString();
       const auto &entry=jobs[name], &decl=entry["declaration"], &profile=entry["profile"];
       const auto &runtime=batch["freeze"]["runtime"][entry["runtime_id"].asString()];
-      const auto implementation=stdlib ? J(closure) : runtime["sha256"];
-      const auto identity=array({stdlib ? "unllm.stdlib-bulk-candidate/1" : "unllm.native-bulk-candidate/1",
-          passive_id,row[stdlib ? "canonical_signature" : "signature"],implementation,entry["profile_id"]});
+      const auto implementation=stdlib || gsl ? J(closure) : runtime["sha256"];
+      const auto identity=array({gsl ? "unllm.gsl-bulk-candidate/1" :
+          stdlib ? "unllm.stdlib-bulk-candidate/1" : "unllm.native-bulk-candidate/1",
+          passive_id,row[gsl ? "canonical" : stdlib ? "canonical_signature" : "signature"],implementation,entry["profile_id"]});
       auto original=decl;
       original.removeMember("passive_candidate_id");
       if (!stdlib)
         original.removeMember("archive_sha256");
+      if (gsl)
+        original.removeMember("member");
       original["candidate_id"]=passive_id;
-      check(profile["id"]==(stdlib ? stdlib_bulk_profile : "native-abi-batch") &&
+      check(profile["id"]==(gsl ? gsl_bulk_profile : stdlib ? stdlib_bulk_profile : "native-abi-batch") &&
             profile["method"]==family && profile["meaning"]==link["behavior"] &&
             decl["passive_candidate_id"]==passive_id && decl["candidate_id"]==id &&
             decl["archive_sha256"]==entry["source"]["archive"]["sha256"] && dump(original)==dump(row) &&
             link["implementation_sha256"]==implementation &&
-            (!stdlib || (entry["implementation_sha256"]==implementation && scope["implementation_sha256"]==implementation)) &&
+            ((!stdlib && !gsl) || (entry["implementation_sha256"]==implementation && scope["implementation_sha256"]==implementation)) &&
             sha(dump(identity,false))==id &&
             verdicts.isMember(id) && verified_jobs.insert(name).second,"Native runtime or result crossed a passive ID");
       state=verdicts[id].asString();

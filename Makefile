@@ -43,6 +43,7 @@ V5_OBJECTS += sqlite_projection sqlite_projection_emission
 V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regular_release frame_ordinary png_qualification
 V5_OBJECTS += bulk_qualification bulk_gmp bulk_mpfr bulk_eligibility bulk_native
 V5_OBJECTS += bulk_stdlib
+V5_OBJECTS += bulk_gsl
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"

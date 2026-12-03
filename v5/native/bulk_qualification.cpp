@@ -303,7 +303,7 @@ J oracle(const J &candidate,const J &runtime,const Path &out) {
   return disposition;
 }
 
-J exercise_cases(const Path &executable,const J &cases,const Path &work,bool diagnostic) {
+J exercise_cases(const Path &executable,const J &cases,const Path &work,bool diagnostic,const Path &native_module={}) {
   auto observed=array();
   unsigned n=0;
   for (const auto &test : cases) {
@@ -315,6 +315,8 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
     if (refuse)
       save(data / "output","prior");
     auto args=sandbox(executable,data);
+    if (!native_module.empty())
+      args.insert(args.end()-1,{"--ro-bind",native_module,native_module});
     append(args,{"input","output"});
     const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
     const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
@@ -340,7 +342,7 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
   return observed;
 }
 
-J inspect_native_payload(const Path &executable,const J &runtimes,bool stdlib) {
+J inspect_native_payload(const Path &executable,const J &runtimes,bool stdlib,bool gsl=false) {
   const auto elf=run({"/usr/bin/readelf","-h",executable},{.seconds=10,.max_output_bytes=8192});
   check(elf.find("ELF64")!=elf.npos && elf.find("X86-64")!=elf.npos,"Native payload uses a different ELF ABI");
   auto resolve=sandbox(executable);
@@ -363,6 +365,26 @@ J inspect_native_payload(const Path &executable,const J &runtimes,bool stdlib) {
     result[name]=pinned;
   }
   check(result.size()==(stdlib ? 4 : 2),"Native payload did not resolve the signed runtime closure");
+  if (gsl) {
+    const auto &loader=runtimes["ld-linux-x86-64.so.2"], &module=runtimes["libgsl.so.28"];
+    const auto path=module["path"].asString();
+    auto args=sandbox(executable);
+    args.pop_back();
+    append(args,{"--ro-bind",path,path,loader["path"].asString(),"--list",path});
+    std::istringstream libs(run(args,{.seconds=5,.max_output_bytes=65536}));
+    for (std::string line;std::getline(libs,line);) {
+      std::istringstream entry(line);
+      std::string name,arrow,resolved;
+      if (!(entry>>name>>arrow>>resolved) || arrow!="=>") continue;
+      const auto &pin=runtimes[name];
+      check(pin.isObject() && fs::canonical(resolved)==Path(pin["path"].asString()) &&
+            pin["sha256"]==digest(resolved),"GSL sandbox loader crossed a signed runtime");
+      result[name]=pin;
+    }
+    result["ld-linux-x86-64.so.2"]=loader;
+    result["libgsl.so.28"]=module;
+    check(result.size()==9,"GSL sandbox runtime closure is incomplete");
+  }
   return result;
 }
 
@@ -390,11 +412,13 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
   build_emission(plans[0u],run_dir,executable,compiler);
   const bool complex=candidate["profile"]["method"]=="complex";
   const bool stdlib=candidate["profile"]["id"]==stdlib_bulk_profile;
-  const auto payload=complex || stdlib ? inspect_native_payload(executable,runtimes,stdlib) : J{};
-  const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false);
+  const bool gsl=candidate["profile"]["id"]==gsl_bulk_profile;
+  const auto payload=complex || stdlib || gsl ? inspect_native_payload(executable,runtimes,stdlib || gsl,gsl) : J{};
+  const Path module=gsl ? runtimes["libgsl.so.28"]["path"].asString() : "";
+  const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false,module);
   auto receipt=object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
-  if (complex || stdlib)
+  if (complex || stdlib || gsl)
     receipt["linked_payload"]=payload;
   return receipt;
 }
@@ -418,10 +442,12 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
   const auto executable = numeric_probe(candidate,header,out);
   const bool complex=candidate["profile"]["method"]=="complex";
   const bool stdlib=candidate["profile"]["id"]==stdlib_bulk_profile;
-  const auto payload=complex || stdlib ? inspect_native_payload(executable,runtimes,stdlib) : J{};
+  const bool gsl=candidate["profile"]["id"]==gsl_bulk_profile;
+  const auto payload=complex || stdlib || gsl ? inspect_native_payload(executable,runtimes,stdlib || gsl,gsl) : J{};
   write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
   const auto &cases = candidate["cases"];
-  const auto observed = exercise_cases(executable,cases,out / "direct-cases",true);
+  const Path module=gsl ? runtimes["libgsl.so.28"]["path"].asString() : "";
+  const auto observed = exercise_cases(executable,cases,out / "direct-cases",true,module);
   // Compare observed input, return and refusal behavior without identities or planned output roles.
   auto behavior = array();
   for (const auto &row : observed)
@@ -429,7 +455,7 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
                            {"diagnostic",row["diagnostic"]}}));
   auto receipt=object({{"exit",0},{"program_sha256",digest(executable)},{"candidate_executed",true},
       {"behavior_sha256",sha(dump(behavior))},{"cases",cases},{"observations",observed}});
-  if (complex || stdlib)
+  if (complex || stdlib || gsl)
     receipt["linked_payload"]=payload;
   return receipt;
 }
@@ -444,12 +470,14 @@ J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
-  const bool native = spec.isMember("reference_handoff") && spec.isMember("test_evidence_only");
+  const bool gsl = spec["profile_families"]==array({"gsl_finite_scalar_return","gsl_successful_result_val"});
+  const bool native = gsl || (spec.isMember("reference_handoff") && spec.isMember("test_evidence_only"));
   const bool sequence = spec["profile_families"]==array({"bounded_owned_integer_sequence","stdlib_algorithm"});
   const bool stdlib = sequence || spec["profile_families"]==array({"stdlib_algorithm","stdlib_byte_sequence"});
   const bool mpfr = spec["profile_families"] == array({"bounded_mpfr_rounded_result"});
   if (native || mpfr || spec.isMember("preparation")) {
-    auto report = sequence ? stdlib_sequence_preflight(run,discovery,discovery_pin) :
+    auto report = gsl ? gsl_dispatch_preflight(run,discovery,discovery_pin) :
+                  sequence ? stdlib_sequence_preflight(run,discovery,discovery_pin) :
                   stdlib ? stdlib_dispatch_preflight(run,discovery,discovery_pin) :
                   native ? native_dispatch_preflight(run,discovery,discovery_pin) :
                   mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
@@ -460,7 +488,8 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
     const Path work = scratch.path().toStdString();
     const auto candidate = *report["candidates"].begin();
     const auto &runtime = report["runtime"];
-    const auto header = stdlib ? stdlib_candidate_header(candidate) :
+    const auto header = gsl ? gsl_candidate_header(candidate,runtime) :
+                        stdlib ? stdlib_candidate_header(candidate) :
                         native ? native_candidate_header(candidate,runtime[candidate["runtime_id"].asString()]) :
                         mpfr ? mpfr_candidate_header(candidate,runtime["mpfr"],runtime["gmp"]) :
                               gmp_candidate_header(candidate,runtime["gmp"]);
@@ -480,9 +509,9 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
     const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program",runtime);
     report[native ? "native_scope" : "numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
         {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
-    if (stdlib || candidate["profile"]["method"]=="complex") {
+    if (stdlib || gsl || candidate["profile"]["method"]=="complex") {
       auto &link=report["native_scope"]["compile_only"];
-      link["direct_payload"]=inspect_native_payload(probe,runtime,stdlib);
+      link["direct_payload"]=inspect_native_payload(probe,runtime,stdlib || gsl,gsl);
       link["ordinary_payload"]=ordinary["linked_payload"];
     }
     return report;
@@ -603,11 +632,13 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   const bool mpfr = candidate["profile"]["id"] == "mpfr-rounded";
   const bool native = candidate["profile"]["id"] == "native-abi-batch";
   const bool stdlib = candidate["profile"]["id"] == stdlib_bulk_profile;
-  const bool numeric = native || stdlib || mpfr || candidate["profile"]["id"] == "gmp-integer";
+  const bool gsl = candidate["profile"]["id"] == gsl_bulk_profile;
+  const bool numeric = native || stdlib || gsl || mpfr || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
-    check(batch["freeze"][native || stdlib ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
-    header = stdlib ? stdlib_candidate_header(candidate) :
+    check(batch["freeze"][native || stdlib || gsl ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
+    header = gsl ? gsl_candidate_header(candidate,runtimes) :
+             stdlib ? stdlib_candidate_header(candidate) :
              native ? native_candidate_header(candidate,runtime) :
              mpfr ? mpfr_candidate_header(candidate,runtime,runtimes["gmp"]) :
                     gmp_candidate_header(candidate,runtime);
@@ -650,7 +681,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
     dispositions[disposition]=dispositions[disposition].asUInt()+1;
     executed+=result["candidate_executed"].asBool();
     const auto &profile = result["candidate"]["profile"];
-    if (profile["id"]=="native-abi-batch" || profile["id"]==stdlib_bulk_profile) {
+    if (profile["id"]=="native-abi-batch" || profile["id"]==stdlib_bulk_profile || profile["id"]==gsl_bulk_profile) {
       auto &family=native_funnel[profile["method"].asString()];
       family[disposition]=family[disposition].asUInt()+1;
       family["attempts"]=family["attempts"].asUInt()+job["attempts"].asUInt();

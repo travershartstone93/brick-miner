@@ -2470,11 +2470,12 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool unicode=candidate["profile"]["id"] == "unicode-binary";
   const bool mpfr=candidate["profile"]["id"] == "mpfr-rounded";
   const bool stdlib=candidate["profile"]["id"] == stdlib_bulk_profile;
-  const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib;
+  const bool gsl=candidate["profile"]["id"] == gsl_bulk_profile;
+  const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib || gsl;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
   const bool owned_sequence=method=="stdlib_sequence" && candidate["profile"]["layout"]["name"]!="includes";
-  const auto category=numeric || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
+  const auto category=numeric || gsl || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native_description=candidate["declaration"]["profile"];
   std::string stdlib_observations;
@@ -2518,6 +2519,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
   claim("refinements","observed",stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
+        gsl ? "Returns finite binary64 values as exact bit strings. The scored tuples match the independent "
+              "reference tolerance and original signed tolerance when an upstream numerical assertion is present." :
         native ? "Each ordered result matched its independent signed reference under the declared comparator." :
         numeric ? numeric_output() :
         unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
@@ -2545,8 +2548,10 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
           {"semantic_input",owned_sequence ? "A fresh owned integer sequence and ordered generation-bound mutation arguments and projections" :
               stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
+              gsl ? "Ordered reviewed argument tuples using lowercase binary64 bit strings and exact integer arguments" :
               native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
           {"semantic_output",stdlib ? "Ordered JSON projections including "+stdlib_observations :
+              gsl ? "Ordered finite binary64 results encoded as lowercase bit strings" :
               native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
       {"claims",claims},{"source",object({{"id",source["package"]},{"revision",source["version"]},
           {"archive_sha256",source["archive"]["sha256"]},{"implementation_sha256",identity["header_sha256"]},
@@ -2606,6 +2611,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   const bool native_run=queue["freeze"].isMember("native_scope");
   const auto native_type=queue["freeze"]["native_scope"]["native_type"].asString();
   const bool stdlib_run=native_type=="stdlib" || native_type=="stdlib_sequence";
+  const bool gsl_run=native_type=="gsl_scalar";
   J donor_license;
   if (native_run) {
     const auto preflight=work.parent_path()/"preflight.json";
@@ -2616,7 +2622,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto path="evidence/bulk-qualification/"+batch.selection_pin+"/native-crosswalk.json";
     batch.overlay[path]=dump(walk);
     batch.bulk_import["native_crosswalk"]=object({{"path",path},{"sha256",scope["crosswalk_sha256"]}});
-    if (stdlib_run)
+    if (stdlib_run || gsl_run)
       donor_license=scope["donor_license"];
     else
       donor_license=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024))["inputs"]["donor_license"];
@@ -2669,8 +2675,10 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       notices.insert(decl["manual"]["member"].asString());
     if (pkg == "mpfr")
       notices.insert(candidate["manual_member"].asString());
-    if (native_run && !stdlib_run)
+    if (native_run && !stdlib_run && !gsl_run)
       notices.insert(candidate["manual"]["member"].asString());
+    if (gsl_run)
+      notices.insert(candidate["result_header"]["member"].asString());
     if (!stdlib_run)
       for (const auto &row : source["notice_members"])
         notices.insert(row.asString());
@@ -2689,8 +2697,15 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     } else if (pkg == "libunistring" || pkg == "gmp" || pkg == "mpfr" || native_run)
       for (const auto &license : strings(source["licenses"]))
         save(proof / "licenses" / license,bytes(Path("/usr/share/licenses/spdx") / (license+".txt")));
+    if (gsl_run)
+      for (const auto &id : queue["freeze"]["native_scope"]["runtime_exception_notices"].getMemberNames()) {
+        const auto &notice=queue["freeze"]["native_scope"]["runtime_exception_notices"][id];
+        check(notice["sha256"]==sha(notice["text"].asString()),"GSL dependency notice changed");
+        save(proof / "licenses" / (id+"-runtime-notice"),notice["text"].asString());
+      }
     if (native_run)
-      save(proof / "licenses" / (stdlib_run ? "llvm-libcxx-LICENSE.TXT" : "go-BSD-3-Clause"),donor_license["text"].asString());
+      save(proof / "licenses" / (gsl_run ? "GNU-GSL-COPYING" : stdlib_run ? "llvm-libcxx-LICENSE.TXT" : "go-BSD-3-Clause"),
+           donor_license["text"].asString());
     save(proof / "original" / header,headers.at(id));
     for (const auto *name : {"standalone.json","integration.json","goal.json"})
       save(proof / name,bytes(member / name));

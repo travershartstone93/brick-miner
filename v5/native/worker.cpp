@@ -461,8 +461,11 @@ Result launch(const Job &job, const Path &work, const Path &out,
     else if (batch["dispatch_schema"] == png_dispatch_schema)
       for (const auto &file : png_qualification_mounts(batch,work))
         ro(file);
-    else if (batch["dispatch_schema"] == bulk_dispatch)
+    else if (batch["dispatch_schema"] == bulk_dispatch) {
       ro(work.parent_path() / "preflight.json");
+      if (batch["freeze"]["native_scope"]["native_type"] == "gsl_scalar")
+        ro(batch["freeze"]["runtime"]["libgsl.so.28"]["path"].asString());
+    }
     else
       ro(runs / family_detached_review);
     for (const auto &f : batch["freeze"]["packages"])

@@ -169,6 +169,17 @@ bool agrees(const J &compare,const J &expected,const J &observed) {
   if (!observed.isString() || !expected.isString())
     return false;
   const auto planned = binary64(expected), actual = binary64(observed);
+  if (compare["mode"]=="gsl_absolute_plus_relative") {
+    const auto absolute=compare["absolute"].asDouble(), relative=compare["relative"].asDouble();
+    check(absolute>=0 && absolute<=1e-6 && relative>0 && relative<=1e-6,"GSL tolerance crossed its freeze");
+    if (!std::isfinite(planned) || !std::isfinite(actual) ||
+        std::abs(static_cast<long double>(actual)-planned)>absolute+relative*std::abs(planned))
+      return false;
+    if (!compare.isMember("source_expected")) return true;
+    const auto donor=binary64(compare["source_expected"]), tolerance=compare["source_relative"].asDouble();
+    check(std::isfinite(donor) && tolerance>0 && tolerance<=1e-6,"GSL donor tolerance crossed its freeze");
+    return std::abs(static_cast<long double>(actual)-donor)<=tolerance*(donor==0 ? 1.0 : std::abs(donor));
+  }
   if (planned==actual)
     return true;
   if (compare["mode"]=="equal_numeric")
