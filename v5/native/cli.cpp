@@ -23,6 +23,7 @@ int main(int argc, char **argv) try {
                  "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
+                 "export-measured-bulk QUEUE ORIGINAL_WORKER | "
                  "publish-regular-release DECISION SHA256\n";
     return 0;
   }
@@ -52,6 +53,11 @@ int main(int argc, char **argv) try {
     std::cout << work.string() << std::endl;
     advance(work,std::numeric_limits<unsigned>::max());
     std::cout << dump(finish_bulk_qualification(work));
+    return 0;
+  }
+  if (cmd == "export-measured-bulk") {
+    check(argc == 4,"Expected a completed bulk queue and its original worker");
+    std::cout << dump(export_measured_bulk(fs::canonical(argv[2]),fs::canonical(argv[3])));
     return 0;
   }
   if (cmd == "qualify-record-digests") {

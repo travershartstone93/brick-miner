@@ -2446,7 +2446,7 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
                             "concurrency","thread_affinity","specification_question"})
     claim(field,"unknown","No separately established claim in the bounded profile.",array());
   const bool unicode=candidate["profile"]["id"] == "unicode-binary";
-  const auto category=unicode ? "text_processing" : "files_storage";
+  const auto category=unicode ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   claim("preconditions","declared",unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
@@ -2460,7 +2460,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
       {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
       {"description",candidate["description"]},{"primary_family",category},
-      {"facets",object({{"technical_hierarchy",array({category})},{"application",array({unicode ? "Unicode classification" : "file checksums"})},
+      {"facets",object({{"technical_hierarchy",array({category,unicode ? "text_processing" : "checksums"})},
+          {"application",array({unicode ? "Unicode classification" : "file checksums"})},
           {"construction_role",array({"transform"})},{"abstraction",array({unicode ? "Unicode scalar" : "byte file"})},
           {"implementation_form",array({"generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
           {"dependencies",array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},

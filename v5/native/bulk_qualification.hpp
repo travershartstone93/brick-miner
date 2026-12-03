@@ -12,6 +12,7 @@ J bulk_queue_batch(const J &preflight, const J &identity, Json::Int64 started, c
 void verify_bulk_dispatch(const J &batch, const Path &work);
 void qualify_bulk_member(const J &batch, const std::string &job, const Path &work, const Path &out);
 J finish_bulk_qualification(const Path &work);
+J export_measured_bulk(const Path &work,const Path &worker);
 J publish_bulk_catalog(const Path &work,const J &summary,const J &batch);
 J verify_bulk_catalog(const Path &package,const J &manifest);
 }

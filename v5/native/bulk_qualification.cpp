@@ -476,8 +476,8 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   write(out / "result.json",result);
 }
 
-J finish_bulk_qualification(const Path &work) {
-  const auto status=queue_status(work), batch=load(work/"batch.json");
+namespace {
+J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &externally_verified = {}) {
   check(batch["dispatch_schema"] == bulk_dispatch,"Expected a measured bulk qualification queue");
   auto summary=object({{"schema","unllm.bulk-qualification-summary/1"},{"approval",batch["proposal_sha256"]},
       {"process_environment",batch["launch_identity"]},{"site_dispositions",batch["nomination"]["bulk"]},
@@ -505,10 +505,33 @@ J finish_bulk_qualification(const Path &work) {
       {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
       {"terminal_jobs",terminal},{"dispositions",dispositions},{"model_calls",0},{"per_symbol_manual_decisions",0}});
   summary["selected"]=selected;
-  if (!status["jobs"].empty() && terminal == status["jobs"].size())
+  if (!externally_verified.isNull())
+    summary["terminal"]=externally_verified;
+  else if (!status["jobs"].empty() && terminal == status["jobs"].size())
     summary["terminal"]=verified_terminal_family_ledger(work,batch);
   else if (!status["jobs"].empty())
     return summary;
   return publish_bulk_catalog(work,summary,batch);
+}
+} // namespace
+
+J finish_bulk_qualification(const Path &work) {
+  return finish_bulk_status(work,queue_status(work),load(work/"batch.json"));
+}
+
+J export_measured_bulk(const Path &work,const Path &worker) {
+  check_corpus(work);
+  check_corpus(worker);
+  const auto batch=load(work/"batch.json");
+  check(batch["dispatch_schema"] == bulk_dispatch &&
+        digest(worker) == batch["freeze"]["environment"]["worker"].asString(),
+        "Export requires the one reserved measurement worker");
+  const auto status=parse(run({worker,"status",work},{.seconds=120,.max_output_bytes=16*unit}));
+  check(status["jobs"].size() == batch["candidates"].size() &&
+        std::all_of(status["jobs"].begin(),status["jobs"].end(),
+                    [](const J &job){return job["state"] == "done" && job["attempts"] == 1;}),
+        "Read-only export requires every reserved candidate to have a committed verdict");
+  const auto terminal=verified_terminal_family_ledger(work,batch);
+  return finish_bulk_status(work,status,batch,terminal);
 }
 } // namespace v5
