@@ -2472,7 +2472,7 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool native=candidate["profile"]["id"] == "native-abi-batch";
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
-  const auto category=numeric || method=="math" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
+  const auto category=numeric || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native_description=candidate["declaration"]["profile"];
   const auto numeric_input = [&] {

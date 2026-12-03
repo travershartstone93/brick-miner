@@ -340,8 +340,31 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
   return observed;
 }
 
+J inspect_complex_payload(const Path &executable,const J &runtimes) {
+  const auto elf=run({"/usr/bin/readelf","-h",executable},{.seconds=10,.max_output_bytes=8192});
+  check(elf.find("ELF64")!=elf.npos && elf.find("X86-64")!=elf.npos,"Complex payload uses a different ELF ABI");
+  auto resolve=sandbox(executable);
+  resolve.pop_back();
+  append(resolve,{"/usr/lib/ld-linux-x86-64.so.2","--list","/probe"});
+  const auto loaded=run(resolve,{.seconds=5,.max_output_bytes=65536});
+  auto result=object();
+  std::istringstream lines(loaded);
+  for (std::string line;std::getline(lines,line);) {
+    std::istringstream entry(line);
+    std::string name,arrow,path;
+    if (!(entry>>name>>arrow>>path) || arrow!="=>" || (name!="libc.so.6" && name!="libm.so.6"))
+      continue;
+    const auto &pinned=runtimes[name];
+    check(fs::canonical(path)==Path(pinned["path"].asString()) && pinned["sha256"]==digest(path),
+          "Complex payload resolved a different native runtime");
+    result[name]=pinned;
+  }
+  check(result.size()==2,"Complex payload did not resolve both signed runtimes");
+  return result;
+}
+
 J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out,const std::string &header,
-           const Path &compile_only_output = {}) {
+           const Path &compile_only_output = {},const J &runtimes = {}) {
   const auto id = candidate["operation"].asString();
   const auto task = register_member(candidate);
   const auto goal = spec_for(candidate["profile"]["from"].asString(),"application/json",
@@ -362,9 +385,14 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
   fs::remove_all(draft);
   const auto executable=compile_only_output.empty() ? probe_program(out / "ordinary-program") : compile_only_output;
   build_emission(plans[0u],run_dir,executable,compiler);
+  const bool complex=candidate["profile"]["method"]=="complex";
+  const auto payload=complex ? inspect_complex_payload(executable,runtimes) : J{};
   const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false);
-  return object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
+  auto receipt=object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
+  if (complex)
+    receipt["linked_payload"]=payload;
+  return receipt;
 }
 
 Path numeric_probe(const J &candidate,const std::string &header,const Path &out,const Path &compile_only_output = {}) {
@@ -382,8 +410,10 @@ Path numeric_probe(const J &candidate,const std::string &header,const Path &out,
   return executable;
 }
 
-J numeric_observations(const J &candidate,const std::string &header,const Path &out) {
+J numeric_observations(const J &candidate,const std::string &header,const Path &out,const J &runtimes) {
   const auto executable = numeric_probe(candidate,header,out);
+  const bool complex=candidate["profile"]["method"]=="complex";
+  const auto payload=complex ? inspect_complex_payload(executable,runtimes) : J{};
   write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
   const auto &cases = candidate["cases"];
   const auto observed = exercise_cases(executable,cases,out / "direct-cases",true);
@@ -392,8 +422,11 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
   for (const auto &row : observed)
     behavior.append(object({{"input",row["input_sha256"]},{"result",row["value"]},{"exit",row["exit"]},
                            {"diagnostic",row["diagnostic"]}}));
-  return object({{"exit",0},{"program_sha256",digest(executable)},{"candidate_executed",true},
+  auto receipt=object({{"exit",0},{"program_sha256",digest(executable)},{"candidate_executed",true},
       {"behavior_sha256",sha(dump(behavior))},{"cases",cases},{"observations",observed}});
+  if (complex)
+    receipt["linked_payload"]=payload;
+  return receipt;
 }
 } // namespace
 
@@ -434,9 +467,14 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
       miner::run(syntax,{.seconds=20,.max_output_bytes=131072});
     }
     const auto probe = numeric_probe(candidate,header,work,work / "standalone");
-    const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program");
+    const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program",runtime);
     report[native ? "native_scope" : "numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
         {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
+    if (candidate["profile"]["method"]=="complex") {
+      auto &link=report["native_scope"]["compile_only"];
+      link["direct_payload"]=inspect_complex_payload(probe,runtime);
+      link["ordinary_payload"]=ordinary["linked_payload"];
+    }
     return report;
   }
   const auto inventory=archived_inventory(discovery,discovery_pin,run);
@@ -563,7 +601,7 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
                     gmp_candidate_header(candidate,runtime);
     check(candidate["adapter_sha256"] == sha(header),"Numeric adapter bytes crossed the execution freeze");
   }
-  auto direct=numeric ? numeric_observations(candidate,header,out) : oracle(candidate,runtime,out);
+  auto direct=numeric ? numeric_observations(candidate,header,out,runtimes) : oracle(candidate,runtime,out);
   write(out / "standalone.json",direct);
   auto result=object({{"candidate",candidate},{"ordinary_qualified",false},{"candidate_executed",direct["candidate_executed"]},
       {"disposition",direct["exit"] == 3 ? "missing_independent_property" : "reference_mismatch_or_probe_error"}});
@@ -571,7 +609,7 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
     if (!numeric)
       header=candidate_header(candidate,runtime);
     save(out / "adapter.hpp",header);
-    const auto integration=exercise(candidate,direct,batch["parent"].asString(),out,header);
+    const auto integration=exercise(candidate,direct,batch["parent"].asString(),out,header,{},runtimes);
     write(out / "integration.json",integration);
     result["ordinary_qualified"]=true;
     result["disposition"]="ordinary-qualified";

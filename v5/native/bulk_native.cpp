@@ -13,6 +13,8 @@
 namespace v5 {
 namespace {
 constexpr auto file_adapter = "native/bulk_native_file.hpp";
+constexpr auto complex_adapter = "native/bulk_native_complex.hpp";
+constexpr auto complex_control = "native/bulk_native_complex_control.hpp";
 constexpr auto native_profile = "native-abi-batch";
 constexpr auto compiler = "/usr/bin/g++-15";
 
@@ -74,6 +76,9 @@ bool supported_prototype(const J &row,const std::string &method) {
   if (method=="math")
     return r=="double" && (args==Strings{"double"} || args==Strings{"double","double"} ||
                            args==Strings{"int","double"});
+  if (method=="complex")
+    return (args==Strings{"_Complex double"} && (r=="double" || r=="_Complex double")) ||
+           (args==Strings{"_Complex double","_Complex double"} && r=="_Complex double");
   if (method=="byte")
     return r=="int" && (args==Strings{"const char *","const char *"} ||
          args==Strings{"const char *","const char *","unsigned long"} ||
@@ -125,9 +130,42 @@ double binary64(const J &value) {
   return std::bit_cast<double>(bits);
 }
 
+double epsilon_of(const J &compare) {
+  check(compare["relative_to"]=="observed" && compare["strict"]==true,"Unsupported frozen native comparator");
+  const auto tolerance_text = compare["epsilon_decimal"].asString();
+  double epsilon{};
+  const auto [end,error] = std::from_chars(tolerance_text.data(),tolerance_text.data()+tolerance_text.size(),epsilon);
+  check(error==std::errc{} && end==tolerance_text.data()+tolerance_text.size() && epsilon>0 && epsilon<=1e-6,
+        "Frozen tolerance lies outside the reviewed comparator");
+  return epsilon;
+}
+
+bool complex_agrees(const J &compare,const J &expected,const J &observed) {
+  const auto epsilon=epsilon_of(compare);
+  if (compare["mode"]=="signed_donor_absolute_relative") {
+    if (!observed.isString() || !expected.isString())
+      return false;
+    const auto a=binary64(expected), b=binary64(observed);
+    return std::isfinite(a) && std::isfinite(b) && std::abs(a-b)<epsilon*(b==0 ? 1.0 : std::abs(b));
+  }
+  const auto valid_pair=[](const J &z) {
+    return z.isObject() && z.size()==2 && z["real"].isString() && z["imag"].isString();
+  };
+  if (!valid_pair(expected) || !valid_pair(observed))
+    return false;
+  const auto x=binary64(expected["real"]), y=binary64(expected["imag"]);
+  const auto u=binary64(observed["real"]), v=binary64(observed["imag"]);
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(u) || !std::isfinite(v))
+    return false;
+  const auto scale=(u==0 && v==0) ? 1.0 : std::hypot(u,v);
+  return std::hypot(x-u,y-v)<epsilon*scale;
+}
+
 bool agrees(const J &compare,const J &expected,const J &observed) {
   if (compare.isNull() || compare["mode"]=="equal_binary64")
     return dump(expected)==dump(observed);
+  if (compare["mode"]=="signed_donor_absolute_relative" || compare["mode"]=="signed_donor_euclidean_relative")
+    return complex_agrees(compare,expected,observed);
   if (!observed.isString() || !expected.isString())
     return false;
   const auto planned = binary64(expected), actual = binary64(observed);
@@ -135,15 +173,55 @@ bool agrees(const J &compare,const J &expected,const J &observed) {
     return true;
   if (compare["mode"]=="equal_numeric")
     return false;
-  check(compare["mode"]=="go_tolerance" && compare["relative_to"]=="observed" &&
-        compare["strict"]==true,"Unsupported frozen native comparator");
-  const auto tolerance_text = compare["epsilon_decimal"].asString();
-  double epsilon{};
-  const auto [end,error] = std::from_chars(tolerance_text.data(),tolerance_text.data()+tolerance_text.size(),epsilon);
-  check(error==std::errc{} && end==tolerance_text.data()+tolerance_text.size() && epsilon>0 && epsilon<=1e-6,
-        "Frozen tolerance lies outside the reviewed comparator");
+  check(compare["mode"]=="go_tolerance","Unsupported frozen native comparator");
+  const auto epsilon=epsilon_of(compare);
   return std::isfinite(actual) && std::isfinite(planned) &&
          std::abs(planned-actual)<epsilon*(actual==0.0 ? 1.0 : std::abs(actual));
+}
+
+std::string complex_domain(const J &meaning) {
+  if (meaning["kind"]=="power")
+    return "power";
+  if (meaning["kind"]=="trigonometric") {
+    if (meaning["inverse"]==true)
+      return "inverse_trig";
+    if (meaning["primitive"]=="tangent")
+      return meaning["hyperbolic"]==true ? "hyperbolic_tangent" : "tangent";
+  }
+  return "interior";
+}
+
+void check_complex_profile(const J &row,const J &profile,const J &group) {
+  const auto &meaning=profile["meaning"];
+  const bool scalar=row["result"]=="double";
+  const auto mode=scalar ? "signed_donor_absolute_relative" : "signed_donor_euclidean_relative";
+  check(meaning==group["meaning"] && meaning==profile["rule"]["meaning"] &&
+        meaning["projection"]==(scalar ? "real_scalar" : "complex_pair") &&
+        meaning["roles"]==(row["args"].size()==2 ? array({"base","exponent"}) : array({"operand"})) &&
+        (meaning["kind"]=="power")==(row["args"].size()==2),"Complex projection or operand order crossed its signed profile");
+  for (const auto &test : profile["cases"])
+    check(test["args"].isArray() && test["args"].size()==row["args"].size() && test["compare"]["mode"]==mode,
+          "Complex test crossed its declared arity or comparator");
+}
+
+J abi_headers(const Path &work,const Path &archive) {
+  save(work/"complex-includes.cpp","#include </usr/include/complex.h>\n");
+  const auto deps=run({compiler,"-std=c++17","-M",work/"complex-includes.cpp"},
+                      {.seconds=15,.max_output_bytes=65536});
+  std::istringstream paths(deps);
+  std::set<std::string> members;
+  for (std::string path; paths>>path;)
+    if (path.starts_with("/usr/include/"))
+      members.insert(path.substr(1));
+  check(members.contains("usr/include/complex.h") && members.contains("usr/include/bits/cmathcalls.h"),
+        "Complex declaration closure did not resolve the signed C headers");
+  auto pins=object();
+  for (const auto &[member,content] : packaged_evidence_members(archive,members)) {
+    const auto installed=Path("/")/member;
+    check(digest(installed)==sha(content),"Installed complex declaration dependency crossed signed bytes");
+    pins[member]=file_ref(installed,sha(content));
+  }
+  return pins;
 }
 
 J case_batch(const J &cases) {
@@ -183,7 +261,7 @@ J comparison_catalogs(const J &grant,std::set<std::string> &covered) {
   return report;
 }
 
-J validate_inputs(const Path &work,const J &candidates,const J &runtimes) {
+J validate_inputs(const Path &work,const J &candidates,const J &runtimes,bool derived) {
   const auto inputs = work/"samples";
   std::string source, entries;
   for (const auto &id : candidates.getMemberNames()) {
@@ -195,10 +273,14 @@ J validate_inputs(const Path &work,const J &candidates,const J &runtimes) {
     source += "#include \""+wrapper+".hpp\"\n";
     entries += "  {\""+id+"\",brick_miner::check_"+wrapper+"},\n";
   }
+  if (derived)
+    source+=bytes(v5_root()/complex_control)+"\n";
   source += "#include <iostream>\n#include <utility>\n"
             "using Check=void(*)(const char*);\nstatic constexpr std::pair<const char*,Check> checks[]{\n"
-            +entries+"};\nint main() {\n"
-            "  for (const auto &[id,check] : checks) {\n"
+            +entries+"};\nint main() {\n";
+  if (derived)
+    source+="  verify_complex_adapter();\n";
+  source += "  for (const auto &[id,check] : checks) {\n"
             "    std::cout << id << '\\t';\n"
             "    try { check((std::string(\"/case/\")+id).c_str()); std::cout << \"ok\\n\"; }\n"
             "    catch (const std::exception &e) { std::cout << e.what() << '\\n'; }\n"
@@ -241,17 +323,35 @@ std::string native_candidate_header(const J &candidate,const J &runtime,bool val
         std::regex_match(wrapper,std::regex("[a-z0-9_]+")) &&
         std::regex_match(symbol,std::regex("[A-Za-z_][A-Za-z0-9_]*")) && supported_prototype(row,method),
         "Invalid verified native wrapper identity");
-  const auto fn = row["result"].asString()+" (*)("+join(abi_arguments(row),", ")+")";
+  const bool is_complex=method=="complex";
+  const auto native_type=[](const std::string &name) {
+    return name=="_Complex double" ? std::string("bulk_native::Complex64") : name;
+  };
+  auto types=abi_arguments(row);
+  if (is_complex)
+    std::ranges::transform(types,types.begin(),native_type);
+  const auto fn=(is_complex ? native_type(row["result"].asString()) : row["result"].asString())+
+      " (*)("+join(types,", ")+")";
   const auto quote = [](const J &v){ return dump(v,false); };
-  const std::string invoke = "[](auto fn,const QJsonValue &value,bool policy) { return bulk_native::"+method+"(fn,value,policy); }";
+  const std::string invoke = is_complex ?
+      "[](auto fn,const QJsonValue &value,bool) { return bulk_native::invoke_complex(fn,value,bulk_native::ComplexDomain::"+
+          complex_domain(profile["complex_meaning"])+"); }" :
+      "[](auto fn,const QJsonValue &value,bool policy) { return bulk_native::"+method+"(fn,value,policy); }";
   const auto run = [&](const std::string &output,bool validate) {
-    return "  bulk_native::file<"+fn+">(input,"+output+","+quote(runtime["path"])+","+quote(runtime["sha256"])+","+
+    const std::string environment = is_complex ? "  const bulk_native::Environment validation_environment;\n" : "";
+    return environment+"  bulk_native::file<"+fn+">(input,"+output+","+quote(runtime["path"])+","+quote(runtime["sha256"])+","+
          quote(symbol)+","+invoke+","+(profile["policy"].asBool() ? "true" : "false")+","+
          (validate ? "true" : "false")+");\n}\n";
   };
   auto code = bytes(v5_root()/"fixtures/bulk-api-adapter.hpp")+
       "\n#ifndef BRICK_MINER_NATIVE_FILE_ADAPTER\n#define BRICK_MINER_NATIVE_FILE_ADAPTER\n"+
-      bytes(v5_root()/file_adapter)+"\n#endif\nnamespace brick_miner {\n";
+      bytes(v5_root()/file_adapter)+"\n#endif\n";
+  if (is_complex)
+    code+="\n#ifndef BRICK_MINER_NATIVE_COMPLEX_ADAPTER\n#define BRICK_MINER_NATIVE_COMPLEX_ADAPTER\n"+
+      bytes(v5_root()/complex_adapter)+"\n#endif\n";
+  code+="namespace brick_miner {\n";
+  if (is_complex)
+    code+="static_assert(std::is_convertible_v<decltype(&::"+symbol+"),"+fn+">, \"signed complex declaration changed\");\n";
   code += "inline void "+wrapper+"(const char *input,const char *output) {\n"+run("output",false);
   if (validation)
     code += "inline void check_"+wrapper+"(const char *input) {\n"+run("nullptr",true);
@@ -267,16 +367,35 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
   const auto &counts = document["counts"];
   const auto handoff = load(pinned_projection_input(grant["reference_handoff"]));
   const auto reference_inputs = load(pinned_projection_input(grant["reference_inputs"]));
-  (void)pinned_projection_input(grant["reference_rules"]);
   (void)pinned_projection_input(grant["reference_seal"]);
   (void)pinned_projection_input(grant["independent_oracle"],16*1024*1024);
-  check(document["schema"]=="unllm.native-reference-coverage/1" && document["mode"]=="full" &&
-        handoff["full_manifest"]==ref && handoff["generator"]==grant["independent_oracle"] &&
-        document["input_sha256"]==grant["reference_inputs"]["sha256"] &&
-        document["rules_sha256"]==grant["reference_rules"]["sha256"] &&
-        counts["candidate_executions"]==0 && counts["qualifications"]==0 &&
-        counts["additional_reference_ceiling"]==grant["acceptance"]["cohort_size"] &&
-        counts["additional_reference_ceiling"]==limits["max_attempted_candidates"],"Native independent reference crossed its approval");
+  const bool derived=grant["profile_families"]==array({"complex"});
+  check(document["schema"]=="unllm.native-reference-coverage/1" &&
+        document["input_sha256"]==grant["reference_inputs"]["sha256"] && counts["candidate_executions"]==0,
+        "Native independent reference crossed its approval");
+  if (derived) {
+    const auto mapping=load(pinned_projection_input(grant["reference_mapping"]));
+    const auto partition=load(pinned_projection_input(grant["reference_partition"]));
+    (void)pinned_projection_input(grant["prior_generator"],16*1024*1024);
+    (void)pinned_projection_input(handoff["program"],16*1024*1024);
+    check(document["mode"]=="source_derived_complex" && handoff["native_manifest"]==ref &&
+          handoff["native_loader"]==grant["independent_oracle"] && handoff["mapper"]==grant["prior_generator"] &&
+          handoff["partition"]==grant["reference_partition"] && dump(mapping["partition"])==dump(partition) &&
+          dump(document["partition"])==dump(partition) && document["mapping_sha256"]==grant["reference_mapping"]["sha256"] &&
+          handoff["revised_replay"]==grant["reference_mapping"] &&
+          mapping["schema"]=="unllm.native-source-derived-mapping/1" && mapping["input_sha256"]==document["input_sha256"] &&
+          handoff["cases_checked"]==handoff["cases_matching_mpc_256bit"] && handoff["mismatches"].empty() &&
+          counts["qualification_credit"]==0 && counts["stage_changes"]==0 &&
+          handoff["additional_reference_groups"]==grant["acceptance"]["cohort_size"] &&
+          handoff["additional_reference_groups"]==limits["max_attempted_candidates"],
+          "Source-derived complex evidence crossed its approval");
+  } else {
+    (void)pinned_projection_input(grant["reference_rules"]);
+    check(document["mode"]=="full" && handoff["full_manifest"]==ref && handoff["generator"]==grant["independent_oracle"] &&
+          document["rules_sha256"]==grant["reference_rules"]["sha256"] && counts["qualifications"]==0 &&
+          counts["additional_reference_ceiling"]==grant["acceptance"]["cohort_size"] &&
+          counts["additional_reference_ceiling"]==limits["max_attempted_candidates"],"Native rules crossed their approval");
+  }
   const auto keyring = pinned_projection_input(grant["source_keyring"],8*1024*1024);
   const auto &source = grant["sources"][0u], &donor=grant["test_evidence_only"];
   const auto &raw_packages = reference_inputs["packages"];
@@ -299,7 +418,25 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
     exports.emplace(name,exports_of(path));
   }
   check(runtimes.isMember("libc.so.6") && runtimes.isMember("libm.so.6"),"Native cohort requires libc and libm");
-  const auto &headers = document["inventory"]["headers"];
+  const auto &passive = document["candidates"], &profiles = document["profiles"], &operations = document["operations"];
+  auto headers = document["inventory"]["headers"];
+  if (derived) {
+    headers=object();
+    for (const auto &row : passive) {
+      auto &pin=headers[row["member"].asString()];
+      check(pin.isNull() || pin==row["header_sha256"],"Two complex sites disagree on declaration bytes");
+      pin=row["header_sha256"];
+    }
+    const auto pattern=runs/"v5-complex-abi-XXXXXX";
+    check_corpus(pattern);
+    QTemporaryDir work(QString::fromStdString(pattern.string()));
+    check(work.isValid(),"Cannot reserve complex header-validation scratch");
+    const auto dependencies=abi_headers(work.path().toStdString(),archive);
+    for (const auto &member : dependencies.getMemberNames())
+      runtimes[member]=dependencies[member];
+    runtimes["native_adapter_base"]=pin_of(v5_root()/file_adapter);
+    runtimes["native_abi_control"]=pin_of(v5_root()/complex_control);
+  }
   const auto names = headers.getMemberNames();
   const auto signed_headers = packaged_evidence_members(archive,{names.begin(),names.end()});
   for (const auto &[member,content] : signed_headers) {
@@ -311,9 +448,8 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
   auto crosswalk=object(), shortlisted=object(), families=object(), dispositions=object();
   std::set<std::string> covered;
   const auto compared=comparison_catalogs(grant,covered);
-  const auto &passive = document["candidates"], &profiles = document["profiles"], &operations = document["operations"];
   const auto allowed = strings(grant["profile_families"]);
-  unsigned bounded=0;
+  unsigned bounded=0, reference_cases=0, known_overlap=0;
   for (const auto &id : passive.getMemberNames()) {
     const auto &row=passive[id], &header=row["header_sha256"];
     const auto member=row["member"].asString();
@@ -328,20 +464,38 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
     ++bounded;
     const auto profile_key=row["profile"].asString();
     const auto &profile=profiles[profile_key];
-    const auto op=profile["operation"].asString(), method=profile["method"].asString(), symbol=row["symbol"].asString();
+    const auto op=profile["operation"].asString(), symbol=row["symbol"].asString();
+    const auto method=derived ? std::string("complex") : profile["method"].asString();
+    const auto operation_pattern=derived ? "[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+" : "[a-z][a-z0-9_]*";
+    auto slug=op;
+    std::replace(slug.begin(),slug.end(),'.','_');
     auto &family=families[method];
     family["bounded_declarations"]=family["bounded_declarations"].asUInt()+1;
     const auto ids=strings(profile["candidate_ids"]);
-    check(std::regex_match(op,std::regex("[a-z][a-z0-9_]*")) &&
+    check(std::regex_match(op,std::regex(operation_pattern)) &&
           std::ranges::find(allowed,method)!=allowed.end() && profile["symbol"]==symbol &&
           std::ranges::find(ids,id)!=ids.end() && operations.isMember(op),"Invalid native bounded profile join");
+    if (derived) {
+      check(profile["method"]=="signed_complex_family" && profile["rule"]["mapping_sha256"]==document["mapping_sha256"],
+            "Unexpected source-derived complex rule");
+      check_complex_profile(row,profile,operations[op]);
+      reference_cases+=profile["cases"].size();
+    }
     link["family"]=method;
     link["behavior"]=op;
+    if (derived && profile["meaning"]["kind"]=="magnitude") {
+      check(covered.contains("native_hypot") && profile["meaning"]["projection"]=="real_scalar",
+            "The projected complex magnitude overlap needs its exact parent operation");
+      link["status"]="prior_reference_overlap";
+      link["duplicate_of"]="native_hypot";
+      ++known_overlap;
+      continue;
+    }
     if (!operations[op]["prior_overlap"].empty()) {
       link["status"]="prior_reference_overlap";
       continue;
     }
-    if (covered.contains(symbol) || covered.contains("native_"+op)) {
+    if (covered.contains(symbol) || covered.contains("native_"+slug)) {
       link["status"]="current_catalog_overlap";
       continue;
     }
@@ -349,7 +503,7 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
       link["status"]="unsupported_calling_shape";
       continue;
     }
-    const std::string runtime_id = method=="math" && exports.at("libm.so.6").contains(symbol) ? "libm.so.6" : "libc.so.6";
+    const std::string runtime_id = (method=="math" || derived) && exports.at("libm.so.6").contains(symbol) ? "libm.so.6" : "libc.so.6";
     if (!exports.at(runtime_id).contains(symbol)) {
       link["status"]="no_verified_runtime_export";
       continue;
@@ -363,24 +517,30 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
     const auto policy=policy_for(profile);
     auto candidate=object({{"family","glibc"},{"runtime_id",runtime_id},{"profile",object({{"id",native_profile},
          {"from","application/json"},{"method",method},{"meaning",op},{"policy",policy},{"scope",profile["scope"]},
-         {"breadth",generality(row,method,policy)}})},{"operation","native_"+op},
-         {"wrapper","invoke_native_"+op+"_"+id.substr(0,12)},{"description",profile["rule"]["anchor"]},
+         {"breadth",generality(row,method,policy)}})},{"operation","native_"+slug},
+         {"wrapper","invoke_native_"+slug+"_"+id.substr(0,12)},{"description",derived ? profile["donor"]["clause"] : profile["rule"]["anchor"]},
          {"source",source},{"declaration",declaration},{"manual",profile["manual"]},{"profile_id",profile_key},
          {"cases",array({case_batch(profile["cases"])})},{"native_cases",profile["cases"]}});
+    if (derived)
+      candidate["profile"]["complex_meaning"]=profile["meaning"];
     candidate["adapter_sha256"]=sha(native_candidate_header(candidate,runtimes[runtime_id]));
     shortlisted[id]=candidate;
     link["implementation_sha256"]=runtimes[runtime_id]["sha256"];
     link["measured_candidate_id"]=measured_id;
     link["status"]="runtime_verified";
   }
-  check(passive.size()==counts["candidate_ids"].asUInt() && bounded==163 && profiles.size()==counts["profiles"].asUInt() &&
+  if (derived)
+    check(reference_cases==handoff["cases_checked"].asUInt() && known_overlap==1 &&
+          bounded==counts["candidate_dispositions"]["bounded_reference"].asUInt() && bounded==profiles.size() &&
+          bounded==limits["max_attempted_candidates"].asUInt()+known_overlap,"Complex reference census differs from the grant");
+  check(passive.size()==counts["candidate_ids"].asUInt() && (derived || bounded==163) && profiles.size()==counts["profiles"].asUInt() &&
         operations.size()==counts["distinct_behavior_groups"].asUInt() && !shortlisted.empty(),
         "The native crosswalk did not reconcile the frozen passive and bounded inventories");
   const auto pattern=runs/"v5-native-validate-XXXXXX";
   check_corpus(pattern);
   QTemporaryDir scratch(QString::fromStdString(pattern.string()));
   check(scratch.isValid(),"Cannot reserve native validation scratch");
-  const auto validated=validate_inputs(scratch.path().toStdString(),shortlisted,runtimes);
+  const auto validated=validate_inputs(scratch.path().toStdString(),shortlisted,runtimes,derived);
   std::map<std::string,Strings> group;
   for (const auto &id : shortlisted.getMemberNames()) {
     if (validated[id]=="ok") {
@@ -415,16 +575,27 @@ J native_dispatch_preflight(const J &authority,const Path &inventory,const std::
   check(!jobs.empty() && jobs.size()<=limits["max_attempted_candidates"].asUInt(),
         "No safe native group or approved native cap exceeded");
   const auto &refs = grant["reference_seal"];
-  auto scope=object({{"reference_manifest",ref},{"reference_rules",grant["reference_rules"]},
+  auto scope=object({{"reference_manifest",ref},
       {"reference_seal",refs},{"reference_handoff",grant["reference_handoff"]},{"donor",donor},{"catalog_comparison",compared},
       {"crosswalk_sha256",sha(dump(crosswalk))},{"scope_validation_sha256",sha(dump(validated))},
       {"stable_preselection","Greatest verified calling domain, then more frozen cases, then lowest passive ID"}});
+  if (derived) {
+    scope["reference_partition"]=grant["reference_partition"];
+    scope["reference_mapping"]=grant["reference_mapping"];
+    scope["abi_control"]=object({{"two_operand_lane_order",true},{"scalar_projection",true},
+        {"rne_observed_and_restored",true},{"refused_inputs",8},{"target_calls",0}});
+    scope["reference_census"]=object({{"first_blind",handoff["original_new_operation_hits"]},
+        {"revised",handoff["revised_hits"]},{"withheld_roots",handoff["whole_operations_withheld"]},
+        {"complete_cases",reference_cases},{"prior_overlap",known_overlap}});
+  } else {
+    scope["reference_rules"]=grant["reference_rules"];
+  }
   return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",authority["proposal"]},{"decision",authority["decision"]},
       {"discovery",grant["source_inventory"]},{"parent",grant["qualification_baseline"]},{"limits",limits},{"runtime",runtimes},
       {"discovery_counts",counts},{"counts",object({{"passive_ids",passive.size()},{"bounded_ids",bounded},
           {"profiles",profiles.size()},{"behavior_groups",operations.size()},{"eligible",jobs.size()},{"families",families},
           {"dispositions",dispositions}})},{"candidates",jobs},{"passive_crosswalk",crosswalk},{"selected_groups",cohort},
-      {"adapter",pin_of(v5_root()/file_adapter)},{"probe",pin_of(v5_root()/"fixtures/bulk-api-adapter.hpp")},
+      {"adapter",pin_of(v5_root()/(derived ? complex_adapter : file_adapter))},{"probe",pin_of(v5_root()/"fixtures/bulk-api-adapter.hpp")},
       {"compiler",grant["compiler"]},{"native_scope",scope},{"production_activation",false}});
 }
 } // namespace v5
