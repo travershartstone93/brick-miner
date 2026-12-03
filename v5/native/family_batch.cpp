@@ -1,4 +1,5 @@
 #include "family_batch.hpp"
+#include "digest_qualification.hpp"
 #include "sqlite_projection.hpp"
 #include "upstream_documentation.hpp"
 #include <QTemporaryDir>
@@ -456,6 +457,10 @@ J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
 }
 
 void verify_family_batch(const J &batch) {
+  if (batch["dispatch_schema"] == digest_dispatch_schema) {
+    verify_digest_dispatch(batch);
+    return;
+  }
   if (batch["dispatch_schema"] == sqlite_projection_dispatch) {
     verify_sqlite_projection(batch);
     return;
@@ -511,7 +516,7 @@ std::vector<Job> family_batch_jobs(const J &batch) {
     jobs.push_back({name,family,"api","exploratory",0,{}});
     requires_.push_back(name);
   }
-  if (!requires_.empty() && (!batch["development_controls"].asBool() ||
+  if (batch["dispatch_schema"] != digest_dispatch_schema && !requires_.empty() && (!batch["development_controls"].asBool() ||
                              batch["freeze"].isMember("sqlite_behavior_baseline")))
     jobs.push_back({"family-stage","scoped-family-batch","api","exploratory",0,requires_});
   return jobs;

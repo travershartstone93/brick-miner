@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "digest_qualification.hpp"
 #include "family_batch.hpp"
 #include "sqlite_projection.hpp"
 #include "exploratory.hpp"
@@ -227,7 +228,10 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
     else {
       check(batch_config["candidates"].isMember(name),"Unscheduled family worker");
       try {
-        qualify_family_declaration(batch_config,name,out);
+        if (batch_config["dispatch_schema"] == digest_dispatch_schema)
+          qualify_documented_digest(batch_config,name,work,out);
+        else
+          qualify_family_declaration(batch_config,name,out);
       } catch (const std::exception &error) {
         auto result = object({{"disposition","pending"},{"reason",std::string(error.what()).substr(0,8192)}});
         if (fs::is_directory(out / ".test-programs")) {
@@ -421,6 +425,9 @@ Result launch(const Job &job, const Path &work, const Path &out,
     ro(batch["parent"].asString());
     if (batch["dispatch_schema"] == sqlite_projection_dispatch)
       for (const auto &file : sqlite_projection_mounts(batch,work,job.name))
+        ro(file);
+    else if (batch["dispatch_schema"] == digest_dispatch_schema)
+      for (const auto &file : digest_qualification_mounts(batch,work))
         ro(file);
     else
       ro(runs / family_detached_review);

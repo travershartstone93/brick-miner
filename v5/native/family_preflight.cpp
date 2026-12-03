@@ -1,4 +1,5 @@
 #include "family_batch.hpp"
+#include "digest_qualification.hpp"
 #include "sqlite_projection.hpp"
 #include "database.hpp"
 #include <algorithm>
@@ -270,6 +271,8 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
                          const std::string &proposal_pin) {
   check_corpus(proposal);
   const auto spec = pinned_input(proposal,proposal_pin);
+  if (spec["schema"] == digest_proposal_schema)
+    return preflight_digest_qualification(parent,pin,proposal,proposal_pin);
   if (spec["profile"] == sqlite_projection_profile)
     return preflight_sqlite_projection(parent,pin,proposal,proposal_pin);
   const bool measured = spec["novelty_policy"] == sqlite_behavior_policy;
