@@ -12,6 +12,10 @@
     "21b08d55c52d53e4776c71ed6d199ca0131c2401983bdeee8223581cb3984f4a": {
       "kind": "scored-corpus-batch",
       "decision_sha256": "59254f2b274e825f232188c9c0158470ba979ca39067facab1d029d0c2fadddf"
+    },
+    "ecb6ed8a3aec03ae639996590ba73839a611d760540415845933e8319e1f7906": {
+      "kind": "reviewed-bulk-frame-union",
+      "decision_sha256": "45c008f9358b02e5030a0ba3817870c15e030c971f633eb23a280f267ff50017"
     }
   },
   "ordinary_digest_decisions": [
