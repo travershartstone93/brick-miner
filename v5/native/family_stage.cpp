@@ -99,7 +99,35 @@ J leading_rows(J rows, Json::ArrayIndex remove) {
   rows.resize(rows.size() - remove);
   return rows;
 }
+
 } // namespace
+
+J compare_sqlite_lifecycle(const J &behavior, const J &prior, const J &baseline, bool development) {
+  auto comparisons = array();
+  bool equivalent = false, unresolved = !baseline["unresolved_comparisons"].empty();
+  for (const auto &row : prior) {
+    const auto &other = row["behavior"];
+    const auto &key = other["key"], &current = behavior["key"];
+    const bool comparable = current["profile"] == key["profile"] &&
+        behavior["runtime_sha256"] == other["runtime_sha256"];
+    const auto same = comparable && current["observations"] == key["observations"];
+    check(!same || behavior["fingerprint_sha256"] == other["fingerprint_sha256"],
+          "Equivalent lifecycle observations have inconsistent fingerprints");
+    equivalent |= same && other["meaning"] != "unchanged_cursor";
+    unresolved |= !comparable;
+    auto comparison = row;
+    comparison.removeMember("behavior");
+    comparison["fingerprint_sha256"] = other["fingerprint_sha256"];
+    comparison["verdict"] = !comparable ? "incomparable_scope" :
+        same ? "same_joint_trace" : "different_joint_trace";
+    comparisons.append(comparison);
+  }
+  const auto disposition = behavior["meaning"] == "unchanged_cursor" ? "observed-no-distinct-effect" :
+      equivalent ? "equivalent-provider" : unresolved || prior.empty() ? "novelty-unresolved" :
+      development ? "development-distinct-effect" : "distinct-observed";
+  return object({{"disposition",disposition},{"comparisons",comparisons},{"behavior",behavior},
+      {"unresolved_inventory",baseline["unresolved_comparisons"]}});
+}
 
 J verify_family_stage(const Path &package, const J &manifest,
                       const std::string &approved_parent_pin) {
@@ -122,6 +150,14 @@ J verify_family_stage(const Path &package, const J &manifest,
   const auto rows = load(package / "contracts.json");
   const auto ports = load(package / "semantic-ports.json");
   const auto &members = review["members"];
+  const auto &lifecycle_baseline = grant["sqlite_behavior_baseline"];
+  const auto &lifecycle_review = review["sqlite_behavior_review"];
+  if (!lifecycle_baseline.isNull())
+    check(lifecycle_review["schema"] == sqlite_behavior_policy && lifecycle_review["development_only"] == false &&
+          lifecycle_review["baseline_sha256"] == compact_hash(lifecycle_baseline) &&
+          lifecycle_review["staged_distinct_additions"] == members.size(),
+          "SQLite package crossed its measured distinctness review");
+  auto lifecycle_peers = lifecycle_baseline["observed_controls"];
   check(sha(dump(leading_rows(rows,members.size()))) == inherited["contracts.json"].asString() &&
         sha(dump(leading_rows(ports,2*members.size()))) == inherited["semantic-ports.json"].asString(),
         "Scoped family stage changed inherited contracts or ports");
@@ -151,6 +187,16 @@ J verify_family_stage(const Path &package, const J &manifest,
       verify_sqlite_lifecycle_evidence(package / path,result);
     else
       verify_family_observation(load(package / path / "inference.json"),result["profile"]);
+    if (!lifecycle_baseline.isNull()) {
+      const auto &behavior = result["behavior"];
+      const auto &job = result["declaration"]["job"].asString();
+      check(sqlite && result["novelty_review"] == lifecycle_review["decisions"][job] &&
+            result["novelty_review"]["behavior"] == behavior &&
+            result["novelty_review"]["disposition"] == "distinct-observed" &&
+            compare_sqlite_lifecycle(behavior,lifecycle_peers,lifecycle_baseline,false)["disposition"] ==
+                "distinct-observed","SQLite staged behavior is equivalent or unsupported: " + id);
+      lifecycle_peers.append(object({{"behavior",behavior}}));
+    }
     const auto &result_source = result["source"];
     bool authority = false;
     for (const auto &p : grant["packages"])
@@ -225,10 +271,53 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
   const Path parent = batch["parent"].asString(), package = out / ".package";
   verify(parent,batch["parent_sha256"].asString());
   auto tasks = array(), results = object(), provenance = object(), blocked = object();
+  const auto &baseline = batch["freeze"]["sqlite_behavior_baseline"];
+  const bool development = batch["development_controls"].asBool();
+  auto compared = baseline["observed_controls"], decisions = object();
+  unsigned observed = 0, equivalent = 0, no_effect = 0, unresolved = 0, development_only = 0;
   Files headers;
   for (const auto &job : batch["candidates"].getMemberNames()) {
     const auto folder = work / job;
-    const auto result = load(folder / "result.json");
+    auto result = load(folder / "result.json");
+    if (!baseline.isNull()) {
+      if (result["disposition"] != "ordinary-lifecycle-observed") {
+        blocked[job] = result;
+        continue;
+      }
+      check(result["declaration"] == batch["candidates"][job] &&
+            result["declaration"]["fixture"] == development,
+            "SQLite comparison differs from the scheduled declaration");
+      const auto tested = load(folder / "tested-programs.json");
+      check(tested["phase"] == job &&
+            tested["checked_outputs"]["standalone.json"] == digest(folder / "standalone.json") &&
+            tested["checked_outputs"]["integration.json"] == digest(folder / "integration.json") &&
+            tested["program_sha256"]["direct"] == load(folder / "standalone.json")["binary_sha256"] &&
+            tested["program_sha256"]["staged/program"] ==
+                load(folder / "integration.json")["arms"]["staged"]["binary_sha256"],
+            "SQLite comparison lacks committed program evidence");
+      const auto behavior = sqlite_observed_behavior(folder,result,development);
+      check(behavior == result["behavior"],"SQLite worker fingerprint differs from its observations");
+      auto review = compare_sqlite_lifecycle(behavior,compared,baseline,development);
+      const auto checkpoint_pin = digest(folder / "checkpoint.json");
+      review["candidate"] = object({{"declaration_sha256",compact_hash(result["declaration"])},
+          {"source_sha256",result["source"]["sha256"]},{"checkpoint_sha256",checkpoint_pin}});
+      decisions[job] = review;
+      compared.append(object({{"origin","batch_peer"},{"job",job},{"checkpoint_sha256",checkpoint_pin},
+                              {"behavior",behavior}}));
+      const auto &verdict = review["disposition"];
+      ++observed;
+      equivalent += verdict == "equivalent-provider";
+      no_effect += verdict == "observed-no-distinct-effect";
+      unresolved += verdict == "novelty-unresolved";
+      development_only += verdict == "development-distinct-effect";
+      if (verdict != "distinct-observed") {
+        blocked[job] = object({{"disposition",verdict},{"capability",result["capability"]},
+                              {"checkpoint_sha256",checkpoint_pin}});
+        continue;
+      }
+      result["disposition"] = "ordinary-qualified";
+      result["novelty_review"] = review;
+    }
     if (result["disposition"] != "ordinary-qualified") {
       blocked[job] = result;
       continue;
@@ -250,6 +339,12 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
       {"qualification_attempts",batch["candidates"].size()},{"pending",blocked},{"members",array()},
       {"freeze_sha256",batch["freeze_sha256"]},{"registry_candidate_edits",0},{"model_calls",0},
       {"production_activation",false}});
+  if (!baseline.isNull())
+    summary["sqlite_behavior_review"] = object({{"schema",sqlite_behavior_policy},
+        {"baseline_sha256",compact_hash(baseline)},{"development_only",development},
+        {"ordinary_observed",observed},{"equivalent_providers",equivalent},{"observed_no_effect",no_effect},
+        {"unresolved_novelty",unresolved},{"development_distinct_effects",development_only},
+        {"staged_distinct_additions",tasks.size()},{"decisions",decisions}});
   if (tasks.empty()) {
     write(out / "result.json",summary);
     return;
@@ -270,9 +365,13 @@ void stage_family_batch(const J &batch, const Path &work, const Path &out) {
     const auto &res = results[id];
     const auto src = work / res["declaration"]["job"].asString(), dest = package / prefix(id);
     fs::create_directories(dest);
-    for (const auto *file : {"adapter.hpp","client.cpp","cases.json","typed-goal.json","result.json",
+    for (const auto *file : {"adapter.hpp","client.cpp","cases.json","typed-goal.json",
                              "provenance.json","standalone.json","integration.json","tested-programs.json","inference.json"})
       fs::copy_file(src / file,dest / file);
+    if (baseline.isNull())
+      fs::copy_file(src / "result.json",dest / "result.json");
+    else
+      write(dest / "result.json",res);
     if (res["declaration"]["form"] == sqlite_lifecycle_form)
       fs::copy_file(src / "reference.json",dest / "reference.json");
     fs::copy(src / "notices",dest / "notices",fs::copy_options::recursive);

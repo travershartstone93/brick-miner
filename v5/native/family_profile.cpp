@@ -595,9 +595,11 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
                               const J &material, const Path &out) {
   const bool documented = batch["dispatch_schema"] == sqlite_dispatch_schema;
   const bool development = batch["development_controls"].asBool();
+  const bool compare_behavior = batch["freeze"].isMember("sqlite_behavior_baseline");
   check(documented ? candidate["safety"].isObject() && candidate["fixture"] == development :
         development && batch["freeze"].isMember("sqlite_lifecycle_control") && candidate["symbol"] == "sqlite3_reset",
         "SQLite lifecycle execution requires a documented call or the authorized prepared control");
+  check(development || compare_behavior,"Scored SQLite qualification requires a frozen behavior baseline");
   const auto runtime = bind_sqlite_family_runtime(source,material,out);
   auto p = candidate["profile"];
   auto header = adapter(candidate);
@@ -636,21 +638,15 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
   const auto expected = predictions[kind];
   const auto cases = array({probe(forward,expected),probe(reversed,expected),probe(exhausted,{},true)});
   write(out / "cases.json",cases);
-  if (!development && kind == "unchanged_cursor") {
-    write(out / "result.json",object({{"disposition","observed-no-distinct-effect"},{"observed_meaning",kind}}));
-    return;
-  }
-  if (!development) {
+  if (compare_behavior) {
     const auto capability = "sqlite_statement_" + kind;
-    const auto raw = load(Path(batch["parent"].asString()) / "bundle/providers/contracts.json");
-    const auto retained = load(runs / family_detached_review);
-    check(std::none_of(raw["providers"].begin(),raw["providers"].end(),[&](const J &row) { return row["id"] == capability; }) &&
-          std::none_of(retained["active_bindings"].begin(),retained["active_bindings"].end(),[&](const J &row) {
-            return row["binding"]["key"]["binding_id"] == capability &&
-                (row["disposition"] == "isolated-stage" || row["disposition"] == "detached-current-parent");
-          }),"Observed SQLite trace is already represented in the pinned inventories");
-    p["id"] = capability;
-    p["description"] = kind == "rewind_preserve_binding" ?
+    // Documented development declarations have their own test-only IDs.
+    // Their identities must never decide novelty or collide in a replay.
+    p["id"] = development ? "sqlite_statement_development_" + candidate["symbol"].asString() :
+        capability;
+    p["description"] = kind == "unchanged_cursor" ?
+        "Observe unchanged read cursors and bindings in a private in-memory database." :
+        kind == "rewind_preserve_binding" ?
         "Observe a read-statement rewind with its binding retained and a second cursor unaffected in a private in-memory database." :
         "Observe a read-statement rewind with its binding cleared and a second cursor unaffected in a private in-memory database.";
     auto resolved = candidate;
@@ -670,12 +666,15 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
   write(out / "provenance.json",origin);
   write(out / "integration.json",ordinary(out,Path(batch["parent"].asString()) / "bundle",p,cases,task,
                                            header,origin,candidate,source,runtime));
-  write(out / "result.json",object({{"disposition",development ?
-      (kind == "unchanged_cursor" ? "development-observed-no-effect" : "prepared-control-passed") :
-      "ordinary-qualified"},{"profile",p},{"source",source},{"task",task},{"capability",id},
+  auto result = object({{"disposition",compare_behavior ? "ordinary-lifecycle-observed" :
+      kind == "unchanged_cursor" ? "development-observed-no-effect" : "prepared-control-passed"},
+      {"profile",p},{"source",source},{"task",task},{"capability",id},
       {"declaration",candidate},{"observed_meaning",kind},
       {"ordinary_case_count",cases.size()},{"direct_case_count",neutral.size()},{"state_refusal",refused},
-      {"new_distinct_capabilities",0},{"qualification_credit",0}}));
+      {"new_distinct_capabilities",0},{"qualification_credit",0}});
+  if (compare_behavior)
+    result["behavior"] = sqlite_observed_behavior(out,result,development);
+  write(out / "result.json",result);
 }
 } // namespace
 
@@ -860,7 +859,7 @@ void verify_family_adapter(const J &result, const std::string &implementation) {
         "Adapter and its declared input scope differ from the frozen call shape");
 }
 
-void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result) {
+J sqlite_observed_behavior(const Path &evidence, const J &result, bool development) {
   const auto reference = sqlite_lifecycle_reference(load(v5_root() / "fixtures/sqlite-records.json"));
   const auto inference = load(evidence / "inference.json"), direct = load(evidence / "standalone.json");
   const auto ordinary = load(evidence / "integration.json"), cases = load(evidence / "cases.json");
@@ -877,14 +876,21 @@ void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result) {
   const auto &emitted = ordinary["arms"]["staged"]["observations"];
   const auto &runtime = source["isolated_runtime"];
   const auto soname = runtime["soname"].asString();
+  const auto &arms = ordinary["arms"];
+  const auto &safe = declaration["safety"];
+  const bool prepared = development && result["disposition"] == "prepared-control-passed" && safe.isNull();
+  const bool documented = safe.isObject() && safe.size() == 4 && safe["admissible_state"].isString() &&
+        safe["ownership"].isString() && safe["effects"].isString() &&
+        safe["continued_observation"].isString() && declaration["archive_sha256"] == source["sha256"] &&
+        declaration["fixture"] == development;
   check(matches.size() == 1 && matches == recorded && matches[0u] == result["observed_meaning"] &&
-        (matches[0u] == "rewind_preserve_binding" || matches[0u] == "rewind_clear_binding") &&
+        matches[0u] != "incorrect_shared_reset" &&
         digest(evidence / "reference.json") == sha(dump(reference)) &&
         inference["reference_sha256"] == sha(dump(reference)) &&
         dump(predictions) == dump(inference["predictions"]) && dump(inference["observed"]) == dump(actual) &&
         actual[2u] == object({{"state","unsupported"},{"invocations",0}}) &&
-        declaration["safety"].isObject() && declaration["fixture"] == false &&
-        declaration["archive_sha256"] == source["sha256"] &&
+        (prepared || documented) &&
+        arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
         direct["build"]["resolved_libraries"][soname]["sha256"] == runtime["exact_runtime_sha256"] &&
         ordinary["arms"]["staged"]["build"]["resolved_libraries"][soname]["sha256"] == runtime["exact_runtime_sha256"] &&
         emitted.size() == 3 && emitted[2u] == "rejected before output" && cases.size() == 3 && cases[2u]["reject"] == true,
@@ -893,5 +899,24 @@ void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result) {
     check(dump(cases[i]["json"]) == dump(actual[i]) && emitted[i] == compact_hash(actual[i]),
           "SQLite ordinary file observation disagrees with its direct trace");
   verify_family_adapter(result,bytes(evidence / "adapter.hpp"));
+  const auto profile = object({{"protocol",reference["model"]},
+      {"initial",reference["initial"]},{"cases",array({cases[0u]["records"],cases[1u]["records"],cases[2u]["records"]})},
+      {"valid_state","two_owned_distinct_read_only_statements_positioned_on_rows"},
+      {"ownership","private_database_and_statements_owned_for_one_invocation"},
+      {"effects","supplied_statement_cursor_and_bindings_only"},
+      {"unsupported_state","zero_invocations_and_ordinary_output_preserved"},
+      {"qualification_scope","fixed_joint_trace_and_runtime_only"}});
+  // Neither upstream symbols nor capability IDs enter the fingerprint.
+  // The joint traces and profile remain available for the exact comparison.
+  const auto key = object({{"profile",profile},{"observations",actual}});
+  return object({{"key",key},{"fingerprint_sha256",compact_hash(key)},{"meaning",matches[0u]},
+      {"runtime_sha256",runtime["exact_runtime_sha256"]}});
+}
+
+void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result) {
+  const auto behavior = sqlite_observed_behavior(evidence,result,false);
+  check(behavior["meaning"] != "unchanged_cursor" &&
+        (!result.isMember("behavior") || result["behavior"] == behavior),
+        "SQLite stage requires an exact observed effect");
 }
 } // namespace v5

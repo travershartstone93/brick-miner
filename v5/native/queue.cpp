@@ -483,7 +483,7 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
     const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
     const auto &authority = report["launch_authority"], &paths = report["proposed_locations"];
     check(!controls,"Use the ordinary proposal entry for documented SQLite dispatch");
-    check(!authority.isNull(),"Prospective family launch refused: " + report["first_blocker"].asString());
+    check(report["can_launch"] == true,"Prospective family launch refused: " + report["first_blocker"].asString());
     const Path scope = paths["root"].asString(), work = paths["queue"].asString();
     const Path reservation = paths["reservation"].asString(), request = scope / "request.json";
     const auto identity = object({{"parent",parent.string()},{"parent_sha256",pin},
@@ -829,6 +829,9 @@ J queue_status(const Path &work) {
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0, exploratory_tests = 0, family_qualified = 0, family_staged = 0;
+  unsigned lifecycle_attempts = 0;
+  J lifecycle_review;
+  const bool lifecycle_scoring = batch["freeze"].isMember("sqlite_behavior_baseline");
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -845,6 +848,8 @@ J queue_status(const Path &work) {
                                   {"state", r[4]},
                                   {"attempts", std::stoi(r[5])},
                                   {"receipt_sha256", r[6]}});
+    if (lifecycle_scoring && batch["candidates"].isMember(r[0]))
+      lifecycle_attempts += job["attempts"].asUInt();
     if (r[0].starts_with("qualify-") && r[4] == "done") {
       job["qualification"] = load(work / r[0] / "result.json");
       const auto &result = job["qualification"];
@@ -858,6 +863,18 @@ J queue_status(const Path &work) {
       job["qualification"] = load(work / r[0] / "result.json");
       if (r[0] == "family-stage") {
         family_staged = job["qualification"]["members"].size();
+        if (lifecycle_scoring) {
+          check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
+          lifecycle_review = job["qualification"]["sqlite_behavior_review"];
+          check(lifecycle_review["schema"] == sqlite_behavior_policy &&
+                lifecycle_review["baseline_sha256"] ==
+                    compact_hash(batch["freeze"]["sqlite_behavior_baseline"]) &&
+                lifecycle_review["development_only"] == batch["development_controls"] &&
+                lifecycle_review["staged_distinct_additions"] == family_staged &&
+                (batch["development_controls"] == false || family_staged == 0),
+                "SQLite stage counts crossed the committed behavior review");
+          family_qualified = family_staged;
+        }
         if (family_staged)
           status["family_stage"] = object({{"package",(work / r[0] / "package").string()},
               {"manifest_sha256",job["qualification"]["manifest_sha256"]}});
@@ -883,6 +900,12 @@ J queue_status(const Path &work) {
       status["outcomes"]["development_controls"] = batch["development_controls"];
       status["outcomes"]["family_staged"] = family_staged;
       status["outcomes"]["new_distinct_capabilities"] = family_staged;
+      if (lifecycle_scoring) {
+        status["outcomes"]["sqlite_candidate_attempts"] = lifecycle_attempts;
+        status["outcomes"]["scored_distinct_additions"] =
+            batch["development_controls"].asBool() ? 0u : family_staged;
+        status["sqlite_behavior_review"] = lifecycle_review;
+      }
     }
   }
   db.script("COMMIT");

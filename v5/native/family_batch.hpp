@@ -8,6 +8,7 @@ inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
 inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
 inline constexpr auto sqlite_lifecycle_form = "sqlite-owned-read-statement-transition";
 inline constexpr auto sqlite_dispatch_schema = "unllm.sqlite-family-dispatch/1";
+inline constexpr auto sqlite_behavior_policy = "observed-scoped-lifecycle-distinctness/2";
 inline constexpr auto sqlite_fixture_member = "fixtures/sqlite-lifecycle-dispatch.hpp";
 
 J freeze_family_batch(const Path &parent, const std::string &pin, const Path &approval,
@@ -21,6 +22,8 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
                           const std::string &frozen_pin, bool controls);
 J preflight_family_batch(const Path &parent, const std::string &pin, const Path &proposal,
                          const std::string &proposal_pin);
+J prepare_sqlite_proposal(const Path &parent, const std::string &pin, const Path &prior,
+                          const std::string &prior_pin, const std::string &revision);
 J family_preflight_source(const J &archived_freeze, const std::string &family);
 J sqlite_launch_authority(const J &proposal, const Path &file, const std::string &pin);
 J plan_sqlite_dispatch(const J &preflight, const Path &parent, const Path &proposal,
@@ -41,6 +44,9 @@ J family_member_bytes(const J &family, const Path &out = {});
 void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);
 J family_profile(const J &declaration);
 J sqlite_lifecycle_reference(const J &fixture);
+J sqlite_behavior_baseline(const Path &parent, const std::string &pin, const J &runtime);
+J sqlite_observed_behavior(const Path &evidence, const J &result, bool development);
+J compare_sqlite_lifecycle(const J &behavior, const J &prior, const J &baseline, bool development);
 void verify_sqlite_lifecycle_evidence(const Path &evidence, const J &result);
 Path bind_sqlite_family_runtime(const J &source, const J &material, const Path &work);
 void verify_family_observation(const J &receipt, const J &profile);

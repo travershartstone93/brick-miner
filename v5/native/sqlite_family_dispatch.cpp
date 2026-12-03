@@ -124,6 +124,9 @@ J plan_sqlite_dispatch(const J &preflight, const Path &parent, const Path &propo
   const auto spec = scope_file(proposal,pin);
   check(!authority.isNull() && authority == sqlite_launch_authority(spec,proposal,pin),
         "SQLite dispatch requires an independent launch grant");
+  check(spec["novelty_policy"] == sqlite_behavior_policy &&
+        compact_hash(preflight["sqlite_behavior_baseline"]) == spec["behavior_baseline_sha256"].asString(),
+        "SQLite dispatch requires the pinned observed-behavior baseline");
   const bool fixture = authority["kind"] == "development-fixture";
   auto source = preflight["source"];
   source["isolated_runtime"] = preflight["archived_runtime"];
@@ -132,7 +135,7 @@ J plan_sqlite_dispatch(const J &preflight, const Path &parent, const Path &propo
   const auto material = fixture ? object({{sqlite_fixture_member,bytes(v5_root() / sqlite_fixture_member)}}) :
                                   family_member_bytes(source);
   auto declarations = sqlite_dispatch_declarations(source,material,fixture), jobs = object();
-  const auto cap = spec["limits"]["candidate_cap"].asUInt() - (fixture ? 0u : 1u);
+  const auto cap = spec["limits"]["candidate_cap"].asUInt() - 1u;
   for (auto &row : declarations) {
     if (row["disposition"] != "scheduled")
       continue;
@@ -152,7 +155,8 @@ J plan_sqlite_dispatch(const J &preflight, const Path &parent, const Path &propo
       {"initial_family_seconds",spec["limits"]["wall_seconds"]},
       {"packages",array()},{"source_freeze_sha256",proof},{"dispatch_grant_sha256",compact_hash(authority)},
       {"approval_sha256",authority["decision_sha256"]},{"proposal_sha256",pin},
-      {"scope_sha256",pin},{"sqlite_archived_runtime",source["isolated_runtime"]}});
+      {"scope_sha256",pin},{"sqlite_archived_runtime",source["isolated_runtime"]},
+      {"sqlite_behavior_baseline",preflight["sqlite_behavior_baseline"]}});
   for (const auto &pkg : archived["packages"])
     if (pkg["id"] == "sqlite")
       frozen["packages"].append(pkg);
@@ -193,6 +197,10 @@ void verify_sqlite_dispatch(const J &batch) {
         "SQLite dispatch differs from its independent scope or frozen queue");
   check(batch["inventory"].size() == 1 && frozen["packages"].size() == 1 &&
         frozen["packages"][0u]["id"] == "sqlite","Expected one scoped SQLite package");
+  if (frozen.isMember("sqlite_behavior_baseline"))
+    check(spec["novelty_policy"] == sqlite_behavior_policy &&
+          compact_hash(frozen["sqlite_behavior_baseline"]) == spec["behavior_baseline_sha256"].asString(),
+          "SQLite queue differs from its scoped behavior baseline");
   const auto archived_pin = spec["inputs"]["archive-freeze.json"].asString();
   const auto archived = scope_file(proposal.parent_path() / "archive-freeze.json",archived_pin);
   const auto &scope_source = batch["inventory"][0u]["source"];
