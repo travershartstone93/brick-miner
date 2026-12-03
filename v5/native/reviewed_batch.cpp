@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <sys/statvfs.h>
 #include <QTemporaryDir>
 
 namespace v5 {
@@ -715,12 +716,25 @@ std::string authority_input(const Path &file) {
   return bytes(file);
 }
 
-Files export_evidence(const Path &dir, const J &pins, bool migrated) {
+J export_policy(const std::string &input) {
+  const auto policy = parse(input);
+  check(policy["schema"] == export_authorities_version && policy.size() == 2 &&
+        policy["scopes"].isObject(),"Invalid reviewed family export authority registry");
+  return policy;
+}
+
+std::string scope_digest(const std::string &freeze_pin, const J &grant) {
+  return sha(dump(object({{freeze_pin,grant}})));
+}
+
+Files export_evidence(const Path &dir, const J &pins, bool migrated, bool replay) {
   check(fs::is_directory(dir) && !fs::is_symlink(dir),"Missing or unsafe family export evidence directory");
-  Strings expected{"acquisition-approval.txt","acquisition-scope.txt","completion.json",
+  Strings expected{"acquisition-approval.txt","acquisition-scope.txt",
                    "export-decision.txt","preflight.txt","ready.txt","release.txt"};
   if (migrated)
-    expected.emplace_back("migration-direction.txt");
+    append(expected,{"completion.json","migration-direction.txt"});
+  if (replay)
+    expected.emplace_back("terminal-replay-direction.txt");
   check(pins.isObject() && pins.size() == expected.size(),"Invalid operator export evidence fields");
   Files found;
   for (const auto &member : expected) {
@@ -729,6 +743,110 @@ Files export_evidence(const Path &dir, const J &pins, bool migrated) {
     found.emplace(member,text);
   }
   return found;
+}
+
+void require_readonly(const Path &path) {
+  struct statvfs mount{};
+  check(statvfs(path.c_str(),&mount) == 0 && (mount.f_flag & ST_RDONLY) != 0,
+        "Archived coordinator evidence must be mounted read-only");
+}
+
+J coordinator_custody(const Path &work, const J &batch, const J &authority) {
+  const auto name = authority["reservation"].asString();
+  check(authority.size() == 2 && !name.empty() && Path(name).filename() == name,
+        "Expected a coordinator-owned reservation in the configured run root");
+  const auto reservation_path = runs / name;
+  const auto reservation_bytes = authority_input(reservation_path);
+  const auto reservation = parse(reservation_bytes);
+  const Path scope = reservation["queue_root"].asString();
+  check(scope.parent_path() == runs && fs::canonical(scope) == scope,
+        "Coordinator reservation points outside its trusted run root");
+  const auto source = scope / "scored", request_path = scope / "request.json";
+  const auto request_bytes = authority_input(request_path);
+  const auto request = parse(request_bytes);
+  const auto identity = object({{"parent",batch["parent"]},{"parent_sha256",batch["parent_sha256"]},
+      {"freeze_sha256",batch["freeze_sha256"]},{"ready_sha256",batch["ready_sha256"]},
+      {"release_sha256",batch["release_sha256"]}});
+  check(reservation["identity"] == identity && request["identity"] == identity &&
+        request["started_at"] == batch["started_at"],
+        "Coordinator custody crossed the approved pre-run reservation");
+  for (const auto &member : {"queue.sqlite","batch.json"}) {
+    check(!fs::is_symlink(source / member) && !fs::is_symlink(work / member) &&
+          fs::equivalent(source / member,work / member),
+          "Queue is outside coordinator custody: " + std::string(member));
+  }
+  check(fs::equivalent(source,work) && !fs::exists(work / "queue.sqlite-wal") &&
+        !fs::exists(work / "queue.sqlite-journal"),"Expected a committed coordinator ledger");
+  if (authority["mode"] == "sealed-replay")
+    for (const auto &path : {work,work / "queue.sqlite",work / "batch.json",source,source / "queue.sqlite",
+                             source / "batch.json",reservation_path,request_path})
+      require_readonly(path);
+  return object({{"mode",authority["mode"]},{"reservation_sha256",sha(reservation_bytes)},
+                 {"request_sha256",sha(request_bytes)}});
+}
+
+J observe_family_completion(const Path &work, const Path &trial, const J &batch, const J &result,
+                            const J &custody, const std::string &scope_pin) {
+  const auto ledger = verified_terminal_family_ledger(work,batch);
+  if (custody["mode"] == "live")
+    check(ledger["reviewed_export_scope_sha256"] == scope_pin,
+          "Coordinator ledger lacks the original prospective export grant");
+  const auto manifest_pin = digest(trial / "manifest.json");
+  const auto proof = verify_scoped_family_stage(trial,manifest_pin,batch["parent_sha256"].asString());
+  const auto archived = load(trial / "evidence/family-batch/qualification.json");
+  check(result["manifest_sha256"] == manifest_pin && result["production_activation"] == false &&
+        result["qualification_attempts"].isUInt() && result["qualification_attempts"].asUInt() == batch["candidates"].size() &&
+        result["members"].size() == proof.size(),
+        "Family stage result crossed its completed qualification");
+  auto summary = result;
+  summary.removeMember("manifest_sha256");
+  check(dump(summary) == dump(archived),"Family stage and archived qualification summary differ");
+  auto pending = object(), qualified = array();
+  for (const auto &name : batch["candidates"].getMemberNames()) {
+    const auto dir = work / name;
+    const auto record = load(dir / "result.json");
+    if (record["disposition"] != "ordinary-qualified") {
+      pending[name] = record;
+      continue;
+    }
+    const auto id = record["capability"].asString();
+    check(record["declaration"] == batch["candidates"][name] && record["profile"]["preparation_control"] != true &&
+          !id.empty() && Path(id).filename() == id,"Scored result crossed its frozen declaration");
+    if (std::count(qualified.begin(),qualified.end(),J(id))) {
+      pending[name] = object({{"disposition","alternative_provider"},{"capability",id}});
+      continue;
+    }
+    const auto section = trial / "evidence/family-batch" / id;
+    for (const auto *member : {"result.json","adapter.hpp","client.cpp","cases.json","typed-goal.json",
+                               "provenance.json","standalone.json","integration.json","tested-programs.json","inference.json"})
+      check(digest(dir / member) == digest(section / member),"Staged evidence differs from committed job: " + name);
+    check(tree_hashes(dir / "notices") == tree_hashes(section / "notices"),"Staged source notices differ");
+    const auto tests = load(dir / "cases.json");
+    const auto test_pin = load(dir / "tested-programs.json");
+    const auto direct = load(dir / "standalone.json"), integration = load(dir / "integration.json");
+    const auto &emitted = integration["arms"]["staged"];
+    check(test_pin["config_sha256"] == ledger["config_sha256"] && test_pin["phase"] == name &&
+          test_pin["checked_outputs"]["standalone.json"] == digest(dir / "standalone.json") &&
+          test_pin["checked_outputs"]["integration.json"] == digest(dir / "integration.json") &&
+          test_pin["program_sha256"]["direct"] == direct["binary_sha256"] &&
+          test_pin["program_sha256"]["staged/program"] == emitted["binary_sha256"],
+          "Coordinated direct or ordinary test receipt does not bind the program");
+    for (Json::ArrayIndex i = 0; i < tests.size(); ++i) {
+      const auto ordinary = tests[i]["reject"].asBool() ? "rejected before output" : compact_hash(tests[i]["json"]);
+      check(emitted["observations"][i] == ordinary,"Ordinary observation differs from the independent expected result");
+    }
+    qualified.append(id);
+  }
+  check(qualified == proof && pending == result["pending"],"Family terminal result omitted a committed disposition");
+  const auto &frozen = batch["freeze"];
+  return object({{"schema","unllm.scoped-family-completion/1"},{"status","exhausted"},
+      {"freeze_sha256",batch["freeze_sha256"]},{"release_sha256",batch["release_sha256"]},
+      {"parent_sha256",batch["parent_sha256"]},{"worker_revision",frozen["worker_revision"]},
+      {"worker_sha256",frozen["environment"]["worker"]},{"queue",ledger},{"custody",custody},
+      {"operator_scope_sha256",scope_pin},
+      {"stage",object({{"manifest_sha256",manifest_pin},{"verified_capabilities",proof},
+                       {"members",result["members"]},{"pending",pending}})},
+      {"production_activation",false}});
 }
 
 J queue_return_handoff(const Path &dir, const Path &published, const Path &parent,
@@ -793,15 +911,26 @@ J verify_reviewed_family_return(const Path &package, const std::string &pin, con
   return readback(parent,package,pin,prepare_saved_family_return(parent,trial,direction,direction_pin));
 }
 
-J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
+std::string prospective_family_export_pin(const J &batch) {
+  if (batch["development_controls"] != false)
+    return {};
+  const auto freeze_pin = batch["freeze_sha256"].asString();
+  const auto policy = export_policy(authority_input(export_authorities()));
+  const auto &grant = policy["scopes"][freeze_pin];
+  if (grant["decision_kind"] != "prospective-export-grant")
+    return {};
+  check(grant["permission"] == "local-reviewed-semantic-export" && grant["coordinator"]["mode"] == "live" &&
+        grant["parent_sha256"] == batch["parent_sha256"],"Prospective export grant crossed queue initialization");
+  return scope_digest(freeze_pin,grant);
+}
+
+J reviewed_family_completion(const Path &work, const J &batch, bool publish, bool terminal) {
   if (batch["schema"] != family_batch_schema || batch["development_controls"] != false)
     return {};
   // This registry is operator-controlled repository configuration. The queue
   // and neighboring evidence may supply bytes, never authorization.
   const auto policy_input = authority_input(export_authorities());
-  const auto policy = parse(policy_input);
-  check(policy["schema"] == export_authorities_version && policy.size() == 2 &&
-        policy["scopes"].isObject(),"Invalid reviewed family export authority registry");
+  const auto policy = export_policy(policy_input);
   const auto freeze_pin = batch["freeze_sha256"].asString();
   const auto &grant = policy["scopes"][freeze_pin];
   auto evidence = work;
@@ -809,55 +938,75 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
   if (grant.isNull() && !fs::exists(evidence) && !fs::is_symlink(evidence))
     return {};
   const bool migrated = grant["decision_kind"] == "historical-completion-migration";
-  check(grant.isObject() && grant.size() == 5 &&
+  const auto &coordinator = grant["coordinator"];
+  const bool prospective = grant["decision_kind"] == "prospective-export-grant" && coordinator["mode"] == "live";
+  const bool replay = grant["decision_kind"] == "terminal-engineering-replay" && coordinator["mode"] == "sealed-replay";
+  check(grant.isObject() && grant.size() == (migrated ? 5u : 6u) &&
         grant["permission"] == "local-reviewed-semantic-export" &&
-        (migrated || grant["decision_kind"] == "prospective-export-grant") &&
+        (migrated || prospective || replay) &&
         grant["return_name"].isString() && !grant["return_name"].asString().empty(),
         "No trusted semantic export grant for the frozen family queue");
+  if (!terminal) {
+    check(!replay,"Archived coordinator replay requires a terminal queue");
+    return {};
+  }
   const auto &pins = grant["evidence"], &frozen = batch["freeze"];
-  const auto input = export_evidence(evidence,pins,migrated);
-  const auto scored = parse(input.at("completion.json"));
+  const auto scope_pin = scope_digest(freeze_pin,grant);
+  const auto input = export_evidence(evidence,pins,migrated,replay);
   const auto &release = input.at("release.txt");
   const Path trial = work / "family-stage/package", parent = evidence / "parent";
   check(fs::is_directory(parent) && !fs::is_symlink(parent),"Missing or unsafe family export parent");
   const auto sqlite_pin = digest(work / "queue.sqlite");
   const auto result_file = work / "family-stage/result.json";
   const auto result = parse(authority_input(result_file));
-  check(scored["schema"] == (migrated ? "brick-miner.first-scored-family-batch/1" : "unllm.scoped-family-completion/1") &&
-        scored["status"] == "exhausted" && scored["freeze_sha256"] == freeze_pin &&
-        frozen["approval_sha256"] == pins["acquisition-approval.txt"] &&
+  check(frozen["approval_sha256"] == pins["acquisition-approval.txt"] &&
         frozen["scope_sha256"] == pins["acquisition-scope.txt"] &&
         frozen["preflight_correction_sha256"] == pins["preflight.txt"] &&
-        scored["release_sha256"] == pins["release.txt"] && batch["release_sha256"] == pins["release.txt"] &&
+        batch["release_sha256"] == pins["release.txt"] &&
         batch["ready_sha256"] == pins["ready.txt"] &&
-        scored["worker_revision"] == frozen["worker_revision"] && scored["worker_sha256"] == frozen["environment"]["worker"] &&
-        release.find(freeze_pin) != release.npos && release.find(scored["worker_revision"].asString()) != release.npos &&
-        scored["parent_sha256"] == grant["parent_sha256"] && scored["parent_sha256"] == batch["parent_sha256"] &&
-        frozen["parent_sha256"] == grant["parent_sha256"] &&
-        scored["queue"]["sqlite_sha256"] == sqlite_pin &&
+        release.find(freeze_pin) != release.npos && release.find(frozen["worker_revision"].asString()) != release.npos &&
+        batch["parent_sha256"] == grant["parent_sha256"] && frozen["parent_sha256"] == grant["parent_sha256"] &&
         sha(dump(frozen)) == freeze_pin && frozen["parent"] == batch["parent"] &&
-        result["freeze_sha256"] == scored["freeze_sha256"] &&
-        result["parent_sha256"] == scored["parent_sha256"] &&
-        result["manifest_sha256"] == scored["stage"]["manifest_sha256"] &&
-        result["members"] == scored["stage"]["members"],
-        "Completed family ledger, release or stage crossed the trusted export grant");
+        result["freeze_sha256"] == freeze_pin && result["parent_sha256"] == grant["parent_sha256"],
+        "Completed family scope or release crossed the trusted export grant");
 
+  const auto custody = migrated ? J() : coordinator_custody(work,batch,coordinator);
   auto published = work;
   published += "-reviewed-return";
   check(!fs::is_symlink(published),"Unsafe reviewed return directory");
+  // A completed historical queue previously required its exact outcome pins
+  // even to report the awaiting state. Keep that compatibility check.
+  const auto scored = migrated ? parse(input.at("completion.json")) :
+      (publish || fs::exists(published) ? observe_family_completion(work,trial,batch,result,custody,scope_pin) : J());
+  if (!scored.isNull())
+    check(scored["status"] == "exhausted" && scored["freeze_sha256"] == freeze_pin &&
+        scored["release_sha256"] == pins["release.txt"] && scored["parent_sha256"] == grant["parent_sha256"] &&
+        scored["worker_revision"] == frozen["worker_revision"] && scored["worker_sha256"] == frozen["environment"]["worker"] &&
+        scored["queue"]["sqlite_sha256"] == sqlite_pin &&
+        result["manifest_sha256"] == scored["stage"]["manifest_sha256"] &&
+        result["members"] == scored["stage"]["members"] &&
+        (!migrated || scored["schema"] == "brick-miner.first-scored-family-batch/1"),
+        "Completed family ledger or stage crossed reviewed evidence");
   if (!publish && !fs::exists(published))
     return object({{"status","awaiting_reviewed_export"}});
-  const auto prepared = prepare_family_return(parent,trial,{scored,pins["completion.json"].asString(),
+  const auto completion_bytes = migrated ? input.at("completion.json") : dump(scored);
+  const auto completion_pin = sha(completion_bytes);
+  const auto prepared = prepare_family_return(parent,trial,{scored,completion_pin,
       pins["export-decision.txt"].asString(),grant["return_name"].asString(),true});
-  const auto origin = object({{"scored_receipt",(evidence / "completion.json").string()},
-      {"scored_receipt_sha256",pins["completion.json"]},
+  auto origin = object({{"scored_receipt",((migrated ? evidence : published) / "completion.json").string()},
+      {"scored_receipt_sha256",completion_pin},
       {"scored_package",trial.string()},{"qualification_sha256",scored["stage"]["manifest_sha256"]},
       {"queue_sqlite_sha256",sqlite_pin},{"freeze_sha256",scored["freeze_sha256"]},
       {"parent",parent.string()},{"parent_sha256",scored["parent_sha256"]},
       {"authority",(evidence / "export-decision.txt").string()},{"authority_sha256",pins["export-decision.txt"]},
       {"operator_registry",export_authorities().string()},
-      {"operator_scope_sha256",sha(dump(object({{freeze_pin,grant}})))},{"decision_kind",grant["decision_kind"]}});
+      {"operator_scope_sha256",scope_pin},{"decision_kind",grant["decision_kind"]}});
+  if (!migrated)
+    origin["coordinator_custody"] = custody;
   if (fs::exists(published)) {
+    if (!migrated)
+      check(authority_input(published / "completion.json") == completion_bytes,
+            "Stored completion differs from independently checked coordinator evidence");
     const auto handoff = queue_return_handoff(published,published,parent,prepared,origin);
     check(fs::is_regular_file(published / "handoff.json") && !fs::is_symlink(published / "handoff.json") &&
           bytes(published / "handoff.json") == dump(handoff),"Completed queue handoff changed");
@@ -881,8 +1030,13 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
   const auto handoff = queue_return_handoff(pending,published,parent,prepared,origin);
   check(!fs::is_symlink(pending / "handoff.json"),"Unsafe pending queue handoff");
   write(pending / "handoff.json",handoff);
+  if (!migrated) {
+    check(!fs::is_symlink(pending / "completion.json"),"Unsafe pending coordinator completion");
+    save(pending / "completion.json",completion_bytes);
+  }
   check(authority_input(export_authorities()) == policy_input &&
-        export_evidence(evidence,pins,migrated) == input && digest(work / "queue.sqlite") == sqlite_pin,
+        export_evidence(evidence,pins,migrated,replay) == input && digest(work / "queue.sqlite") == sqlite_pin &&
+        (migrated || coordinator_custody(work,batch,coordinator) == custody),
         "Reviewed queue return authority or completion changed before publication");
   run({"sync","-f",pending});
   fs::rename(pending,published);

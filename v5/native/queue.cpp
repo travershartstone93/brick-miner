@@ -579,6 +579,9 @@ void initialize_queue(const Path &work, const J &batch) {
                .asString()});
     }
     if (batch["schema"] == family_batch_schema) {
+      const auto export_pin = prospective_family_export_pin(batch);
+      if (!export_pin.empty())
+        db.insert("INSERT INTO config VALUES('reviewed_export_scope_sha256',?)", {export_pin});
       for (const auto &source : batch["inventory"]) {
         const auto &origin = source["source"];
         db.insert("INSERT INTO source VALUES(?,?,?)",
@@ -618,15 +621,16 @@ void advance(const Path &work, unsigned max_steps) {
   const auto limits = registry["queue_policy"]["limits"];
   const bool family = batch["schema"] == family_batch_schema;
   const auto export_completed = [&] {
-    if (!family || !db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+    if (!family)
       return false;
-    const auto completion = reviewed_family_completion(work,batch,false);
+    const bool terminal = db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty();
+    const auto completion = reviewed_family_completion(work,batch,false,terminal);
     if (completion.isNull())
       return false;
     // With all jobs committed, recovery only verifies the saved checkpoints.
     recover(db, work, limits["max_attempts"].asUInt());
     if (completion["status"] == "awaiting_reviewed_export")
-      reviewed_family_completion(work,batch,true);
+      reviewed_family_completion(work,batch,true,terminal);
     return true;
   };
   if (export_completed())
@@ -752,9 +756,10 @@ J queue_status(const Path &work) {
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
   J completion;
-  if (batch["schema"] == family_batch_schema && status["cancelled"] == false &&
-      db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
-    completion = reviewed_family_completion(work,batch,false);
+  if (batch["schema"] == family_batch_schema && status["cancelled"] == false) {
+    const bool terminal = db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty();
+    completion = reviewed_family_completion(work,batch,false,terminal);
+  }
   if (!completion.isNull())
     status["reviewed_family_return"] = completion;
   else if (batch["nomination"].isObject())
@@ -821,6 +826,90 @@ J queue_status(const Path &work) {
   db.script("COMMIT");
   return status;
 }
+J verified_terminal_family_ledger(const Path &work, const J &batch) {
+  Database db(work / "queue.sqlite",true);
+  db.script("PRAGMA busy_timeout=5000; BEGIN");
+  const auto config = setting(db,"config_hash"), stored = setting(db,"environment");
+  const auto limits = parse(setting(db,"limits"));
+  const auto jobs = family_batch_jobs(batch);
+  const auto rows = db.query("SELECT name,id,state,attempts,receipt,source,route,stream,score FROM job ORDER BY name");
+  const auto attempts = db.query("SELECT job,n,started,finished,outcome,detail FROM attempt ORDER BY started,finished,job,n");
+  auto frozen_environment = parse(stored);
+  frozen_environment.removeMember("batch_sha256");
+  check(setting(db,"schema") == "unllm.acquisition-ledger/1" && setting(db,"cancelled") == "0" &&
+        sha(stored) == config && frozen_batch(db,work) == batch &&
+        dump(frozen_environment) == dump(batch["freeze"]["environment"]) &&
+        dump(limits) == dump(registry_config()["queue_policy"]["limits"]) &&
+        rows.size() == jobs.size() && !jobs.empty() && jobs.back().name == "family-stage",
+        "Coordinator family ledger crossed the frozen worker or queue limits");
+  check(batch["nomination"]["family_batch"]["jobs"] == batch["candidates"] &&
+        batch["nomination"]["family_batch"]["families"] == batch["inventory"],
+        "Coordinator jobs differ from frozen nominations");
+  const auto start = batch["started_at"].asInt64(), deadline = batch["deadline"].asInt64();
+  check(start > 0 && deadline - start == batch["freeze"]["time_budget_seconds"].asInt64() &&
+        limits["workers"] == 1 && limits["download_bytes"] == 0,
+        "Coordinator family time or worker scope differs");
+  J checkpoints = object(), history = array();
+  std::vector<Strings> dependencies;
+  for (const auto &job : jobs)
+    for (const auto &parent : job.parents)
+      dependencies.push_back({job.name,parent});
+  std::sort(dependencies.begin(),dependencies.end());
+  check(db.query("SELECT job,requires FROM dependency ORDER BY job,requires") == dependencies,
+        "Coordinator family job dependencies differ");
+  for (const auto &job : jobs) {
+    const auto row = std::find_if(rows.begin(),rows.end(),[&](const auto &r){ return r[0] == job.name; });
+    const auto id = sha(dump(array({config,job.source,job.name,job.route})));
+    check(row != rows.end() && (*row)[1] == id && (*row)[2] == "done" &&
+          (*row)[5] == job.source && (*row)[6] == job.route && (*row)[7] == job.stream &&
+          (*row)[8] == std::to_string(job.score),"Invalid terminal family job: " + job.name);
+    const auto path = work / job.name;
+    check(fs::is_directory(path) && !fs::is_symlink(path),"Unsafe committed family job directory");
+    const auto pin = check_artifact(path,*row);
+    const auto record = load(path / "checkpoint.json");
+    check(record["schema"] == "unllm.acquisition-checkpoint/1" && record["config_sha256"] == config &&
+          record["phase"] == job.name && record["route"] == job.route && record["source"] == job.source &&
+          record["resources"] == load(path / "resource-use.json") && record["resources"]["download_bytes"] == 0,
+          "Family checkpoint differs from its coordinator job or resource receipt");
+    const auto count = std::stoul((*row)[3]);
+    check(count > 0 && count <= limits["max_attempts"].asUInt(),"Invalid family attempt count");
+    checkpoints[job.name] = object({{"sha256",pin},{"attempts",Json::UInt64(count)}});
+  }
+  auto prior_end = start;
+  std::map<std::string,unsigned> seen;
+  std::map<std::string,Json::Int64> committed;
+  for (const auto &attempt : attempts) {
+    const auto &name = attempt[0];
+    const auto &checkpoint = checkpoints[name];
+    const Json::Int64 began = std::stoll(attempt[2]), ended = std::stoll(attempt[3]);
+    const auto n = ++seen[name];
+    check(checkpoint.isObject() && attempt[1] == std::to_string(n) &&
+          n <= checkpoint["attempts"].asUInt() && began >= prior_end && ended >= began && ended <= deadline,
+          "Family attempt history is incomplete, overlapping or outside its deadline");
+    if (n == checkpoint["attempts"].asUInt()) {
+      check(attempt[4] == "committed" && attempt[5] == checkpoint["sha256"].asString(),
+            "Family attempt does not identify the committed checkpoint");
+      committed.emplace(name,ended);
+    } else {
+      check(attempt[4] == "interrupted" || attempt[4] == "timeout or signal",
+            "Family attempt has an unsupported retry outcome");
+    }
+    for (const auto &dependency : dependencies)
+      if (name == dependency[0])
+        check(committed.contains(dependency[1]) && committed.at(dependency[1]) <= began,
+              "Family attempt crossed an unfinished prerequisite");
+    history.append(object({{"job",name},{"attempt",n},{"started_at",began},{"finished_at",ended},
+                           {"outcome",attempt[4]},{"detail",attempt[5]}}));
+    prior_end = ended;
+  }
+  check(committed.size() == jobs.size(),"Missing committed family attempts");
+  const auto export_pin = db.query("SELECT value FROM config WHERE key='reviewed_export_scope_sha256'");
+  db.script("COMMIT");
+  return object({{"config_sha256",config},{"sqlite_sha256",digest(work / "queue.sqlite")},
+                 {"checkpoints",checkpoints},{"attempt_history",history},
+                 {"reviewed_export_scope_sha256",export_pin.empty() ? J() : J(export_pin[0][0])}});
+}
+
 void cancel_queue(const Path &work) {
   validate_location(work);
   Database db(work / "queue.sqlite");

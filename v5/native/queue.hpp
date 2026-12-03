@@ -31,6 +31,7 @@ Result launch(const Job &job, const Path &work, const Path &out,
 void initialize_queue(const Path &work, const J &batch = J{});
 void check_queue_space(const Path &work, const J &limits);
 J queue_status(const Path &work);
+J verified_terminal_family_ledger(const Path &work, const J &batch);
 void advance(const Path &work, unsigned max_steps);
 void cancel_queue(const Path &work);
 } // namespace v5
