@@ -36,6 +36,10 @@
     "8b9a60fa91d184842037132c5ec6857cd7e73d9a702c8aec766091309d6b2a27": {
       "kind": "scored-corpus-batch",
       "decision_sha256": "c1d8d82615f801e6049aa88bda64962ae6375e99347f78ff4aa3e09a6c5afccb"
+    },
+    "a5f40aaadc43f794aa7c78e0cafae5c567cc4f9263ce686bc11177d98fd66e4e": {
+      "kind": "scored-corpus-batch",
+      "decision_sha256": "b492d72f733e14a5b9b0f2957275c25270d40fad5ee309669ee7affc55354fdf"
     }
   },
   "ordinary_digest_decisions": [
