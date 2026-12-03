@@ -16,6 +16,11 @@ J stage_reviewed_sibling_catalog(const Path &plan, const std::string &pin,
 J verify_reviewed_sibling_catalog(const Path &package, const std::string &pin,
                                   const Path &plan, const std::string &plan_pin,
                                   NumericStageVerifier &verify_numeric);
+J current_contract_import_decision(const J &batches, const std::string &selection,
+                                   const std::string &scope_pin);
+// The ordinary importer supplies a verified preflight from the trusted registry.
+Path publish_composed_retained_import(const Path &parent, const J &preflight,
+                                      const std::string &registry_bytes);
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,
                             const Path &trial, const std::string &trial_pin,
                             NumericStageVerifier &verify_numeric);

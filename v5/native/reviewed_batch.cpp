@@ -14,6 +14,32 @@
 #include <QTemporaryDir>
 
 namespace v5 {
+J current_contract_import_decision(const J &batches, const std::string &selection,
+                                   const std::string &scope_pin) {
+  auto matches = array();
+  J decision;
+  for (const auto &batch : batches.getMemberNames()) {
+    const auto &record = batches[batch];
+    const auto &members = record.isArray() ? record : record["members"];
+    for (const auto &member : members) {
+      if (member["binding_id"] != selection || !member.isMember("current_contract_import"))
+        continue;
+      const auto &grant = member["current_contract_import"];
+      check(grant.isObject() && grant.size() == 2 && grant["request_sha256"].isString() &&
+            (grant["decision"] == "approved" || grant["decision"] == "declined"),
+            "Malformed current-contract decision in reviewed import batch: " + batch);
+      if (grant["request_sha256"] != scope_pin)
+        continue;
+      check(decision.isNull() || decision == grant["decision"],
+            "Conflicting current-contract decisions for this exact scope");
+      decision = grant["decision"];
+      matches.append(batch);
+    }
+  }
+  return object({{"status",decision.isNull() ? J("missing") : decision},{"matched_batches",matches},
+                 {"registry_section","reviewed_import_batches"}});
+}
+
 namespace {
 constexpr auto version = "unllm.reviewed-local-batch/1";
 constexpr auto selection_version = "unllm.reviewed-local-selection/1";
@@ -40,6 +66,7 @@ struct Batch {
   J conditional_members;
   Files conditional_overlay;
   J composition, guarded_receipt;
+  J current_import;
 };
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
@@ -233,6 +260,26 @@ Batch prepare_numeric(const Path &parent, const Path &trial, const std::string &
   return batch;
 }
 
+J seal_exact_archive(const Path &target, Batch &batch, const J &exact, J manifest) {
+  const auto logical = exact["logical_id"].asString();
+  write(target / "payload.json",object({{"schema","unllm.staged-binding-qualifications/1"},
+      {"catalog_sha256",manifest["catalog_sha256"]},{"contract_file","contract.json"},
+      {"qualified_logical_id",logical},{"bindings",array({exact})}}));
+  project_binding_records(target);
+  verify_binding_records(target,array({exact}));
+  manifest["schema"] = "unllm.binding-qualification-stage/1";
+  manifest["active_manifest_sha256"] = batch.baseline["baseline_sha256"];
+  manifest["binding_id"] = logical;
+  manifest["files"] = tree_hashes(target);
+  write(target / "manifest.json",manifest);
+  const auto archive = "evidence/retained-bindings/" + logical + "/";
+  for (const auto &[name,data] : read_tree(target))
+    check(!batch.baseline["files"].isMember(archive + name) && batch.overlay.emplace(archive + name,data).second,
+          "Repeated exact archive: " + logical);
+  return object({{"binding",exact},{"contract",archive + "contract.json"},{"source_registry",archive + "sources.json"},
+      {"manifest",archive + "manifest.json"},{"manifest_sha256",digest(target / "manifest.json")}});
+}
+
 J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, const J &member,
                         const J &contract, const J &source_entry, const std::string &prefix) {
   auto exact = member["binding"];
@@ -275,20 +322,9 @@ J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, co
       {"programs_sha256",tested["program_sha256"]},{"standalone_sha256",digest(target / "standalone.json")},
       {"integration_sha256",digest(target / "integration.json")},{"spec_sha256",digest(target / "spec.json")},
       {"environment_sha256",digest(target / "environment.json")}}));
-  write(target / "payload.json",object({{"schema","unllm.staged-binding-qualifications/1"},
-      {"catalog_sha256",batch.approval["parent_sha256"]},{"contract_file","contract.json"},
-      {"qualified_logical_id",logical},{"bindings",array({exact})}}));
-  project_binding_records(target);
-  const auto members = tree_hashes(target);
-  write(target / "manifest.json",object({{"schema","unllm.binding-qualification-stage/1"},
-      {"catalog_sha256",batch.approval["parent_sha256"]},{"active_manifest_sha256",batch.baseline["baseline_sha256"]},
-      {"binding_id",logical},{"files",members},{"source_stage_sha256",batch.approval["qualification_sha256"]},
+  return seal_exact_archive(target,batch,exact,object({{"catalog_sha256",batch.approval["parent_sha256"]},
+      {"source_stage_sha256",batch.approval["qualification_sha256"]},
       {"scope","Reviewed structural exact binding from sealed family observations"}}));
-  const auto archive = "evidence/retained-bindings/" + logical + "/";
-  for (const auto &[name,data] : read_tree(target))
-    check(batch.overlay.emplace(archive + name,data).second,"Repeated exact archive: " + logical);
-  return object({{"binding",exact},{"contract",archive + "contract.json"},{"source_registry",archive + "sources.json"},
-      {"manifest",archive + "manifest.json"},{"manifest_sha256",digest(target / "manifest.json")}});
 }
 
 struct FamilyReturnProof {
@@ -551,7 +587,11 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
   manifest["status"] = "local additive staged review";
   auto &views = manifest["interfaces"];
   views["category_coverage"] = qualified_category_interface(historical_coverage);
-  if (historical) {
+  if (!batch.current_import.isNull()) {
+    views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
+        {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
+        {"request_sha256",batch.selection_pin},{"record",current_import_record}});
+  } else if (historical) {
     views["numeric_demand"] = batch.trial["interfaces"]["numeric_demand"];
     views["numeric_demand_additive"] = object({{"version", "unllm.numeric-demand-additive/1"},
         {"parent_sha256", batch.approval["parent_sha256"]},
@@ -604,7 +644,7 @@ J excluded(const Path &package, Database &db) {
 J memberships(const Path &parent, const Path &package, const Batch &batch) {
   Database before(parent / "contracts.sqlite", true), after(package / "contracts.sqlite", true);
   const auto has_exact = !batch.exact_document.isNull();
-  const auto has_semantics = !batch.semantic_review.isNull();
+  const auto has_new_compatibility = !has_exact || (!batch.semantic_review.isNull() && batch.current_import.isNull());
   Rows expected, expected_exact;
   for (const auto &row : batch.identities) {
     const auto &key = row["key"];
@@ -613,7 +653,7 @@ J memberships(const Path &parent, const Path &package, const Batch &batch) {
           key["from"].asString(),key["to"].asString(),row["binding_sha256"].asString(),row["effect"].asString(),
           row["call"].asString(),row["header"].asString(),row["header_sha256"].asString(),
           row["contract_sha256"].asString(),row["qualification"].asString()});
-    if (!has_exact || has_semantics)
+    if (has_new_compatibility)
       expected.push_back({row["effect"].asString(),key["component_id"].asString(),row["contract_sha256"].asString()});
   }
   std::sort(expected.begin(), expected.end());
@@ -628,7 +668,7 @@ J memberships(const Path &parent, const Path &package, const Batch &batch) {
       "FROM category_membership m JOIN binding_category b USING(view,logical_id)");
   J changes = array();
   for (const auto &row : additions) {
-    check(((has_exact && row[1] == "opt-in") || ((!has_exact || has_semantics) && row[1] == "compatibility")) &&
+    check(((has_exact && row[1] == "opt-in") || (has_new_compatibility && row[1] == "compatibility")) &&
           batch.selection["members"][row[2]] == row[5],
           "Membership exposes an unselected binding");
     changes.append(object({{"category", row[0]}, {"view", row[1]}, {"binding", row[2]},
@@ -695,13 +735,26 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
   verify_exact_binding_table(package / "contracts.sqlite", exact);
   Database db(package / "contracts.sqlite", true);
   verify_semantic_index(db, load(package / "semantic-ports.json"));
-  if (!batch.semantic_review.isNull())
+  if (!batch.current_import.isNull()) {
+    const auto &entry = batch.current_import["exact_entry"];
+    const auto &binding = entry["binding"];
+    const auto id = binding["key"]["binding_id"].asString();
+    const auto contract = load(project_file(package,entry["contract"].asString()));
+    auto selected = array();
+    for (const auto &port : load(package / "semantic-ports.json"))
+      if (port["binding"] == id && port["contract_hash"] == binding["contract_sha256"])
+        selected.append(port);
+    // The composed parent was authenticated with the original verifier for
+    // each sibling, including the numeric-specific role and unit witnesses.
+    // Preserve those rows verbatim and validate the newly observed ports here.
+    check_semantic_ports(package,selected,array({contract}),load(package / definitions)["providers"]);
+  } else if (!batch.semantic_review.isNull())
     check_semantic_ports(package,load(package / "semantic-ports.json"),load(package / "contracts.json"),
                          load(package / definitions)["providers"]);
   verify_qualified_categories(package, load(parent / qualified_parent), entries,
                               category, category_discovery_interface());
   auto membership_proof = memberships(parent, package, batch);
-  if (!batch.composition.isNull()) {
+  if (!batch.composition.isNull() || !batch.current_import.isNull()) {
     const auto contingent = load(package / conditional_records);
     const auto &restricted = contingent["members"];
     const auto ordinary = load(package / definitions)["providers"];
@@ -718,6 +771,16 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
                 std::find(sql.begin(),sql.end(),Strings{id}) == sql.end(),
             "Conditional sibling became ordinary or changed its argument proof: " + id);
       conditional_ids.append(id);
+    }
+    if (!batch.current_import.isNull()) {
+      check(membership_proof["before"]["distinct_row_capabilities"] == membership_proof["after"]["distinct_row_capabilities"] &&
+            membership_proof["before"]["compatibility_row_bindings"] == membership_proof["after"]["compatibility_row_bindings"],
+            "Retained import changed distinct or compatibility counts");
+      return object({{"schema","unllm.current-contract-import-result/1"},{"status","verified"},
+          {"manifest_sha256",pin},{"record_sha256",files[current_import_record]},
+          {"request_sha256",batch.selection_pin},{"members",batch.identities},
+          {"memberships",membership_proof},{"conditional_binding_ids",conditional_ids},
+          {"semantic_ports_sha256",files["semantic-ports.json"]},{"new_distinct_capabilities",0}});
     }
     auto result = batch.guarded_receipt;
     result["manifest_sha256"] = pin;
@@ -768,12 +831,15 @@ Path stage_in(const Path &parent, const Batch &batch, const Path &work,
     for (const auto &[path, data] : batch.overlay)
       if (!historical || (path != selection_member && path != approval_member))
         save(package / path, data);
-    run({main_repo / "build/native/brick-index-formats", package / definitions});
-    write(package / definitions, load(package / definitions));
-    auto bundle = read_tree(package / "bundle");
-    const auto bundle_pin = seal(bundle);
-    for (const auto *path : {"SHA256SUMS", "verification.json"})
-      save(package / "bundle" / path, bundle.at(path));
+    auto bundle_pin = batch.baseline["bundle_sha256"].asString();
+    if (batch.current_import.isNull()) {
+      run({main_repo / "build/native/brick-index-formats", package / definitions});
+      write(package / definitions, load(package / definitions));
+      auto bundle = read_tree(package / "bundle");
+      bundle_pin = seal(bundle);
+      for (const auto *path : {"SHA256SUMS", "verification.json"})
+        save(package / "bundle" / path, bundle.at(path));
+    }
     if (batch.exact_document.isNull())
       rebuild_additive_projections(package,work / "tantivy-query");
     else {
@@ -799,6 +865,14 @@ Path stage_in(const Path &parent, const Batch &batch, const Path &work,
     receipt["production_activation"] = false;
     receipt["local_stage_seconds"] =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (!batch.current_import.isNull()) {
+      check(digest(parent / "manifest.json") == batch.current_import["requested_scope"]["parent_sha256"].asString() &&
+            digest(batch.current_import["authority"]["registry"]["path"].asString()) ==
+                batch.current_import["authority"]["registry"]["sha256"].asString(),
+            "Retained import parent or authority changed before publication");
+      for (const auto *name : {"qualified-query","tantivy-query","category-query"})
+        fs::remove(work / name);
+    }
     write(work / "receipt.json", receipt);
     run({"sync", "-f", work});
     fs::rename(package, work / "package");
@@ -814,6 +888,117 @@ Path stage_in(const Path &parent, const Batch &batch, const Path &work,
 
 Path stage(const Path &parent, const Batch &batch, NumericStageVerifier *historical_verifier = nullptr) {
   return stage_in(parent,batch,fresh_run("v5-reviewed-local-batch"),historical_verifier);
+}
+
+// These catalogs stored a single corpus-wide probe file and observation files
+// keyed by operation. Keep those exact names inside the detached wrapper.
+J archive_current_contract(const Path &parent, const Path &target, Batch &batch,
+                           const J &contract, const J &binding, const J &observation) {
+  const auto id = binding["key"]["binding_id"].asString();
+  const auto &pins = batch.baseline["files"], &source = contract["source"];
+  const auto copy = [&](const std::string &name, const Path &destination) {
+    const auto data = bytes(project_file(parent,name));
+    check(sha(data) == pins[name].asString(),"Current contract artifact differs: " + name);
+    save(target / destination,data);
+  };
+  const auto find_evidence = [&](const J &pin, const std::string &extension) {
+    Strings matches;
+    for (const auto &name : pins.getMemberNames())
+      if (pins[name] == pin && Path(name).parent_path() == "evidence" && Path(name).extension() == extension)
+        matches.push_back(name);
+    check(matches.size() == 1,"Current contract needs one pinned " + extension + " evidence member");
+    return matches.front();
+  };
+  const auto fragment_member = [&](const J &reference) {
+    const auto ref = reference.asString();
+    const auto offset = ref.find('#');
+    check(offset != ref.npos && ref.substr(offset + 1) == id,
+          "Qualification fragment crosses the selected binding");
+    return ref.substr(0,offset);
+  };
+  const auto independent = fragment_member(contract["qualification"]["independent"]);
+  const auto integration = fragment_member(contract["qualification"]["integration"]);
+  const auto &postconditions = contract["claims"]["postconditions"];
+  check(independent != integration && postconditions["status"] == "observed" &&
+        postconditions["evidence"] == array({contract["qualification"]["independent"],contract["qualification"]["integration"]}),
+        "Current contract needs original independent and ordinary postcondition references");
+  for (const auto &claim : contract["claims"])
+    for (const auto &reference : claim["evidence"]) {
+      const auto ref = reference.asString();
+      const auto offset = ref.find('#');
+      const auto name = ref.substr(0,offset);
+      check(Path(name).parent_path() == "evidence", "Retained claim outside original evidence");
+      copy(name,name);
+      if (offset != ref.npos)
+        check(load(target / name).isMember(ref.substr(offset + 1)),"Missing original contract evidence fragment");
+    }
+  const auto direct = load(target / independent)[id], ordinary = load(target / integration)[id];
+  const auto &staged = ordinary["staged"], &tested = observation["archived_ordinary"];
+  check(observation["status"] == "observed" && observation["formal_proof"] == "unknown" &&
+        direct["binding_digest"] == binding["binding_sha256"] &&
+        direct["oracle_sha256"] == contract["fingerprint"]["suite_sha256"] &&
+        sha(dump(staged["probes"])) == contract["fingerprint"]["observations_sha256"].asString() &&
+        direct["fixed"].isArray() && !direct["fixed"].empty() && direct["fixed"].size() == observation["fixed_cases"].asUInt() &&
+        direct["bounded_outputs"].isArray() && !direct["bounded_outputs"].empty() &&
+        direct["bounded_outputs"].size() == observation["bounded_cases"].asUInt() &&
+        direct["domain"] == observation["bounded_domain"] &&
+        tested["fixed_value_matches"].asUInt() == direct["fixed"].size() &&
+        staged["binary_sha256"].isString() && staged["binary_sha256"] == tested["binary_sha256"] &&
+        staged["emitted_sha256"] == tested["emitted_sha256"] && staged["result"] == "passed" &&
+        ordinary["baseline"] == staged && ordinary["removed"] == tested["exact_removal"] &&
+        ordinary["removed"]["result"] == "no complete program",
+        "Current contract observations or ordinary removal disagree with sealed evidence");
+  const auto &probes = staged["probes"], &fixed = direct["fixed"];
+  check(probes.isArray() && probes.size() == fixed.size() + 2 &&
+        probes[fixed.size()] == "missing-input" && probes[fixed.size() + 1] == "destination-directory",
+        "Current contract lost its archived file boundary observations");
+  for (Json::ArrayIndex i = 0; i < fixed.size(); ++i)
+    check(probes[i].asString() == compact_hash(fixed[i]),"Standalone and ordinary observations differ");
+  const auto cases = find_evidence(direct["oracle_sha256"],".json");
+  const auto client = find_evidence(direct["client_sha256"],".cpp");
+  copy(cases,cases);
+  copy(client,client);
+  copy(cases,"spec.json");
+  copy(independent,"standalone.json");
+  copy(integration,"integration.json");
+  copy("sources.json","sources.json");
+  check(source["source_registry_sha256"] == pins["sources.json"],"Changed original contract source registry");
+  const auto approved = approved_source_entry(load(target / "sources.json"),source["id"]);
+  const auto header = source["header"].asString();
+  const Path archive = approved["archive"].asString();
+  check_corpus(archive);
+  check(approved["revision"] == source["revision"] && approved["sha256"] == source["archive_sha256"] &&
+        digest(archive) == approved["sha256"].asString() && approved["members"][header][1] == binding["header_sha256"],
+        "Changed original source archive or declared header");
+  for (const auto &name : approved["members"].getMemberNames()) {
+    const auto &member = approved["members"][name];
+    check(pins["bundle/" + name] == member[1] &&
+          sha(run({"tar","-xOf",archive,"--",member[0].asString()})) == member[1].asString(),
+          "Changed original dependency: " + name);
+    copy("bundle/" + name,Path("original") / name);
+  }
+  const auto notice = run({"tar","-xOf",archive,"--","LICENSE"});
+  check(sha(notice) == approved["rights"]["notice_sha256"].asString(),"Changed original license notice");
+  save(target / "notices/project-LICENSE",notice);
+  auto registry = load(parent / qualified_registry);
+  const auto prior = by_id(registry["sources"],"id",source["id"]);
+  if (prior.isNull()) {
+    registry["sources"].append(approved);
+    batch.overlay[qualified_registry] = dump(registry);
+  } else
+    check(prior == approved,"The retained import would revise an inherited source approval");
+  write(target / "contract.json",contract);
+  check(digest(target / "contract.json") == binding["contract_sha256"].asString(),"Original contract encoding differs");
+  write(target / "environment.json",object({{"scope","archived development environment"},
+      {"ordinary_packages",staged["packages"]},{"archived_parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]}}));
+  write(target / "tested-programs.json",object({{"verdict","passed"},
+      {"programs_sha256",object({{"staged",staged["binary_sha256"]}})},
+      {"standalone_sha256",digest(target / "standalone.json")},{"integration_sha256",digest(target / "integration.json")},
+      {"environment_sha256",digest(target / "environment.json")},{"spec_sha256",digest(target / "spec.json")}}));
+  return seal_exact_archive(target,batch,binding,object({
+      {"catalog_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
+      {"current_review_sha256",batch.current_import["requested_scope"]["current_review_sha256"]},
+      {"scope","Archived finite observations of the exact retained binding"}}));
 }
 
 Batch prepare_saved_family_return(const Path &parent, const Path &trial, const Path &direction,
@@ -1274,6 +1459,132 @@ J verify_reviewed_sibling_catalog(const Path &package, const std::string &pin,
   const auto handoff = sibling_handoff(package,result,combined);
   check(bytes(package.parent_path() / "handoff.json") == dump(handoff),"Stored sibling catalog handoff differs");
   return handoff;
+}
+
+Path publish_composed_retained_import(const Path &parent, const J &preflight,
+                                      const std::string &registry_bytes) {
+  const auto &scope = preflight["requested_scope"], &binding = scope["binding"],
+             &observation = preflight["observed_relation"], &authority = preflight["authority"];
+  const auto pin = preflight["requested_scope_sha256"].asString();
+  const auto id = binding["key"]["binding_id"].asString();
+  const auto registry = parse(registry_bytes);
+  const auto decision = current_contract_import_decision(registry["reviewed_import_batches"],id,pin);
+  auto recorded = authority;
+  recorded.removeMember("registry");
+  check(registry["schema"] == "unllm.source-registry/1" &&
+        sha(registry_bytes) == authority["registry"]["sha256"].asString() &&
+        decision == recorded && decision["status"] == "approved" &&
+        scope["schema"] == "unllm.current-contract-import-scope/1" &&
+        scope["permission"] == "isolated_exact_binding_import" && compact_hash(scope) == pin &&
+        scope["current_review_sha256"] == preflight["current_review"]["sha256"] &&
+        scope["goal_sha256"] == preflight["goal"]["sha256"] &&
+        scope["observation_sha256"] == compact_hash(observation) &&
+        scope["ordered_ports_sha256"] == compact_hash(preflight["proposed_ports"]),
+        "Retained publisher requires the exact approved scope and observations");
+  const auto review_bytes = selection_input(preflight["current_review"]["path"].asString(),
+                                             scope["current_review_sha256"].asString());
+  const auto review = parse(review_bytes);
+  check(review["catalog"] == preflight["catalog"] && review["goal"] == preflight["goal"] &&
+        review["gap_id"] == scope["gap_id"] && review["selection"]["identity"] == binding &&
+        dump(review["observation"]) == dump(observation) && review["current_ports"] == preflight["current_ports"] &&
+        review["proposed_ports"] == preflight["proposed_ports"],
+        "Current contract review crossed its exact scope");
+  Batch batch;
+  const auto parent_bytes = selection_input(parent / "manifest.json",scope["parent_sha256"].asString());
+  batch.baseline = parse(parent_bytes);
+  auto actual = tree_hashes(parent);
+  actual.removeMember("manifest.json");
+  const auto &parent_files = batch.baseline["files"];
+  check(actual == parent_files && scope["composition_sha256"] == parent_files[composition_member] &&
+        preflight["catalog"] == object({{"path",parent.string()},{"sha256",scope["parent_sha256"]}}),
+        "Retained publisher requires the exact verified composed parent");
+  require_views(parent,batch.baseline);
+  const auto &contract = review["contract"];
+  const auto &interface = contract["interface"];
+  validate(contract,load(parent / "contract.schema.json"));
+  const auto raw = by_id(load(parent / definitions)["providers"],"id",id);
+  auto exact = file_binding_identity(raw,parent / "bundle");
+  exact["contract_sha256"] = sha(dump(contract));
+  exact["qualification"] = contract["qualification"]["level"];
+  check(exact == binding && exact["qualification"] == "ordinary-emission-tested" &&
+        raw["effect"] == contract["capability_id"] && raw["brick"] == contract["provider_id"] &&
+        raw["call"] == interface["callable"] && raw["from"] == interface["structural_input"] &&
+        raw["to"] == interface["structural_output"] && !raw.isMember("when") &&
+        interface["parameters"] == object() && (raw["args"].isNull() || raw["args"] == array()) &&
+        binding["header_sha256"] == contract["source"]["implementation_sha256"] &&
+        std::count_if(review["proposed_ports"].begin(),review["proposed_ports"].end(),
+                     [&](const J &port) { return port["contract_hash"] == binding["contract_sha256"]; }) == 2,
+        "Current contract differs from the installed parameter-free ordinary binding");
+  const auto contracts = load(parent / "contracts.json");
+  check(std::count(contracts.begin(),contracts.end(),contract) == 1,
+        "Retained import requires one inherited compatibility contract");
+  auto ports = load(parent / "semantic-ports.json");
+  batch.exact_document = load(parent / qualified_records);
+  batch.semantic_review = load(parent / reviewed_family_semantics);
+  check(batch.semantic_review["schema"] == family_semantics_version && !batch.semantic_review.isMember(id) &&
+        !batch.baseline["interfaces"].isMember("current_contract_import"),
+        "Retained import would replace a prior review or conditional binding");
+  const auto conditional = load(parent / conditional_records);
+  for (const auto &member : conditional["members"])
+    check(member["key"]["binding_id"] != id,"Conditional binding cannot enter the ordinary retained route");
+  for (const auto &entry : batch.exact_document["records"])
+    check(entry["binding"]["logical_id"] != binding["logical_id"],"Retained binding already has exact admission");
+  const auto &relation = observation["relation"];
+  check(relation["kind"].isString() && !relation["kind"].asString().empty(),
+        "Retained observations lack a typed relation");
+  auto facts = object({{"operator",relation["kind"]},{"relation",relation},{"observation_scope","bounded_observations"},
+      {"observation",observation},{"input_restriction",object({{"status","declared"},
+          {"domain","finite_ordered_byte_records"},{"discharge_required",false}})}});
+  check(raw["from"] == "strings" && raw["to"] == "strings" &&
+        interface["semantic_input"] == "ordered string records" &&
+        contract["claims"]["preconditions"]["status"] == "declared" &&
+        contract["claims"]["preconditions"]["detail"] == "An in-memory vector of strings is available to the callable.",
+        "Current import has no broad-domain sequence profile for these ports");
+  for (const auto *direction : {"input","output"}) {
+    auto old_port = by_id(review["current_ports"],"direction",direction);
+    auto proposed = by_id(review["proposed_ports"],"direction",direction);
+    check(old_port["binding"] == id && old_port["contract_hash"] == binding["contract_sha256"] &&
+          old_port["role_status"] == "unknown" && old_port["cardinality_status"] == "unknown" &&
+          proposed["binding"] == id && proposed["provider"] == raw["brick"] &&
+          proposed["role"] == "ordered_text_records" && proposed["role_status"] == "observed" &&
+          proposed["cardinality"] == "sequence" && proposed["cardinality_status"] == "observed" &&
+          proposed["unit"].isNull() && proposed["unit_status"] == "not-applicable" &&
+          std::count(ports.begin(),ports.end(),old_port) == 1,
+          "Retained sequence ports differ from the observed and inherited scope");
+    for (const auto *field : {"provider","binding","direction","contract_hash","detail","evidence"})
+      proposed.removeMember(field);
+    facts[direction] = proposed;
+  }
+  const auto installed = family_semantic_ports(contract,raw,facts);
+  for (auto &port : ports)
+    if (port["binding"] == id && port["contract_hash"] == binding["contract_sha256"])
+      port = by_id(installed,"direction",port["direction"]);
+  batch.identities = array({binding});
+  batch.connectors = object();
+  batch.selection["members"][id] = binding["contract_sha256"];
+  batch.selection_pin = pin;
+  batch.current_import = object({{"schema","unllm.current-contract-import/1"},{"requested_scope",scope},
+      {"request_sha256",pin},{"authority",authority},{"review","evidence/current-contract-import/review.json"},
+      {"registry","evidence/current-contract-import/registry.json"},{"binding",binding},{"observation",observation},
+      {"facts",facts},{"original_postcondition_evidence",contract["claims"]["postconditions"]["evidence"]}});
+  batch.semantic_review[id] = object({{"disposition","selectable"},{"binding",raw},
+      {"contract_sha256",binding["contract_sha256"]},{"retained_import",current_import_record},{"facts",facts}});
+  const auto work = fresh_run("v5-composed-retained-import");
+  check_queue_space(work,registry["queue_policy"]["limits"]);
+  QTemporaryDir scratch(QString::fromStdString((work / "archive-XXXXXX").string()));
+  check(scratch.isValid(),"Expected a private retained evidence build directory");
+  const auto entry = archive_current_contract(parent,scratch.path().toStdString(),batch,contract,binding,observation);
+  check(scratch.remove(),"Could not release disposable retained evidence build directory");
+  batch.current_import["exact_entry"] = entry;
+  batch.exact_document["records"].append(entry);
+  batch.overlay[qualified_records] = dump(batch.exact_document);
+  batch.overlay[reviewed_family_semantics] = dump(batch.semantic_review);
+  batch.overlay["semantic-ports.json"] = dump(ports);
+  batch.overlay[current_import_record] = dump(batch.current_import);
+  batch.overlay["evidence/current-contract-import/review.json"] = review_bytes;
+  batch.overlay["evidence/current-contract-import/registry.json"] = registry_bytes;
+  batch.overlay["evidence/current-contract-import/parent-manifest.json"] = parent_bytes;
+  return stage_in(parent,batch,work) / "manifest.json";
 }
 
 Path stage_reviewed_family_return(const Path &parent, const Path &trial,

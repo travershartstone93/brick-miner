@@ -5,6 +5,7 @@ namespace v5 {
 inline constexpr auto retained_import_manifest = "evidence/retained-parent-manifest.json";
 inline constexpr auto retained_import_archive = "evidence/retained-binding";
 inline constexpr auto retained_import_record = "evidence/retained-import.json";
+inline constexpr auto current_import_record = "evidence/current-contract-import/receipt.json";
 
 struct RetainedImport {
   J parent_manifest;

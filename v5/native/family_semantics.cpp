@@ -1,5 +1,6 @@
 #include "family_semantics.hpp"
 #include "family_batch.hpp"
+#include "retained_import.hpp"
 #include <algorithm>
 
 namespace v5 {
@@ -192,6 +193,41 @@ void verify_family_semantic_port(const Path &package, const J &port, const J &co
         reviewed["disposition"] == "selectable" &&
         reviewed["binding"] == raw && reviewed["contract_sha256"] == sha(dump(contract)),
         "Semantic evidence does not bind the exact qualified member");
+  if (reviewed["retained_import"] == current_import_record) {
+    const auto record = load(project_file(package,current_import_record));
+    const auto &scope = record["requested_scope"], &facts = record["facts"];
+    const auto &entry = record["exact_entry"], &identity = entry["binding"];
+    check(record["schema"] == "unllm.current-contract-import/1" &&
+          scope["binding"] == identity && identity["key"]["binding_id"] == id &&
+          identity["binding_sha256"] == compact_hash(raw) &&
+          identity["contract_sha256"] == sha(dump(contract)) &&
+          digest(project_file(package,entry["contract"].asString())) == identity["contract_sha256"].asString() &&
+          record["request_sha256"] == compact_hash(scope) &&
+          record["authority"]["status"] == "approved" &&
+          record["observation"]["status"] == "observed" &&
+          scope["observation_sha256"] == compact_hash(record["observation"]) &&
+          facts["relation"] == record["observation"]["relation"] &&
+          dump(facts) == dump(reviewed["facts"]) &&
+          record["original_postcondition_evidence"] == contract["claims"]["postconditions"]["evidence"],
+          "Retained semantic evidence differs from the admitted scope");
+    const auto original = load(project_file(package,record["review"].asString()));
+    const auto expected = family_semantic_ports(contract,raw,facts);
+    for (const auto &projected : expected) {
+      unsigned matches = 0;
+      for (auto proposed : original["proposed_ports"])
+        if (proposed["direction"] == projected["direction"]) {
+          proposed["evidence"] = projected["evidence"];
+          proposed["detail"] = projected["detail"];
+          matches += proposed == projected;
+        }
+      check(matches == 1,"Retained observations differ from the projected semantic fields");
+    }
+    check(digest(project_file(package,record["review"].asString())) == scope["current_review_sha256"].asString() &&
+          scope["ordered_ports_sha256"] == compact_hash(original["proposed_ports"]) &&
+          std::count(expected.begin(),expected.end(),port) == 1,
+          "Retained review or projected semantic port changed");
+    return;
+  }
   const auto evidence = project_file(package,"evidence/family-batch/" + id);
   const auto facts = derive_family_semantics(evidence);
   const auto expected = family_semantic_ports(contract,raw,facts);

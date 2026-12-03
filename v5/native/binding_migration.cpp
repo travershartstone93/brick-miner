@@ -595,32 +595,6 @@ struct ReviewedImportPreparation {
   J receipt;
 };
 
-J composed_import_decision(const J &batches, const std::string &selection,
-                           const std::string &scope_pin) {
-  auto matches = array();
-  J decision;
-  for (const auto &batch : batches.getMemberNames()) {
-    const auto &record = batches[batch];
-    const auto &members = record.isArray() ? record : record["members"];
-    for (const auto &member : members) {
-      if (member["binding_id"] != selection || !member.isMember("current_contract_import"))
-        continue;
-      const auto &grant = member["current_contract_import"];
-      check(grant.isObject() && grant.size() == 2 && grant["request_sha256"].isString() &&
-            (grant["decision"] == "approved" || grant["decision"] == "declined"),
-            "Malformed current-contract decision in reviewed import batch: " + batch);
-      if (grant["request_sha256"] != scope_pin)
-        continue;
-      check(decision.isNull() || decision == grant["decision"],
-            "Conflicting current-contract decisions for this exact scope");
-      decision = grant["decision"];
-      matches.append(batch);
-    }
-  }
-  return object({{"status",decision.isNull() ? J("missing") : decision},{"matched_batches",matches},
-                 {"registry_section","reviewed_import_batches"}});
-}
-
 J prepare_composed_import(const Path &parent, const std::string &pin, const J &manifest,
                           const Path &registry, const J &registrations, const std::string &registry_pin,
                           const std::string &selection, bool batch, const CurrentContractImportReview &review) {
@@ -646,7 +620,7 @@ J prepare_composed_import(const Path &parent, const std::string &pin, const J &m
       {"current_review_sha256",review.pin},{"binding",binding},
       {"observation_sha256",compact_hash(relation)},{"ordered_ports_sha256",compact_hash(ports)}});
   const auto scope_pin = compact_hash(scope);
-  auto authority = composed_import_decision(registrations["reviewed_import_batches"],selection,scope_pin);
+  auto authority = current_contract_import_decision(registrations["reviewed_import_batches"],selection,scope_pin);
   authority["registry"] = object({{"path",trusted.string()},{"sha256",registry_pin}});
   const auto approval = authority["status"].asString();
   const auto disposition = approval == "missing" ? "pending_exact_import_approval" :
@@ -714,7 +688,7 @@ Path stage_reviewed_bindings(const Path &parent, const std::string &pin,
     const auto decision = prepared.receipt["authority"]["status"].asString();
     check(decision == "approved","Composed retained import requires an approved exact decision: " +
           prepared.receipt["requested_scope_sha256"].asString() + " (" + decision + ")");
-    throw std::runtime_error("Composed retained import needs its exact projection publisher after approval");
+    return publish_composed_retained_import(parent,prepared.receipt,bytes(registry));
   }
 
   const auto work = fresh_run("v5-queue"), stage = work / "stage", package = stage / ".package";
