@@ -8,7 +8,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR | --family-batch FREEZE SHA256 | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
                  "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
@@ -59,6 +59,7 @@ int main(int argc, char **argv) try {
   Path gap_batch, producer_root, family_freeze;
   std::string gap_pin, discovery_module, family_pin;
   bool family_controls = false;
+  bool family_preflight = false;
   if (cmd == "backfill" && argc >= offset + 2 &&
       std::string(argv[offset]) == "--profile") {
     profile = argv[offset + 1];
@@ -81,6 +82,10 @@ int main(int argc, char **argv) try {
     family_freeze = fs::canonical(argv[offset + 1]);
     family_pin = argv[offset + 2];
     offset += 3;
+    if (!family_controls && argc > offset && std::string_view(argv[offset]) == "--preflight") {
+      family_preflight = true;
+      ++offset;
+    }
   }
   if ((!gap_batch.empty() || !producer_root.empty()) && argc >= offset + 2 &&
       std::string_view(argv[offset]) == "--discovery-module") {
@@ -109,6 +114,11 @@ int main(int argc, char **argv) try {
     if (!family_freeze.empty()) {
       check(package == fs::canonical(argv[4]) && std::string_view(argv[3]) == argv[5],
             "Scoped family comparison must use its approved parent");
+      if (family_preflight) {
+        check(argc == offset,"Family preflight accepts no worker steps");
+        std::cout << dump(preflight_family_batch(package,argv[3],family_freeze,family_pin));
+        return 0;
+      }
       work = reserve_family_batch(package,argv[3],family_freeze,family_pin,family_controls);
       std::cout << work.string() << std::endl;
     } else if (cmd == "unattended" && gap_batch.empty() && producer_root.empty()) {

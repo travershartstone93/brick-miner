@@ -285,6 +285,17 @@ J discovery_plan(const J &frozen, const Path &parent, bool controls) {
 }
 } // namespace
 
+J family_preflight_source(const J &archived_freeze, const std::string &family) {
+  const auto registered = approved_packages();
+  check(archived_freeze["schema"] == family_batch_schema && archived_freeze["packages"] == registered,
+        "Preflight source inventory differs from the sealed signed package set");
+  const auto it = std::find_if(registered.begin(),registered.end(),[&](const J &entry) {
+    return entry["id"] == family;
+  });
+  check(it != registered.end(),"Family is outside the sealed signed package set");
+  return source_record(*it);
+}
+
 J family_member_bytes(const J &family, const Path &out) {
   std::set<std::string> members{".PKGINFO"};
   for (const auto *field : {"headers","runtime","notices"})

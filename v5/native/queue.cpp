@@ -459,6 +459,11 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
                           const std::string &frozen_pin, bool controls) {
   check_corpus(frozen);
   check(digest(frozen) == frozen_pin, "Family freeze pin differs");
+  if (load(frozen)["schema"] == family_proposal_schema) {
+    const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
+    throw std::runtime_error("Prospective family launch refused: " + report["first_blocker"].asString() +
+                             "; no launch authority");
+  }
   const auto marker = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/BASELINE.READY";
   check(controls || (fs::is_regular_file(marker) && !fs::is_symlink(marker)),"Awaiting public BASELINE.READY");
   const auto scope = frozen.parent_path();

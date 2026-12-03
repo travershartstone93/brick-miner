@@ -3,6 +3,7 @@
 
 namespace v5 {
 inline constexpr auto family_batch_schema = "unllm.scoped-family-batch/1";
+inline constexpr auto family_proposal_schema = "unllm.proposed-family-batch/1";
 inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
 inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
 
@@ -15,6 +16,9 @@ J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
                     const std::string &frozen_pin, Json::Int64 started, bool controls);
 Path reserve_family_batch(const Path &parent, const std::string &pin, const Path &frozen,
                           const std::string &frozen_pin, bool controls);
+J preflight_family_batch(const Path &parent, const std::string &pin, const Path &proposal,
+                         const std::string &proposal_pin);
+J family_preflight_source(const J &archived_freeze, const std::string &family);
 void verify_family_batch(const J &batch);
 std::vector<Job> family_batch_jobs(const J &batch);
 void qualify_family_declaration(const J &batch, const std::string &name, const Path &out);
