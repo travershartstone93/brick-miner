@@ -4,6 +4,7 @@
 #include "exploratory.hpp"
 #include "family_batch.hpp"
 #include "gap_batch.hpp"
+#include "reviewed_batch.hpp"
 #include "utc_family.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -614,13 +615,27 @@ void advance(const Path &work, unsigned max_steps) {
   check(setting(db, "cancelled") == "0", "queue cancelled");
   const auto batch = frozen_batch(db, work);
   const auto registry = registry_config();
+  const auto limits = registry["queue_policy"]["limits"];
+  const bool family = batch["schema"] == family_batch_schema;
+  const auto export_completed = [&] {
+    if (!family || !db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+      return false;
+    const auto completion = reviewed_family_completion(work,batch,false);
+    if (completion.isNull())
+      return false;
+    // With all jobs committed, recovery only verifies the saved checkpoints.
+    recover(db, work, limits["max_attempts"].asUInt());
+    if (completion["status"] == "awaiting_reviewed_export")
+      reviewed_family_completion(work,batch,true);
+    return true;
+  };
+  if (export_completed())
+    return;
   auto pins = queue_pins(batch, registry);
   check(!has_recorded_desktop_v1_verifier(registry, batch["nomination"]),
         "Use v5-miner pickup DIR to preserve this legacy discovery queue and resume its revalidated successor");
   check(sha(dump(pins)) == setting(db, "config_hash"),
         "inputs or executable environment changed; use a new pilot run");
-  const auto limits = registry["queue_policy"]["limits"];
-  const bool family = batch["schema"] == family_batch_schema;
   auto jobs = batch.isNull() ? pilot_jobs(registry) : backfill_jobs(batch, registry);
   recover(db, work, limits["max_attempts"].asUInt());
   for (unsigned i = 0; i < max_steps; ++i) {
@@ -642,6 +657,7 @@ void advance(const Path &work, unsigned max_steps) {
     if (next.empty()) {
       check(db.query("SELECT name FROM job WHERE state!='done'").empty(),
             "blocked prerequisites");
+      export_completed();
       return;
     }
     check_queue_space(work, limits);
@@ -722,6 +738,7 @@ void advance(const Path &work, unsigned max_steps) {
     sync_path(work / "attempts");
     finish(db, row, digest(work / row[0] / "checkpoint.json"));
   }
+  export_completed();
 }
 J queue_status(const Path &work) {
   validate_location(work);
@@ -734,7 +751,13 @@ J queue_status(const Path &work) {
                         {"jobs", array()},
                         {"stream_service", object()}});
   const auto batch = frozen_batch(db, work);
-  if (batch["nomination"].isObject())
+  J completion;
+  if (batch["schema"] == family_batch_schema && status["cancelled"] == false &&
+      db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+    completion = reviewed_family_completion(work,batch,false);
+  if (!completion.isNull())
+    status["reviewed_family_return"] = completion;
+  else if (batch["nomination"].isObject())
     verify_discovery(registry_config(), batch);
   if (!batch.isNull())
     status["batch"] = batch["inventory"];

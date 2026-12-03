@@ -733,14 +733,14 @@ int main(int argc, char **argv) try {
   if (action == "--stage-reviewed-local-batch") {
     check(argc == 6, "Expected PARENT QUALIFICATION SELECTION SHA256");
     const auto out = stage_reviewed_local_batch(fs::canonical(argv[2]), fs::canonical(argv[3]),
-                                                 fs::canonical(argv[4]), argv[5]);
+                                                 fs::canonical(argv[4]), argv[5], verify_numeric_demand);
     std::cout << out.string() << '\n' << digest(out / "manifest.json") << '\n';
     return 0;
   }
   if (action == "--verify-reviewed-local-batch") {
     check(argc == 8, "Expected PACKAGE SHA256 PARENT QUALIFICATION SELECTION SHA256");
     std::cout << dump(verify_reviewed_local_batch(fs::canonical(argv[2]), argv[3],
-        fs::canonical(argv[4]), fs::canonical(argv[5]), fs::canonical(argv[6]), argv[7]));
+        fs::canonical(argv[4]), fs::canonical(argv[5]), fs::canonical(argv[6]), argv[7], verify_numeric_demand));
     return 0;
   }
   if (action == "--stage-reviewed-family-return") {
@@ -759,14 +759,14 @@ int main(int argc, char **argv) try {
   if (action == "--stage-numeric-additive") {
     check(argc == 6, "Expected PARENT SHA256 TRIAL SHA256");
     const auto out = stage_numeric_additive(fs::canonical(argv[2]), argv[3],
-                                           fs::canonical(argv[4]), argv[5]);
+                                           fs::canonical(argv[4]), argv[5], verify_numeric_demand);
     std::cout << out.string() << '\n' << digest(out / "manifest.json") << '\n';
     return 0;
   }
   if (action == "--verify-numeric-additive") {
     check(argc == 8, "Expected PACKAGE SHA256 PARENT SHA256 TRIAL SHA256");
     std::cout << dump(verify_numeric_additive(fs::canonical(argv[2]), argv[3],
-        fs::canonical(argv[4]), argv[5], fs::canonical(argv[6]), argv[7]));
+        fs::canonical(argv[4]), argv[5], fs::canonical(argv[6]), argv[7], verify_numeric_demand));
     return 0;
   }
   if (action == "--replay-file-values") {

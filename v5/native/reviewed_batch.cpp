@@ -5,7 +5,6 @@
 #include "family_semantics.hpp"
 #include "database.hpp"
 #include "migration_reports.hpp"
-#include "numeric_demand.hpp"
 #include "qualified_bindings.hpp"
 #include "retained_import.hpp"
 #include <algorithm>
@@ -20,9 +19,24 @@ constexpr auto selection_version = "unllm.reviewed-local-selection/1";
 constexpr auto selection_member = "evidence/reviewed-local-selection.json";
 constexpr auto approval_member = "evidence/reviewed-local-approval.json";
 constexpr auto definitions = "bundle/providers/contracts.json";
+constexpr auto scored_receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
+constexpr auto scored_freeze_pin = "89f7c10438d3ec82d65f20026a64c81f2d15f5e5b794b455f6ae68f7cbc2a1d6";
+constexpr auto semantic_direction_pin = "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9";
+constexpr auto queue_return_version = "unllm.reviewed-family-queue-return/1";
 using Rows = std::vector<Strings>;
 
 Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
+Path semantic_direction() {
+  return volume / "unllm/experiments/v5-semantic-selection-o2fzr5ok/public/miner-assignment.txt";
+}
+
+J scored_family_receipt(const Path &file) {
+  check(fs::is_regular_file(file) && !fs::is_symlink(file),
+        "Missing or unsafe sealed family scoring receipt");
+  const auto content = bytes(file);
+  check(sha(content) == scored_receipt_pin,"Sealed family scoring receipt changed");
+  return parse(content);
+}
 
 struct Batch {
   J baseline, trial, selection, approval, identities, connectors;
@@ -181,7 +195,8 @@ void select_overlay(Batch &batch, const Path &parent, const Path &trial, const J
     batch.overlay[path] = dump(value);
 }
 
-Batch prepare(const Path &parent, const Path &trial, const std::string &selection_bytes) {
+Batch prepare_numeric(const Path &parent, const Path &trial, const std::string &selection_bytes,
+                      NumericStageVerifier &verify_numeric) {
   Batch batch;
   batch.selection_pin = sha(selection_bytes);
   batch.selection = parse(selection_bytes);
@@ -209,7 +224,7 @@ Batch prepare(const Path &parent, const Path &trial, const std::string &selectio
   batch.baseline = load(parent / "manifest.json");
   require_views(parent, batch.baseline);
   check(batch.approval["verifier"] == "unllm.numeric-demand-stage/1", "Unsupported reviewed qualification proof");
-  const auto proof = verify_numeric_demand(trial, trial_pin);
+  const auto proof = verify_numeric(trial, trial_pin);
   check(proof["parent_sha256"] == parent_pin, "Reviewed qualification belongs to another parent");
   batch.trial = load(trial / "manifest.json");
   batch.identities = array();
@@ -280,24 +295,20 @@ J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, co
       {"manifest",archive + "manifest.json"},{"manifest_sha256",digest(target / "manifest.json")}});
 }
 
-Batch prepare_family_return(const Path &parent, const Path &trial, const Path &direction, const std::string &pin) {
-  constexpr auto parent_pin = "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff";
-  constexpr auto trial_pin = "fe86649021348a639545c5963377d1ce830e0d53bffc90bb2d567d15ac21f66d";
-  constexpr auto receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
+Batch prepare_family_return(const Path &parent, const Path &trial, const Path &direction,
+                            const std::string &pin, const J &scored) {
   constexpr auto authority_pin = "daccb3fecb0e7f2366abc5db08ce0834f6ed52b836c8c085544cb3f2190bd209";
-  constexpr auto semantic_pin = "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9";
   const auto published = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/miner-qualified-return-direction.txt";
-  const auto semantic_direction = volume / "unllm/experiments/v5-semantic-selection-o2fzr5ok/public/miner-assignment.txt";
-  const bool semantic = direction == semantic_direction && pin == semantic_pin;
+  const bool semantic = direction == semantic_direction() && pin == semantic_direction_pin;
+  check(fs::is_regular_file(direction) && !fs::is_symlink(direction),
+        "Missing or unsafe reviewed family return authority");
   check(((direction == published && pin == authority_pin) || semantic) && digest(direction) == pin,
         "Reviewed family return authority differs");
+  const auto parent_pin = scored["parent_sha256"].asString();
+  const auto trial_pin = scored["stage"]["manifest_sha256"].asString();
   const auto proof = verify(trial,trial_pin);
   verify(parent,parent_pin);
-  const auto receipt_file = trial.parent_path().parent_path().parent_path() / "scored-receipt.json";
-  const auto scored = load(receipt_file);
-  check(digest(receipt_file) == receipt_pin && scored["stage"]["package"] == trial.string() &&
-        scored["stage"]["manifest_sha256"] == trial_pin &&
-        scored["stage"]["verified_capabilities"] == proof && scored["parent_sha256"] == parent_pin,
+  check(scored["stage"]["verified_capabilities"] == proof,
         "Returned family stage differs from the sealed scored receipt");
   Batch batch;
   batch.baseline = load(parent / "manifest.json");
@@ -309,7 +320,7 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
         "Family stage members differ from the exhaustion receipt");
   batch.selection = object({{"schema",selection_version},{"batch","first-scored-family-return"},{"members",object()}});
   batch.approval = object({{"verifier",family_stage_interface},{"authority_sha256",pin},
-      {"scored_receipt_sha256",receipt_pin},{"parent_sha256",parent_pin},{"qualification_sha256",trial_pin},
+      {"scored_receipt_sha256",scored_receipt_pin},{"parent_sha256",parent_pin},{"qualification_sha256",trial_pin},
       {"scope","Structural exact-effect admission of tested broad-domain providers only. Semantic lookup needs independently supported role, unit and domain facts."},
       {"members",object()},{"pending",object()}});
   batch.identities = array();
@@ -554,7 +565,9 @@ J memberships(const Path &parent, const Path &package, const Batch &batch) {
       {"new_uncounted_connectors", batch.connectors}});
 }
 
-J readback(const Path &parent, const Path &package, const std::string &pin, Batch batch, bool historical = false) {
+J readback(const Path &parent, const Path &package, const std::string &pin, Batch batch,
+           NumericStageVerifier *historical_verifier = nullptr) {
+  const bool historical = historical_verifier != nullptr;
   check(digest(package / "manifest.json") == pin, "Reviewed batch manifest pin differs");
   auto manifest = load(package / "manifest.json");
   require_views(package, manifest);
@@ -607,7 +620,7 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     return object({{"schema", "unllm.numeric-demand-additive/1"}, {"manifest_sha256", pin},
         {"parent_sha256", batch.approval["parent_sha256"]},
         {"qualification_trial_sha256", batch.approval["qualification_sha256"]},
-        {"demand", verify_numeric_demand(package, pin)}, {"memberships", membership_proof}});
+        {"demand", historical_verifier(package, pin)}, {"memberships", membership_proof}});
   }
   auto receipt = object({{"schema", version}, {"manifest_sha256", pin}, {"selection_sha256", batch.selection_pin},
       {"parent_sha256", batch.approval["parent_sha256"]}, {"qualification_sha256", batch.approval["qualification_sha256"]},
@@ -631,8 +644,10 @@ std::string selection_input(const Path &file, const std::string &pin) {
   return input;
 }
 
-Path stage(const Path &parent, const Batch &batch, bool historical = false) {
-  const auto work = fresh_run("v5-reviewed-local-batch"), package = work / ".package";
+Path stage_in(const Path &parent, const Batch &batch, const Path &work,
+              NumericStageVerifier *historical_verifier = nullptr) {
+  const bool historical = historical_verifier != nullptr;
+  const auto package = work / ".package";
   const auto start = std::chrono::steady_clock::now();
   try {
     fs::copy(parent, package, fs::copy_options::recursive);
@@ -661,7 +676,7 @@ Path stage(const Path &parent, const Batch &batch, bool historical = false) {
     manifest["files"] = tree_hashes(package);
     write(package / "manifest.json", manifest);
     const auto pin = digest(package / "manifest.json");
-    auto receipt = readback(parent, package, pin, batch, historical);
+    auto receipt = readback(parent, package, pin, batch, historical_verifier);
     receipt["live_compatibility_review"] = review_projected_contracts(package, work);
     receipt["live_qualified_review"] = review_qualified_projections(package, work);
     receipt["provider_edits"] = 0;
@@ -683,8 +698,43 @@ Path stage(const Path &parent, const Batch &batch, bool historical = false) {
   }
 }
 
+Path stage(const Path &parent, const Batch &batch, NumericStageVerifier *historical_verifier = nullptr) {
+  return stage_in(parent,batch,fresh_run("v5-reviewed-local-batch"),historical_verifier);
+}
+
+Batch prepare_saved_family_return(const Path &parent, const Path &trial, const Path &direction,
+                                  const std::string &pin) {
+  const auto scored = scored_family_receipt(trial.parent_path().parent_path().parent_path() / "scored-receipt.json");
+  check(scored["stage"]["package"] == trial.string(),"Expected the original sealed family stage");
+  return prepare_family_return(parent,trial,direction,pin,scored);
+}
+
+J queue_return_handoff(const Path &dir, const Path &published, const Path &parent,
+                       const Batch &batch, const J &origin) {
+  const auto receipt_file = dir / "receipt.json";
+  check(fs::is_regular_file(receipt_file) && !fs::is_symlink(receipt_file) &&
+        fs::is_directory(dir / "package") && !fs::is_symlink(dir / "package"),
+        "Missing or unsafe reviewed return package or receipt");
+  const auto content = bytes(receipt_file);
+  const auto receipt = parse(content);
+  const auto pin = receipt["manifest_sha256"].asString();
+  const auto verified = readback(parent,dir / "package",pin,batch);
+  for (const auto &key : verified.getMemberNames())
+    check(dump(verified[key]) == dump(receipt[key]),"Reviewed queue return receipt changed: " + key);
+  return object({{"schema",queue_return_version},{"status","verified"},
+      {"package",(published / "package").string()},{"manifest_sha256",pin},
+      {"receipt",(published / "receipt.json").string()},{"receipt_sha256",sha(content)},
+      {"semantic_ports_sha256",verified["semantic_ports_sha256"]},
+      {"semantic_vocabulary_sha256",verified["semantic_vocabulary_sha256"]},
+      {"semantic_evidence_sha256",verified["semantic_evidence_sha256"]},
+      {"members",verified["members"]},{"memberships",verified["memberships"]},
+      {"pending",verified["pending"]},{"origin",origin},
+      {"acquisition_attempts_this_return",0},{"new_qualifications_this_return",0},
+      {"production_activation",false}});
+}
+
 Batch legacy_batch(const Path &parent, const std::string &parent_pin,
-                   const Path &trial, const std::string &trial_pin) {
+                   const Path &trial, const std::string &trial_pin, NumericStageVerifier &verify_numeric) {
   const auto registry = load(registry_file());
   const auto id = registry["legacy_numeric_batch"].asString();
   const auto &rule = registry["batches"][id];
@@ -693,39 +743,114 @@ Batch legacy_batch(const Path &parent, const std::string &parent_pin,
   J members = object();
   for (const auto &member : rule["members"].getMemberNames())
     members[member] = rule["members"][member]["contract_sha256"];
-  return prepare(parent, trial, dump(object({{"schema", selection_version}, {"batch", id}, {"members", members}})));
+  const auto selection = object({{"schema", selection_version}, {"batch", id}, {"members", members}});
+  return prepare_numeric(parent,trial,dump(selection),verify_numeric);
 }
 } // namespace
 
 Path stage_reviewed_local_batch(const Path &parent, const Path &trial,
-                                const Path &selection, const std::string &selection_pin) {
-  return stage(parent, prepare(parent, trial, selection_input(selection, selection_pin)));
+                                const Path &selection, const std::string &selection_pin,
+                                NumericStageVerifier &verify_numeric) {
+  return stage(parent,prepare_numeric(parent,trial,selection_input(selection,selection_pin),verify_numeric));
 }
 
 J verify_reviewed_local_batch(const Path &package, const std::string &pin,
                               const Path &parent, const Path &trial,
-                              const Path &selection, const std::string &selection_pin) {
-  return readback(parent, package, pin, prepare(parent, trial, selection_input(selection, selection_pin)));
+                              const Path &selection, const std::string &selection_pin,
+                              NumericStageVerifier &verify_numeric) {
+  return readback(parent,package,pin,prepare_numeric(parent,trial,selection_input(selection,selection_pin),verify_numeric));
 }
 
 Path stage_reviewed_family_return(const Path &parent, const Path &trial,
                                  const Path &direction, const std::string &direction_pin) {
-  return stage(parent,prepare_family_return(parent,trial,direction,direction_pin));
+  return stage(parent,prepare_saved_family_return(parent,trial,direction,direction_pin));
 }
 
 J verify_reviewed_family_return(const Path &package, const std::string &pin, const Path &parent,
                                const Path &trial, const Path &direction, const std::string &direction_pin) {
-  return readback(parent,package,pin,prepare_family_return(parent,trial,direction,direction_pin));
+  return readback(parent,package,pin,prepare_saved_family_return(parent,trial,direction,direction_pin));
+}
+
+J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
+  // This scoped review grants export of the sealed run, including byte-identical
+  // local replays. It cannot authorize executing an old or different worker.
+  if (batch["schema"] != family_batch_schema || batch["development_controls"] != false ||
+      batch["freeze_sha256"] != scored_freeze_pin)
+    return {};
+  const auto scored_file = runs / "v5-family-release-preflight-P6QG4411/scored-receipt.json";
+  const auto scored = scored_family_receipt(scored_file);
+  const Path original = scored["stage"]["package"].asString();
+  const Path trial = work / "family-stage/package", parent = batch["parent"].asString();
+  const auto sqlite_pin = digest(work / "queue.sqlite");
+  const auto result_file = work / "family-stage/result.json";
+  check(fs::is_regular_file(result_file) && !fs::is_symlink(result_file),
+        "Missing or unsafe completed family stage result");
+  const auto result = load(result_file);
+  check(scored["status"] == "exhausted" && scored["freeze_sha256"] == batch["freeze_sha256"] &&
+        scored["release_sha256"] == batch["release_sha256"] &&
+        scored["parent_sha256"] == batch["parent_sha256"] &&
+        scored["queue"]["sqlite_sha256"] == sqlite_pin &&
+        sha(dump(batch["freeze"])) == scored["freeze_sha256"].asString() &&
+        batch["freeze"]["parent"] == batch["parent"] &&
+        result["freeze_sha256"] == scored["freeze_sha256"] &&
+        result["parent_sha256"] == scored["parent_sha256"] &&
+        result["manifest_sha256"] == scored["stage"]["manifest_sha256"] &&
+        result["members"] == scored["stage"]["members"],
+        "Completed family ledger or stage crossed the sealed scoring receipt");
+
+  auto published = work;
+  published += "-reviewed-return";
+  check(!fs::is_symlink(published),"Unsafe reviewed return directory");
+  if (!publish && !fs::exists(published))
+    return object({{"status","awaiting_reviewed_export"}});
+  const auto direction = semantic_direction();
+  const auto prepared = prepare_family_return(parent,trial,direction,semantic_direction_pin,scored);
+  const auto origin = object({{"scored_receipt",scored_file.string()},{"scored_receipt_sha256",scored_receipt_pin},
+      {"scored_package",original.string()},{"qualification_sha256",scored["stage"]["manifest_sha256"]},
+      {"queue_sqlite_sha256",sqlite_pin},{"freeze_sha256",scored["freeze_sha256"]},
+      {"parent",parent.string()},{"parent_sha256",scored["parent_sha256"]},
+      {"authority",direction.string()},{"authority_sha256",semantic_direction_pin}});
+  if (fs::exists(published)) {
+    const auto handoff = queue_return_handoff(published,published,parent,prepared,origin);
+    check(fs::is_regular_file(published / "handoff.json") && !fs::is_symlink(published / "handoff.json") &&
+          bytes(published / "handoff.json") == dump(handoff),"Completed queue handoff changed");
+    return handoff;
+  }
+
+  check_queue_space(work.parent_path(),load(v5_root() / "sources.json")["queue_policy"]["limits"]);
+  auto pending = published;
+  pending += ".partial";
+  check(!fs::is_symlink(pending) && (!fs::exists(pending) || fs::is_directory(pending)),
+        "Unsafe pending reviewed return directory");
+  if (!fs::exists(pending / "package")) {
+    if (fs::exists(pending)) {
+      const auto interrupted = fresh_run("v5-interrupted-family-return");
+      fs::rename(pending,interrupted / "unfinished");
+      run({"sync","-f",interrupted});
+    }
+    check(fs::create_directory(pending),"Cannot reserve reviewed family return directory");
+    stage_in(parent,prepared,pending);
+  }
+  const auto handoff = queue_return_handoff(pending,published,parent,prepared,origin);
+  check(!fs::is_symlink(pending / "handoff.json"),"Unsafe pending queue handoff");
+  write(pending / "handoff.json",handoff);
+  check(digest(direction) == semantic_direction_pin &&
+        digest(scored_file) == scored_receipt_pin && digest(work / "queue.sqlite") == sqlite_pin,
+        "Reviewed queue return authority or completion changed before publication");
+  run({"sync","-f",pending});
+  fs::rename(pending,published);
+  run({"sync","-f",published.parent_path()});
+  return handoff;
 }
 
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,
-                            const Path &trial, const std::string &trial_pin) {
-  return stage(parent, legacy_batch(parent, parent_pin, trial, trial_pin), true);
+                            const Path &trial, const std::string &trial_pin, NumericStageVerifier &verify_numeric) {
+  return stage(parent,legacy_batch(parent,parent_pin,trial,trial_pin,verify_numeric),&verify_numeric);
 }
 
 J verify_numeric_additive(const Path &package, const std::string &pin,
                           const Path &parent, const std::string &parent_pin,
-                          const Path &trial, const std::string &trial_pin) {
-  return readback(parent, package, pin, legacy_batch(parent, parent_pin, trial, trial_pin), true);
+                          const Path &trial, const std::string &trial_pin, NumericStageVerifier &verify_numeric) {
+  return readback(parent,package,pin,legacy_batch(parent,parent_pin,trial,trial_pin,verify_numeric),&verify_numeric);
 }
 } // namespace v5
