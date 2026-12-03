@@ -8,7 +8,7 @@ inline constexpr auto bulk_record = "evidence/bulk-qualification/return.json";
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
 Path reserve_bulk_qualification(const Path &approval, const std::string &pin, const Path &discovery,
                                 const std::string &discovery_pin);
-J bulk_queue_batch(const J &preflight, const J &identity, Json::Int64 started);
+J bulk_queue_batch(const J &preflight, const J &identity, Json::Int64 started, const J &recovery = {});
 void verify_bulk_dispatch(const J &batch, const Path &work);
 void qualify_bulk_member(const J &batch, const std::string &job, const Path &work, const Path &out);
 J finish_bulk_qualification(const Path &work);

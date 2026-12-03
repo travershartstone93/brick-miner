@@ -407,11 +407,12 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
       {"compiler",file_ref(compiler)},{"production_activation",false}});
 }
 
-J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started) {
+J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started,const J &recovery) {
   const auto &limits=preflight["limits"], &pin=preflight["approval"]["sha256"], &parent=preflight["parent"];
   const auto frozen=object({{"dispatch_grant_sha256",identity["grant_sha256"]},{"environment",environment_pins()},
       {"preflight_sha256",identity["preflight_sha256"]},{"runtime",preflight["runtime"]},
-      {"adapter",preflight["adapter"]},{"probe",preflight["probe"]},{"compiler",preflight["compiler"]},{"packages",array()}});
+      {"adapter",preflight["adapter"]},{"probe",preflight["probe"]},{"compiler",preflight["compiler"]},{"packages",array()},
+      {"predispatch_recovery",recovery}});
   const auto jobs=preflight["candidates"];
   return object({{"schema",family_batch_schema},{"dispatch_schema",bulk_dispatch},{"proposal",preflight["approval"]["path"]},
       {"proposal_sha256",pin},{"launch_identity",identity},{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},
@@ -422,13 +423,21 @@ J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started) {
           {"disk_mib_per_run",limits["scratch_mib_total"]},{"reserve_mib",limits["retain_free_mib"]},
           {"max_attempts",1},{"workers",1},{"download_bytes",0}})},
       {"inventory",array()},{"candidates",jobs},{"nomination",object({{"bulk",preflight["counts"]},
+          {"comparison_package",parent["path"]},{"comparison_manifest_sha256",parent["sha256"]},
           {"family_batch",object({{"families",array()},{"jobs",jobs}})}})}});
 }
 
 void verify_bulk_dispatch(const J &batch,const Path &work) {
   const auto freeze=work.parent_path() / "preflight.json";
+  const auto &recovery=batch["freeze"]["predispatch_recovery"];
+  if (!recovery.isNull()) {
+    const auto path=work.parent_path() / "predispatch-recovery.json";
+    check(digest(path) == recovery["sha256"].asString() && load(path)["prior_identity"] == batch["launch_identity"] &&
+          load(path)["worker_sha256"] == recovery["worker_sha256"],"Bulk predispatch recovery receipt changed");
+  }
+  const auto worker=recovery.isNull() ? batch["launch_identity"]["worker_sha256"] : recovery["worker_sha256"];
   check(digest(freeze) == batch["freeze"]["preflight_sha256"].asString() &&
-        digest("/proc/self/exe") == batch["launch_identity"]["worker_sha256"].asString(),"Bulk worker or measured preflight changed");
+        digest("/proc/self/exe") == worker.asString(),"Bulk worker or measured preflight changed");
   const auto report=load(freeze);
   const auto authority=approval(report["approval"]["path"].asString(),report["approval"]["sha256"].asString());
   check(authority["decision"] == report["decision"] &&
@@ -437,14 +446,15 @@ void verify_bulk_dispatch(const J &batch,const Path &work) {
     check(digest(report[type]["path"].asString()) == report[type]["sha256"].asString(),"Measured bulk profile changed");
   for (const auto &entry : report["runtime"])
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Measured bulk runtime changed");
-  check(dump(bulk_queue_batch(report,batch["launch_identity"],batch["started_at"].asInt64())) == dump(batch),
+  check(dump(bulk_queue_batch(report,batch["launch_identity"],batch["started_at"].asInt64(),recovery)) == dump(batch),
         "Bulk candidate set differs from the spent reservation");
 }
 
 void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,const Path &out) {
   const auto preflight=work.parent_path() / "preflight.json";
+  const auto &worker=batch["freeze"]["environment"]["worker"];
   check(digest(preflight) == batch["freeze"]["preflight_sha256"].asString() &&
-        digest("/proc/self/exe") == batch["launch_identity"]["worker_sha256"].asString(),"Bulk attempt crossed its pinned worker");
+        digest("/proc/self/exe") == worker.asString(),"Bulk attempt crossed its pinned worker");
   const auto &candidate=batch["candidates"][id];
   const auto &runtime=batch["freeze"]["runtime"][candidate["family"].asString()];
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
@@ -471,6 +481,7 @@ J finish_bulk_qualification(const Path &work) {
   check(batch["dispatch_schema"] == bulk_dispatch,"Expected a measured bulk qualification queue");
   auto summary=object({{"schema","unllm.bulk-qualification-summary/1"},{"approval",batch["proposal_sha256"]},
       {"process_environment",batch["launch_identity"]},{"site_dispositions",batch["nomination"]["bulk"]},
+      {"predispatch_recovery",batch["freeze"]["predispatch_recovery"]},
       {"queue",work.string()},{"jobs",status["jobs"]},{"production_activation",false}});
   auto selected=array(), dispositions=object();
   std::set<std::string> fingerprints;

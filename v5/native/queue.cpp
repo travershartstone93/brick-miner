@@ -513,12 +513,37 @@ Path reserve_bulk_qualification(const Path &approved,const std::string &pin,cons
   const auto report=bulk_preflight(approved,pin,discovery,discovery_pin);
   const auto &parent=report["parent"];
   const auto worker=digest("/proc/self/exe");
-  const auto identity=object({{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},{"proposal_sha256",pin},
+  auto identity=object({{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},{"proposal_sha256",pin},
       {"grant_sha256",compact_hash(report["decision"])},{"decision_sha256",report["decision"]["sha256"]},
       {"worker_sha256",worker},{"preflight_sha256",sha(dump(report))}});
-  const auto claim=object({{"queue_root",scope.string()},{"identity",identity}});
   const auto request=scope / "request.json";
   const auto preflight=scope / "preflight.json";
+  J recovery;
+  if (fs::exists(reservation)) {
+    check(!fs::is_symlink(reservation),"Unsafe spent bulk reservation");
+    const auto stored=load(reservation);
+    auto same_inventory=stored["identity"];
+    same_inventory["worker_sha256"]=worker;
+    check(same_inventory == identity && stored["queue_root"] == scope.string(),
+          "Bulk reservation crossed the approved inputs or frozen profiles");
+    identity=stored["identity"];
+    if (identity["worker_sha256"] != worker) {
+      check(!fs::exists(work) && fs::is_regular_file(request) && fs::is_regular_file(preflight) &&
+            digest(preflight) == identity["preflight_sha256"].asString(),
+            "A different bulk worker may recover only before installing the first job ledger");
+      const auto receipt=scope / "predispatch-recovery.json";
+      if (!fs::exists(receipt)) {
+        run({"git","-C",root,"diff","--quiet","HEAD","--","Makefile","src","v5"});
+        write_exploration_checkpoint(receipt,dump(object({{"prior_identity",identity},{"worker_sha256",worker},
+            {"worker_revision",run({"git","-C",root,"rev-parse","HEAD"})},{"before_job_ledger",true},
+            {"cause","Frozen qualification worker stopped during queue initialization"}})));
+      }
+      check(!fs::is_symlink(receipt) && load(receipt)["worker_sha256"] == worker &&
+            load(receipt)["prior_identity"] == identity,"Different worker already pinned to the predispatch recovery");
+      recovery=object({{"sha256",digest(receipt)},{"worker_sha256",worker}});
+    }
+  }
+  const auto claim=object({{"queue_root",scope.string()},{"identity",identity}});
   if (!fs::exists(reservation)) {
     run({"git","-C",root,"diff","--quiet","HEAD","--","Makefile","src","v5"});
     check(!fs::exists(scope),"Unclaimed bulk qualification workspace");
@@ -540,7 +565,7 @@ Path reserve_bulk_qualification(const Path &approved,const std::string &pin,cons
   check(!fs::is_symlink(preflight) && !fs::is_symlink(request) &&
         stored["identity"] == identity && digest(preflight) == identity["preflight_sha256"].asString(),
         "Bulk request does not match the sealed reserve");
-  const auto batch=bulk_queue_batch(report,identity,stored["started_at"].asInt64());
+  const auto batch=bulk_queue_batch(report,identity,stored["started_at"].asInt64(),recovery);
   check(now < batch["deadline"].asInt64(),"Bulk batch time budget expired before scheduling");
   check_queue_space(scope,family_queue_limits(batch,registry_config()["queue_policy"]["limits"]));
   QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
