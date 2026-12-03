@@ -4,6 +4,10 @@
     "884a684fc9d78f7c701daccc857790a9416a5f503b2acb6ef7bd7260b9f29b9d": {
       "kind": "scored-frame-metadata",
       "decision_sha256": "b48159619e58c0e8cc4167805f4fd06316556384762bede6dc29bf363ccfa005"
+    },
+    "d1f0ba0b258ce0ce137db689968a42ae1ff54557598c3d9e149027cef87c196d": {
+      "kind": "scored-png-header",
+      "decision_sha256": "d27ee7902452efe4711153f9e26fc3be4b4751afe67ca9519d1909f880a2e76c"
     }
   },
   "ordinary_digest_decisions": [
