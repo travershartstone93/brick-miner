@@ -1654,6 +1654,15 @@
     }
   },
   "reviewed_import_batches": {
+    "station-adjacent-runs": [
+      {
+        "binding_id": "adjacent_unique",
+        "current_contract_import": {
+          "request_sha256": "7233e37e67cf401489e6bd30693bb3cad1353feb1f6d717c4cd32431f09599ab",
+          "decision": "approved"
+        }
+      }
+    ],
     "trim-and-path-parts": [
       {"binding_id": "trim_lines", "qualification_batch": "text-trim"},
       {"binding_id": "basenames"},
