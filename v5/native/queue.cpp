@@ -870,7 +870,8 @@ J queue_status(const Path &work) {
                 lifecycle_review["baseline_sha256"] ==
                     compact_hash(batch["freeze"]["sqlite_behavior_baseline"]) &&
                 lifecycle_review["development_only"] == batch["development_controls"] &&
-                lifecycle_review["staged_distinct_additions"] == family_staged &&
+                lifecycle_review["staged_distinct_additions"].isUInt() &&
+                lifecycle_review["staged_distinct_additions"].asUInt() == family_staged &&
                 (batch["development_controls"] == false || family_staged == 0),
                 "SQLite stage counts crossed the committed behavior review");
           family_qualified = family_staged;

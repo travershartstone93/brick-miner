@@ -155,7 +155,8 @@ J verify_family_stage(const Path &package, const J &manifest,
   if (!lifecycle_baseline.isNull())
     check(lifecycle_review["schema"] == sqlite_behavior_policy && lifecycle_review["development_only"] == false &&
           lifecycle_review["baseline_sha256"] == compact_hash(lifecycle_baseline) &&
-          lifecycle_review["staged_distinct_additions"] == members.size(),
+          lifecycle_review["staged_distinct_additions"].isUInt() &&
+          lifecycle_review["staged_distinct_additions"].asUInt() == members.size(),
           "SQLite package crossed its measured distinctness review");
   auto lifecycle_peers = lifecycle_baseline["observed_controls"];
   check(sha(dump(leading_rows(rows,members.size()))) == inherited["contracts.json"].asString() &&
