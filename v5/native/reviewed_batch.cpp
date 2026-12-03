@@ -2473,6 +2473,7 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
+  const bool owned_sequence=method=="stdlib_sequence" && candidate["profile"]["layout"]["name"]!="includes";
   const auto category=numeric || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native_description=candidate["declaration"]["profile"];
@@ -2507,7 +2508,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         join(strings(native_description["result_roles"]),", ") + "." +
         (rounding.empty() ? std::string{} : " The rounding rule is " + rounding + ".");
   };
-  claim("preconditions","declared",stdlib ? "At most 64 invocation records with ordered arguments, up to three owned array slots of 64 cells, "
+  claim("preconditions","declared",owned_sequence ? "At most 64 requests per file. "+candidate["profile"]["scope"].asString() :
+        stdlib ? "At most 64 invocation records with ordered arguments, up to three owned array slots of 64 cells, "
         "checked iterator extents, defined reads, operation-specific prerequisites and fixed callback semantics. "
         "Byte-string arguments use exact hexadecimal octets. "+candidate["profile"]["scope"].asString() :
         native ? "A bounded JSON array of invocation arguments. "+candidate["profile"]["scope"].asString() :
@@ -2523,6 +2525,9 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   claim("effects","observed",native ? "The frozen cases preserved the source input and produced a separate ordered output." :
         "Out-of-scope inputs preserved the existing output in observed refusal controls.",array({"integration.json"}));
   claim("ownership","declared","Each invocation owns transient input storage and publishes a separate output.",array({"scope.json"}));
+  if (owned_sequence)
+    claim("state_protocol","declared","Each request owns a fresh sequence. Each successful call advances its logical generation. "
+          "Offsets are resolved against the current receiver within that request, before the call.",array({"scope.json"}));
   if (mpfr)
     claim("state_protocol","declared","The adapter uses distinct initialized result and operand cells, requires thread-local state "
           "and restores the incoming MPFR flags on exit.",array({"scope.json","original/"+file}));
@@ -2538,7 +2543,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
           {"license",source["licenses"]},{"qualification",array({level})}})},
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
-          {"semantic_input",stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
+          {"semantic_input",owned_sequence ? "A fresh owned integer sequence and ordered generation-bound mutation arguments and projections" :
+              stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
               native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
           {"semantic_output",stdlib ? "Ordered JSON projections including "+stdlib_observations :
               native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
@@ -2598,7 +2604,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       {"parent",object({{"path",parent.string()},{"sha256",parent_pin}})},{"queue",work.string()},
       {"terminal_sqlite_sha256",digest(work / "queue.sqlite")},{"members",array()},{"production_activation",false}});
   const bool native_run=queue["freeze"].isMember("native_scope");
-  const bool stdlib_run=queue["freeze"]["native_scope"]["native_type"]=="stdlib";
+  const auto native_type=queue["freeze"]["native_scope"]["native_type"].asString();
+  const bool stdlib_run=native_type=="stdlib" || native_type=="stdlib_sequence";
   J donor_license;
   if (native_run) {
     const auto preflight=work.parent_path()/"preflight.json";

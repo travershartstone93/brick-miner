@@ -12,6 +12,7 @@ namespace v5 {
 namespace {
 constexpr auto compiler="/usr/bin/g++-15";
 constexpr auto adapter="native/bulk_stdlib_file.hpp";
+constexpr auto sequence_adapter="native/bulk_sequence_file.hpp";
 constexpr auto common_adapter="native/bulk_native_file.hpp";
 constexpr auto transport="fixtures/bulk-api-adapter.hpp";
 
@@ -89,7 +90,79 @@ J wire_layout(const J &original) {
   return args;
 }
 
+J sequence_request(const J &row) {
+  const auto &slot=row["buffers"][0u], &footprint=row["footprint"];
+  const auto &initial=slot["initial"];
+  const auto name=leaf(row["symbol"].asString());
+  const auto size=initial.size();
+  const auto generation=slot["source_generation"].asUInt();
+  const auto &args=row["args"];
+  check(row["buffers"].size()==1 && slot["slot"]==0 && slot["source_generation"].isUInt() &&
+        generation<=static_cast<unsigned>(std::numeric_limits<int>::max()-16) &&
+        slot["source_const"]==false && slot["element_type"]=="int" &&
+        initial.isArray() && size<=256 && args.size()==3 && args[0u]["buffer"]==0,
+        "Signed sequence receiver differs from the owned projection");
+  const auto &setup=slot["setup"];
+  check(setup["initialized_indices"].size()==size && setup["unaccessed_uninitialized_indices"].empty() &&
+        setup["write_only_uninitialized_indices"].empty(),"Signed sequence initialization is incomplete");
+  for (unsigned i=0;i<size;++i)
+    check(initial[i].isInt() && setup["initialized_indices"][i].isUInt() &&
+          setup["initialized_indices"][i].asUInt()==i,"Signed sequence cell is not initialized");
+  const auto cursor=[&](const J &arg) {
+    check(arg["kind"]=="iterator" && arg["buffer"]==0 && arg["source_generation"]==slot["source_generation"] &&
+          arg["offset"].isUInt() && arg["offset"].asUInt()<=size,"Crossed signed sequence iterator");
+    return arg["offset"].asUInt();
+  };
+  const auto number=[](const J &arg) {
+    check(arg["kind"]=="int" && arg["value"].isInt(),"Unsupported signed sequence scalar");
+    return arg["value"].asInt();
+  };
+  const auto token=[&](unsigned pos) { return array({0,generation,pos}); };
+  unsigned end_size=size, write_start=0;
+  auto arguments=array();
+  if (name=="erase") {
+    const auto first=cursor(args[1u]), last=cursor(args[2u]);
+    check(first<=last,"Crossed signed erase interval");
+    write_start=first;
+    end_size-=last-first;
+    arguments=array({token(first),token(last)});
+  } else if (name=="insert") {
+    write_start=cursor(args[1u]);
+    ++end_size;
+    arguments=array({token(write_start),number(args[2u])});
+  } else {
+    const auto target=number(args[1u]);
+    check(name=="resize" && target>=0 && target<=256,"Unsupported signed sequence operation or extent");
+    end_size=static_cast<unsigned>(target);
+    write_start=std::min(size,end_size);
+    arguments=array({end_size,number(args[2u])});
+  }
+  const auto range=[](const char *access,unsigned first,unsigned last) {
+    return object({{"access",access},{"begin",first},{"end",last},{"buffer",0}});
+  };
+  check(end_size<=256 && footprint["range_index_space"]=="initial_logical_slots" &&
+        footprint["rule"]=="cxx17.owning_integral_sequence."+name && footprint["refusal"]=="" &&
+        footprint["result_extent"].isUInt() && footprint["result_extent"].asUInt()==end_size &&
+        dump(footprint["ranges"])==dump(array({range("read",0,size),range("write",write_start,size)})) &&
+        dump(footprint["new_elements"])==dump(end_size>size ? array({range("construct",size,end_size)}) : array()),
+        "Signed sequence footprint crossed call geometry");
+  auto projection=array(), expected=array();
+  for (auto assertion : row["expected"]) {
+    const auto value=assertion["expected"];
+    assertion.removeMember("expected");
+    assertion.removeMember("assertion_line");
+    assertion.removeMember("expected_line");
+    expected.append(assertion["kind"]=="container_empty" ? J(value.asInt()!=0) : value);
+    projection.append(assertion);
+  }
+  const auto step=object({{"receiver",0},{"generation",generation},{"args",arguments},{"observe",projection}});
+  return object({{"wire",object({{"receiver",0},{"generation",generation},{"initial",initial},{"steps",array({step})}})},
+                 {"expected",array({object({{"receiver",0},{"generation",generation+1},{"values",expected}})})}});
+}
+
 J request_for(const J &original) {
+  if (!original["args"].empty() && original["args"][0u]["kind"]=="receiver")
+    return sequence_request(original);
   auto args=array(), storage=array(), projection=array(), expected=array();
   for (const auto &arg : original["args"]) {
     const auto kind=arg["kind"].asString();
@@ -196,9 +269,85 @@ J packed_cases(const J &selected) {
   flush();
   return result;
 }
+
+J sequence_layout(const J &profile,const J &decl) {
+  const auto symbol=decl["symbol"].asString(), name=leaf(symbol);
+  const auto sig=decl["canonical_signature"].asString();
+  if (symbol=="std::includes") {
+    const auto args=wire_layout(profile["cases"][0u]);
+    const bool greater=sig=="bool (int *, int *, int *, int *, std::greater<int>)";
+    if (!greater && sig!="bool (int *, int *, int *, int *)")
+      return {};
+    if (args.size()!=(greater ? 5u : 4u)) return {};
+    for (unsigned i=0;i<4;++i)
+      if (args[i]["kind"]!="p" || args[i]["element"]!="int" || args[i]["const"]!=false)
+        return {};
+    if (greater && args[4u]["callback"]!="std::greater<int>{}") return {};
+    for (const auto &row : profile["cases"])
+      if (dump(wire_layout(row))!=dump(args)) return {};
+    return object({{"name",name},{"greater",greater}});
+  }
+  const auto container=symbol.starts_with("std::vector::") ? "vector" : "deque";
+  if (symbol!="std::"+std::string(container)+"::"+name) return {};
+  const bool vector=std::string_view(container)=="vector";
+  const std::string iter=vector ? "__gnu_cxx::__normal_iterator<int *, std::vector<int>>" :
+                                  "std::_Deque_iterator<int, int &, int *>";
+  const std::string position=vector ? "__gnu_cxx::__normal_iterator<const int *, std::vector<int>>" :
+                                      "std::_Deque_iterator<int, const int &, const int *>";
+  if ((name=="erase" && sig==iter+" ("+position+", "+position+")") ||
+      (name=="insert" && sig==iter+" ("+position+", const int &)") ||
+      (name=="resize" && sig=="void (unsigned long, const int &)")) {
+    for (const auto &row : profile["cases"])
+      check(row["buffers"][0u]["container"]==container,"Signed receiver type crossed callable");
+    return object({{"name",name},{"container",container}});
+  }
+  return {};
+}
+
+std::string stdlib_header_base() {
+  return bytes(v5_root()/transport)+
+      "\n#ifndef BRICK_MINER_NATIVE_FILE_ADAPTER\n#define BRICK_MINER_NATIVE_FILE_ADAPTER\n"+
+      bytes(v5_root()/common_adapter)+"\n#endif\n"+
+      "\n#ifndef BRICK_MINER_STDLIB_FILE_ADAPTER\n#define BRICK_MINER_STDLIB_FILE_ADAPTER\n"+
+      bytes(v5_root()/adapter)+"\n#endif\n";
+}
+
+std::string sequence_header(const J &candidate,bool validation) {
+  const auto &layout=candidate["profile"]["layout"];
+  const auto wrapper=candidate["wrapper"].asString(), name=layout["name"].asString();
+  check(wrapper.starts_with("invoke_native_std_") && std::regex_match(wrapper,std::regex("[a-z0-9_]+")) &&
+        name==leaf(candidate["declaration"]["symbol"].asString()),"Unreviewed sequence wrapper");
+  auto header=stdlib_header_base()+
+       "\n#ifndef BRICK_MINER_SEQUENCE_FILE_ADAPTER\n#define BRICK_MINER_SEQUENCE_FILE_ADAPTER\n"+
+       bytes(v5_root()/sequence_adapter)+"\n#endif\nnamespace brick_miner {\n";
+  std::string request, check_call, execute;
+  if (name=="includes") {
+    const bool greater=layout["greater"]==true;
+    const std::string compare=greater ? "std::greater<int>{}" : "std::less<int>{}";
+    request="bulk_stdlib::Request<int> in(wire, \""+std::string(greater ? "ppppf" : "pppp")+"\", \"bool\");";
+    check_call="bulk_sequence::check_includes(in, "+compare+");";
+    execute="return in.project(std::includes(in.ptr<int>(0), in.ptr<int>(1), in.ptr<int>(2), in.ptr<int>(3)"+
+            (greater ? ", "+compare : "")+"));";
+  } else {
+    const auto container=layout["container"].asString();
+    check((container=="vector" || container=="deque") &&
+          (name=="erase" || name=="insert" || name=="resize"),"Unreviewed owned sequence call");
+    request="bulk_sequence::Request<bulk_sequence::Operation::"+name+"> in(wire);";
+    execute="return in.execute<std::"+container+"<int>>();";
+  }
+  const auto validate="[](const QJsonValue &wire) { "+request+" "+check_call+" }";
+  header+="inline void "+wrapper+"(const char *input,const char *output) {\n"
+          "  bulk_sequence::file(input,output,"+validate+",\n"
+          "     [](const QJsonValue &wire) { "+request+" "+execute+" });\n}\n";
+  if (validation)
+    header+="inline void check_"+wrapper+"(const QJsonValue &wire) { "+validate+"(wire); }\n";
+  return header+"}\n";
+}
 } // namespace
 
 std::string stdlib_candidate_header(const J &candidate,bool validation) {
+  if (candidate["profile"]["method"]=="stdlib_sequence")
+    return sequence_header(candidate,validation);
   const auto &declaration=candidate["declaration"], &layout=candidate["profile"]["layout"];
   const auto symbol=declaration["symbol"].asString(), name=leaf(symbol), wrapper=candidate["wrapper"].asString();
   const bool member=symbol.starts_with("std::string::");
@@ -212,11 +361,7 @@ std::string stdlib_candidate_header(const J &candidate,bool validation) {
     parameters.push_back(argument_code(layout["args"][i],cell,i,member));
   const auto call=(member ? "in.byte_string(0)."+name : symbol)+"("+join(parameters,", ")+")";
   const auto shape=dump(layout["shape"],false), result=dump(layout["result"],false);
-  std::string header=bytes(v5_root()/transport)+
-      "\n#ifndef BRICK_MINER_NATIVE_FILE_ADAPTER\n#define BRICK_MINER_NATIVE_FILE_ADAPTER\n"+
-      bytes(v5_root()/common_adapter)+"\n#endif\n"+
-      "\n#ifndef BRICK_MINER_STDLIB_FILE_ADAPTER\n#define BRICK_MINER_STDLIB_FILE_ADAPTER\n"+
-      bytes(v5_root()/adapter)+"\n#endif\nnamespace brick_miner {\n";
+  std::string header=stdlib_header_base()+"namespace brick_miner {\n";
   header+="inline void "+wrapper+"(const char *input,const char *output) {\n"
           "  bulk_stdlib::file<"+cell+">(input,output,"+shape+","+result+","+checks(layout)+",\n"
           "    [](auto &in) { return "+call+"; });\n}\n";
@@ -234,7 +379,7 @@ std::string signed_member_digest(const Path &archive,const std::string &member) 
   return output.substr(0,64);
 }
 
-J verified_toolchain(const J &grant,const Path &work,const J &declarations) {
+J verified_toolchain(const J &grant,const Path &work,const J &declarations,bool sequence=false) {
   const auto keyring=pinned_projection_input(grant["source_keyring"],8*1024*1024);
   std::map<std::string,Path> archives;
   for (const auto &source : grant["sources"]) {
@@ -269,7 +414,8 @@ J verified_toolchain(const J &grant,const Path &work,const J &declarations) {
   }
 
   const auto probe=work/"include-closure.cpp";
-  save(probe,bytes(v5_root()/transport)+"\n"+bytes(v5_root()/common_adapter)+"\n"+bytes(v5_root()/adapter)+"\n");
+  save(probe,bytes(v5_root()/transport)+"\n"+bytes(v5_root()/common_adapter)+"\n"+bytes(v5_root()/adapter)+"\n"+
+       (sequence ? bytes(v5_root()/sequence_adapter)+"\n" : ""));
   Strings dependency_command{compiler,"-std=c++17","-fPIC","-M",probe};
   append(dependency_command,flags({"Qt6Core"}));
   std::istringstream dependencies(run(dependency_command,{.seconds=25,.max_output_bytes=131072}));
@@ -290,6 +436,8 @@ J verified_toolchain(const J &grant,const Path &work,const J &declarations) {
     runtime[member]=pin;
   }
   runtime["stdlib_transport_base"]=file_pin(v5_root()/common_adapter);
+  if (sequence)
+    runtime["stdlib_array_adapter"]=file_pin(v5_root()/adapter);
   return runtime;
 }
 
@@ -306,6 +454,19 @@ J donor_notice(const J &donor,const Path &work) {
                       {.seconds=10,.max_output_bytes=1024*1024});
   check(sha(text)==notice["sha256"].asString(),"Signed LLVM license changed");
   return object({{"member",notice["member"]},{"sha256",notice["sha256"]},{"text",text}});
+}
+
+J runtime_notices(const J &grant) {
+  auto notices=object();
+  for (const auto &source : grant["sources"])
+    if (source["package"]=="libstdc++" || source["package"]=="libgcc")
+      for (const auto &name : source["notice_members"]) {
+        const auto member=name.asString();
+        const auto content=packaged_evidence_members(source["archive"]["path"].asString(),{member}).at(member);
+        check(!content.empty(),"Empty C++ runtime exception text");
+        notices[source["package"].asString()]=object({{"member",name},{"sha256",sha(content)},{"text",content}});
+      }
+  return notices;
 }
 
 J validate_profiles(const Path &work,const J &candidates,const J &all_profiles,const std::set<std::string> &excluded) {
@@ -560,15 +721,7 @@ J stdlib_dispatch_preflight(const J &authority,const Path &inventory,const std::
         dump(regenerated["counts"])==dump(document["counts"]),"The signed STL importer did not reproduce its reference");
   const auto runtime=verified_toolchain(grant,work,declarations);
   const auto closure=sha(dump(runtime));
-  auto notices=object();
-  for (const auto &source : grant["sources"])
-    if (source["package"]=="libstdc++" || source["package"]=="libgcc")
-      for (const auto &name : source["notice_members"]) {
-        const auto member=name.asString();
-        const auto content=packaged_evidence_members(source["archive"]["path"].asString(),{member}).at(member);
-        check(!content.empty(),"Empty C++ runtime exception text");
-        notices[source["package"].asString()]=object({{"member",name},{"sha256",sha(content)},{"text",content}});
-      }
+  const auto notices=runtime_notices(grant);
   auto LLVM_notice=donor_notice(donor,work);
   std::set<std::string> covered;
   const auto compared=comparison_catalogs(grant,covered);
@@ -728,5 +881,340 @@ J stdlib_dispatch_preflight(const J &authority,const Path &inventory,const std::
       {"counts",object({{"passive_ids",declarations.size()},{"profiles",profiles.size()},{"behavior_groups",operations.size()},
                        {"source_cases",case_rows},{"approved_ceiling",allowed.size()},{"eligible",jobs.size()},
                        {"enrolled_cases",enrolled_cases},{"dispositions",dispositions}})},{"production_activation",false}});
+}
+
+namespace {
+J verify_sequence_reference(const J &grant,const J &manifest,const std::string &origin,const Path &work) {
+  const bool transfer=origin=="transfer";
+  const auto &pin=grant[transfer ? "reference_manifest" : "legacy_manifest"];
+  const auto &partition_pin=grant[transfer ? "reference_partition" : "legacy_partition"];
+  const auto partition=pinned_projection_input(partition_pin);
+  const auto inputs=pinned_projection_input(grant["reference_inputs"]);
+  const auto &target=grant["sources"][0u], &donor=grant["test_evidence_only"];
+  const auto source=load(inputs);
+  check(manifest["schema"]=="unllm.stdlib-stateful-reference/1" && manifest["mode"]=="full" &&
+        manifest["counts"]["target_executions"]==0 && manifest["counts"]["qualification_credit"]==0 &&
+        dump(load(partition))==dump(manifest["partition"]) && dump(source)==dump(manifest["origins"]["input"]) &&
+        target["package"]=="gcc15" && source["target_archive"]==target["archive"] &&
+        source["target_keyring"]==grant["source_keyring"] && source["target_signer"]==target["signer"] &&
+        source["target_signature"]==target["signature"] && source["compiler"]==grant["compiler"] &&
+        source["reference_signer"]==donor["signer"] && source["reference_public_keys"]==donor["keyring"],
+        "Sequence reference source or partition crossed the grant");
+  const auto oracle=pinned_projection_input(grant["reference_generator"],16*1024*1024);
+  check(grant["reference_generator"]==grant["independent_oracle"],"Sequence oracle differs from the grant");
+  const auto corpus=runs.parent_path().parent_path();
+  const auto compiled_location=root.parent_path()/"brick-miner-v5-stdlib-stateful-reference/src/host/common.cpp";
+  const auto scratch=work/origin;
+  fs::create_directory(scratch);
+  const Strings replay{"bwrap","--unshare-all","--die-with-parent","--new-session","--clearenv",
+      "--setenv","PATH","/usr/bin","--setenv","HOME","/tmp","--setenv","LC_ALL","C",
+      "--ro-bind","/usr","/usr","--ro-bind","/etc","/etc","--symlink","usr/lib","/lib",
+      "--symlink","usr/lib","/lib64","--dev","/dev","--proc","/proc","--tmpfs","/tmp",
+      "--ro-bind",corpus,corpus,"--ro-bind","/var/cache/pacman/pkg","/var/cache/pacman/pkg",
+      "--ro-bind",compiled_location,compiled_location,
+      "--bind",scratch,"/work","--chdir","/work",oracle,transfer ? "verify-transfer" : "verify",
+      inputs,grant["reference_inputs"]["sha256"].asString(),partition,partition_pin["sha256"].asString(),
+      pin["path"].asString(),pin["sha256"].asString(),"/work"};
+  const auto result=parse(run(replay,{.seconds=130,.max_output_bytes=131072}));
+  check(result["status"]=="verified" && result["manifest_sha256"]==pin["sha256"] &&
+        dump(result["counts"])==dump(manifest["counts"]),"Sequence importer did not reproduce the signed reference");
+  return result;
+}
+
+bool full_sequence_observation(const J &row,bool returns_position) {
+  std::set<unsigned> cells;
+  bool length=false, offset=!returns_position;
+  const auto size=row["footprint"]["result_extent"].asUInt();
+  for (const auto &out : row["expected"]) {
+    if (out["kind"]=="buffer_element") cells.insert(out["index"].asUInt());
+    if (out["kind"]=="container_size" && out["expected"].asUInt()==size) length=true;
+    if (out["kind"]=="iterator_offset" && out["expected"]==row["args"][1u]["offset"]) offset=true;
+  }
+  return cells.size()==size && length && offset;
+}
+
+void check_includes_reference(const J &row) {
+  const auto &footprint=row["footprint"], &args=row["args"];
+  auto expected=array();
+  for (unsigned i : {0u,2u}) {
+    check(args[i]["buffer"]==args[i+1]["buffer"],"Signed includes crosses iterator owners");
+    expected.append(object({{"access","read"},{"buffer",args[i]["buffer"]},
+        {"begin",args[i]["offset"]},{"end",args[i+1]["offset"]}}));
+  }
+  check(footprint["rule"]=="cxx17.algorithm.sorted_two_ranges" &&
+        footprint["range_index_space"]=="initial_logical_slots" && footprint["new_elements"].empty() &&
+        footprint["result_extent"].isNull() && footprint["refusal"]=="" &&
+        dump(footprint["ranges"])==dump(expected) && row["expected"].size()==1 &&
+        row["expected"][0u]["kind"]=="bool","Signed includes footprint crossed its two ranges");
+}
+
+std::string sequence_witness(const J &layout,const J &cases) {
+  const auto name=layout["name"].asString();
+  if (name=="includes") {
+    std::map<std::pair<int,int>,std::set<int>> truth;
+    for (const auto &row : cases) {
+      const auto &args=row["args"];
+      const auto n=args[1u]["offset"].asInt()-args[0u]["offset"].asInt();
+      const auto m=args[3u]["offset"].asInt()-args[2u]["offset"].asInt();
+      if (n>0 && m>0)
+        truth[{n,m}].insert(row["expected"][0u]["expected"].asInt());
+    }
+    for (const auto &[lengths,values] : truth)
+      if (values==std::set<int>{0,1}) return "Nonempty true and false results with matched input extents";
+    return {};
+  }
+  std::set<unsigned> erase_sizes;
+  bool interior=false, left=false, right=false, growth_with_fill=false, shrink_with_survivor=false;
+  for (const auto &row : cases) {
+    if (!full_sequence_observation(row,name!="resize")) continue;
+    const auto &args=row["args"], &initial=row["buffers"][0u]["initial"];
+    const auto size=initial.size();
+    if (name=="erase") {
+      const auto first=args[1u]["offset"].asUInt(), last=args[2u]["offset"].asUInt();
+      if (last>first && last-first<size) {
+        erase_sizes.insert(last-first);
+        interior|=first>0;
+        left|=first==0;
+      }
+    } else if (name=="insert" && size>=2) {
+      const auto offset=args[1u]["offset"].asUInt();
+      const auto value=args[2u]["value"].asInt();
+      if (!std::ranges::any_of(initial,[&](const auto &cell) { return cell.asInt()==value; })) {
+        interior|=offset>0 && offset<size;
+        left|=offset==0;
+        right|=offset==size;
+      }
+    } else if (name=="resize") {
+      const auto target=args[1u]["value"].asUInt();
+      growth_with_fill|=size>0 && target>size && args[2u]["value"].asInt()!=0;
+      shrink_with_survivor|=target>0 && target<size;
+    }
+  }
+  if (name=="erase" && left && interior && erase_sizes.size()>1)
+    return "More than one range length and offset leaves fully observed survivors and return offset";
+  if (name=="insert" && left && right && interior)
+    return "Distinct inserted cell at both ends and an interior offset with full content and returned position";
+  if (name=="resize" && growth_with_fill && shrink_with_survivor)
+    return "Observed shrink with survivors and growth from nonempty state using a nonzero explicit fill";
+  return {};
+}
+} // namespace
+
+J stdlib_sequence_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin) {
+  const auto &grant=authority["spec"], &limits=grant["limits"], &target=grant["sources"][0u];
+  const auto &transfer_pin=grant["reference_manifest"], &legacy_pin=grant["legacy_manifest"];
+  const auto input=file_ref(inventory,inventory_pin);
+  check(input==grant["source_inventory"] && input==grant["allowed_groups"] && grant["compiler"]==file_pin(compiler),
+        "Sequence inventory or compiler differs from grant");
+  const auto selection=load(pinned_projection_input(input));
+  const auto &groups=selection["groups"];
+  const auto handoff=load(pinned_projection_input(grant["reference_handoff"]));
+  (void)pinned_projection_input(grant["reference_seal"]);
+  check(selection["schema"]=="unllm.evaluator.stdlib-stateful-inventory/1" && groups.isObject() &&
+        groups.size()==limits["max_attempted_candidates"].asUInt() &&
+        groups.size()==grant["acceptance"]["cohort_size"].asUInt() &&
+        selection["source_manifests"]==object({{"transfer",transfer_pin},{"legacy",legacy_pin}}) &&
+        handoff["generator"]==grant["reference_generator"] && handoff["independent_mismatches"]==0 &&
+        handoff["transfer"]==transfer_pin && handoff["legacy"]==legacy_pin,"Crossed sequence cohort evidence");
+  const std::map<std::string,J> documents{
+      {"transfer",load(pinned_projection_input(transfer_pin,16*1024*1024))},
+      {"legacy",load(pinned_projection_input(legacy_pin,16*1024*1024))}};
+  const auto pattern=runs/"v5-sequence-preflight-XXXXXX";
+  check_corpus(pattern);
+  QTemporaryDir temporary(QString::fromStdString(pattern.string()));
+  check(temporary.isValid(),"Cannot allocate sequence preflight scratch");
+  const Path work=temporary.path().toStdString();
+  auto verified=object();
+  for (const auto &[origin,document] : documents)
+    verified[origin]=verify_sequence_reference(grant,document,origin,work);
+
+  auto declarations=object(), profiles=object(), group_decisions=object(), crosswalk=object(), policy=object();
+  unsigned rows=0;
+  for (const auto &group : groups.getMemberNames()) {
+    const auto &entry=groups[group];
+    const auto &document=documents.at(entry["origin"].asString());
+    const auto &profiles_in=document["profiles"], &decls=document["candidate_ids"];
+    auto authorized=strings(entry["profiles"]);
+    auto asserted=strings(document["operations"][group]["profiles"]);
+    std::ranges::sort(authorized);
+    std::ranges::sort(asserted);
+    check(authorized==asserted,
+          "Approved sequence group missed reference variants");
+    std::set<std::string> seen;
+    unsigned found=0;
+    for (const auto &key : entry["profiles"]) {
+      const auto id=key.asString();
+      check(profiles_in.isMember(id) && !profiles.isMember(id),"Duplicate or missing approved sequence profile");
+      const auto &profile=profiles_in[id];
+      const auto passive=profile["candidate_id"].asString();
+      const auto &decl=decls[passive];
+      check(decl["symbol"]==profile["symbol"] && profile["operation"]==group && profile["dialect"]=="c++17" &&
+            !profile["cases"].empty(),"Crossed sequence profile");
+      for (const auto &row : profile["cases"]) {
+        const auto &proof=row["proof"], &source=document["files"][proof["test_id"].asString()];
+        check(source["member"]==proof["member"] && source["sha256"]==proof["member_sha256"] &&
+              source["split"]==proof["split"] && row["symbol"]==decl["symbol"] &&
+              proof["expected_origin"]=="signed_source_assertion","Crossed sequence assertion");
+        ++found;
+      }
+      check(!declarations.isMember(passive) || dump(declarations[passive])==dump(decl),
+            "An approved sequence declaration has conflicting evidence");
+      declarations[passive]=decl;
+      profiles[id]=profile;
+      seen.insert(passive);
+    }
+    const auto ids=strings(entry["candidate_ids"]);
+    check(std::set<std::string>(ids.begin(),ids.end())==seen && found==entry["available_rows"].asUInt(),
+          "Sequence candidate or row census changed");
+    group_decisions[group]=object({{"status","no_safe_discriminating_profile"},{"reference_rows",found}});
+    rows+=found;
+  }
+  check(declarations.size()==selection["distinct_declaration_ids"].asUInt(),"Sequence declaration count changed");
+
+  const auto runtime=verified_toolchain(grant,work,declarations,true);
+  const auto closure=sha(dump(runtime));
+  for (const auto &passive : declarations.getMemberNames()) {
+    const auto &decl=declarations[passive];
+    const auto identity=array({"unllm.stdlib-reference-candidate/1",target["archive"]["sha256"],decl["member"],
+        decl["header_sha256"],decl["line"],decl["column"],decl["symbol"],decl["canonical_signature"]});
+    check(decl["candidate_id"]==passive && decl["archive_sha256"]==target["archive"]["sha256"] &&
+          decl["compiler_sha256"]==grant["compiler"]["sha256"] && decl["compiler_dialect"]=="c++17" &&
+          runtime[decl["member"].asString()]["sha256"]==decl["header_sha256"] &&
+          sha(dump(identity,false))==passive,"Sequence target declaration crossed verified GNU headers");
+    crosswalk[passive]=object({{"declaration_sha256",passive},{"status","no_supported_profile"},{"profile_states",object()}});
+  }
+  const auto notices=runtime_notices(grant);
+  const auto donor=donor_notice(grant["test_evidence_only"],work);
+  std::set<std::string> covered;
+  const auto compared=comparison_catalogs(grant,covered);
+  auto shortlisted=object();
+  for (const auto &id : profiles.getMemberNames()) {
+    const auto &profile=profiles[id];
+    const auto passive=profile["candidate_id"].asString(), group=profile["operation"].asString();
+    const auto &decl=declarations[passive];
+    auto &state=policy[id];
+    state=object({{"group",group},{"passive_id",passive},{"reference_rows",profile["cases"].size()}});
+    auto operation=group;
+    std::replace(operation.begin(),operation.end(),'.','_');
+    operation="native_"+operation;
+    if (covered.contains(operation) || covered.contains(decl["symbol"].asString())) {
+      state["status"]="current_catalog_overlap";
+      group_decisions[group]["status"]="current_catalog_overlap";
+      continue;
+    }
+    const auto layout=sequence_layout(profile,decl);
+    if (layout.isNull()) {
+      state["status"]="outside_supported_owned_call_shape";
+      continue;
+    }
+    const bool includes=layout["name"]=="includes";
+    if (includes)
+      for (const auto &row : profile["cases"]) check_includes_reference(row);
+    const auto measured=sha(dump(array({"unllm.stdlib-bulk-candidate/1",passive,decl["canonical_signature"],closure,id}),false));
+    auto selected_decl=decl;
+    selected_decl["candidate_id"]=measured;
+    selected_decl["passive_candidate_id"]=passive;
+    const auto scope=includes ?
+        "Two fully initialized sorted integer ranges with the exact selected C++ comparator and multiset containment." :
+        "One fresh owned default-allocator integer receiver per request, at most 256 fully initialized cells. "
+        "Up to 16 ordered calls advance a request-local generation. Iterator tokens bind the receiver, current generation and logical offset. "
+        "Output projects actual size, specified cells and any returned iterator offset.";
+    auto candidate=object({{"family","gcc15"},{"runtime_id","libstdc++.so.6"},
+        {"profile",object({{"id",stdlib_bulk_profile},{"from","application/json"},{"method","stdlib_sequence"},
+            {"meaning",group},{"layout",layout},{"scope",scope}})},
+        {"source",target},{"operation",operation},{"wrapper","invoke_"+operation+"_"+id.substr(0,12)},
+        {"description","GNU C++17 "+decl["symbol"].asString()+" under an exact bounded "+(includes ? "sorted range" : "owned receiver")+" contract"},
+        {"declaration",selected_decl},{"profile_id",id},{"implementation_sha256",closure}});
+    candidate["adapter_sha256"]=sha(stdlib_candidate_header(candidate));
+    state["status"]="prepared_for_symbolic_validation";
+    shortlisted[id]=candidate;
+  }
+  check(!shortlisted.empty(),"No approved supported sequence or includes profile");
+  const auto validation=validate_profiles(work,shortlisted,profiles,{});
+  auto selected=object();
+  for (const auto &id : shortlisted.getMemberNames()) {
+    const auto &safe=validation["accepted"][id], &layout=shortlisted[id]["profile"]["layout"];
+    auto &state=policy[id];
+    state["safe_rows"]=safe.size();
+    state["refusal_reasons"]=validation["refusals"][id];
+    const auto witness=sequence_witness(layout,safe);
+    if (witness.empty()) {
+      state["status"]="insufficient_discrimination";
+      continue;
+    }
+    state["discriminator"]=witness;
+    state["status"]="verified_profile_variant";
+    const auto group=state["group"].asString();
+    const auto prefer=[&](const std::string &key) {
+      return std::make_pair(validation["accepted"][key].size(),
+                            shortlisted[key]["profile"]["layout"]["greater"]!=true);
+    };
+    if (!selected.isMember(group) || prefer(id)>prefer(selected[group].asString())) selected[group]=id;
+  }
+
+  // Presets differ in surface spelling, but the approved plain integer observations
+  // expose the same ordered logical state as these more general call domains.
+  const std::map<std::string,std::pair<std::string,std::string>> presets{
+      {"clear",{"resize","Resize to zero."}},
+      {"pop_back",{"erase","Erase the last one-element interval of a nonempty receiver."}},
+      {"pop_front",{"erase","Erase the first one-element interval of a nonempty receiver."}},
+      {"push_back",{"insert","Insert at the current end offset."}},
+      {"push_front",{"insert","Insert at offset zero."}}};
+  for (const auto &[name,preset] : presets) {
+    const auto group="std.sequence."+name, generic="std.sequence."+preset.first;
+    if (!groups.isMember(group) || !selected.isMember(generic)) continue;
+    group_decisions[group]["status"]="bounded_logical_preset";
+    group_decisions[group]["duplicate_of"]=generic;
+    group_decisions[group]["reason"]=preset.second+" Equivalence applies to logical integer contents and size.";
+    for (const auto &key : groups[group]["profiles"]) policy[key.asString()]["status"]="bounded_logical_preset";
+  }
+
+  auto jobs=object(), cohort=object(), dispositions=object();
+  unsigned enrolled=0;
+  for (const auto &group : selected.getMemberNames()) {
+    const auto id=selected[group].asString();
+    auto candidate=shortlisted[id];
+    const auto &decl=candidate["declaration"];
+    const auto passive=decl["passive_candidate_id"].asString(), measured=decl["candidate_id"].asString();
+    const auto job="family-bulk-"+measured.substr(0,24);
+    check(!jobs.isMember(job) && crosswalk[passive]["status"]!="enrolled","Duplicate sequence selection");
+    const auto &safe=validation["accepted"][id];
+    candidate["native_cases"]=safe;
+    candidate["cases"]=packed_cases(safe);
+    jobs[job]=candidate;
+    crosswalk[passive]=object({{"declaration_sha256",passive},{"status","enrolled"},{"profile_states",object()},
+        {"family","stdlib_sequence"},{"behavior",group},{"implementation_sha256",closure},{"measured_candidate_id",measured},{"job",job}});
+    policy[id]["status"]="enrolled";
+    cohort[group]=passive;
+    group_decisions[group]["status"]="enrolled";
+    group_decisions[group]["profile"]=id;
+    group_decisions[group]["job"]=job;
+    group_decisions[group]["rows"]=safe.size();
+    enrolled+=safe.size();
+  }
+  for (const auto &id : policy.getMemberNames()) {
+    const auto &row=policy[id];
+    const auto status=row["status"].asString();
+    auto &link=crosswalk[row["passive_id"].asString()];
+    link["profile_states"][id]=status;
+    if (link["status"]=="no_supported_profile") link["status"]=status;
+    dispositions[status]=dispositions[status].asUInt()+1;
+  }
+  check(!jobs.empty() && jobs.size()<=groups.size(),"No safe or excess sequence cohort enrollments");
+  const auto scope=object({{"native_type","stdlib_sequence"},{"reference_manifest",transfer_pin},
+      {"legacy_reference",legacy_pin},{"reference_handoff",grant["reference_handoff"]},{"inventory",input},
+      {"catalog_comparison",compared},{"crosswalk_sha256",sha(dump(crosswalk))},{"implementation_sha256",closure},
+      {"verified_reference",verified},{"runtime_exception_notices",notices},{"donor_license",donor},
+      {"group_dispositions",group_decisions},{"profile_dispositions",policy},
+      {"stable_preselection","Require complete discriminating logical state; prefer more safe rows, default comparator, then lowest profile ID."}});
+  const auto counts=object({{"passive_ids",declarations.size()},{"profiles",profiles.size()},
+      {"behavior_groups",groups.size()},{"source_cases",rows},{"approved_ceiling",groups.size()},
+      {"eligible",jobs.size()},{"enrolled_cases",enrolled},{"dispositions",dispositions}});
+  return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",authority["proposal"]},
+      {"decision",authority["decision"]},{"discovery",input},{"parent",grant["qualification_baseline"]},
+      {"compiler",grant["compiler"]},{"limits",limits},{"adapter",file_pin(v5_root()/sequence_adapter)},
+      {"probe",file_pin(v5_root()/transport)},{"runtime",runtime},{"native_scope",scope},
+      {"discovery_counts",counts},{"candidates",jobs},{"passive_crosswalk",crosswalk},{"selected_groups",cohort},
+      {"counts",counts},{"production_activation",false}});
 }
 } // namespace v5

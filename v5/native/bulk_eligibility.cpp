@@ -22,6 +22,30 @@ J catalog_ref(const Path &path,const std::string &pin) {
   return object({{"path",path.string()},{"sha256",pin}});
 }
 
+J sequence_passive_ids(const J &scope,const J &transfer) {
+  const auto inventory=load(pinned_projection_input(scope["inventory"]));
+  const auto legacy=load(pinned_projection_input(scope["legacy_reference"],16*1024*1024));
+  check(inventory["schema"]=="unllm.evaluator.stdlib-stateful-inventory/1" &&
+        inventory["source_manifests"]["transfer"]==scope["reference_manifest"] &&
+        inventory["source_manifests"]["legacy"]==scope["legacy_reference"],
+        "Sequence readback crossed its authorized source inventory");
+  auto passive=object();
+  for (const auto &group : inventory["groups"]) {
+    const auto &origin=group["origin"];
+    check(origin=="transfer" || origin=="legacy","Sequence readback crossed its reference kind");
+    const auto &declarations=(origin=="transfer" ? transfer : legacy)["candidate_ids"];
+    for (const auto &key : group["candidate_ids"]) {
+      const auto id=key.asString();
+      const auto &row=declarations[id];
+      check(row["candidate_id"]==id && (!passive.isMember(id) || dump(passive[id])==dump(row)),
+            "Sequence readback crossed a signed declaration");
+      passive[id]=row;
+    }
+  }
+  check(passive.size()==inventory["distinct_declaration_ids"].asUInt(),"Incomplete sequence inventory readback");
+  return passive;
+}
+
 J native_passive_readback(const Path &package,const J &manifest,const J &review,const J &batch,
                          const J &verdicts) {
   const auto &scope=batch["freeze"]["native_scope"], &walk_pin=review["native_crosswalk"];
@@ -31,11 +55,13 @@ J native_passive_readback(const Path &package,const J &manifest,const J &review,
         walk_pin["sha256"]==scope["crosswalk_sha256"],"Native audit crossed the frozen crosswalk");
   const auto walk=load(path);
   const auto reference=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024));
-  const bool stdlib=scope["native_type"]=="stdlib";
-  const auto &passive=reference[stdlib ? "candidate_ids" : "candidates"], &jobs=batch["candidates"];
+  const bool sequence=scope["native_type"]=="stdlib_sequence";
+  const bool stdlib=sequence || scope["native_type"]=="stdlib";
+  const auto passive=sequence ? sequence_passive_ids(scope,reference) : reference[stdlib ? "candidate_ids" : "candidates"];
+  const auto &jobs=batch["candidates"];
   const auto closure=stdlib ? sha(dump(batch["freeze"]["runtime"])) : std::string{};
   check(walk.isObject() && passive.isObject() && walk.size()==passive.size() &&
-        passive.size()==reference["counts"]["candidate_ids"].asUInt(),
+        (sequence || passive.size()==reference["counts"]["candidate_ids"].asUInt()),
         "Native crosswalk has an incomplete independent denominator");
   auto dispositions=object(), counts=object(), families=object(), measured=object();
   std::set<std::string> verified_jobs;

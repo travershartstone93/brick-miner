@@ -20,6 +20,7 @@ std::string native_candidate_header(const J &candidate,const J &runtime,bool val
 J native_mismatches(const J &test,const J &observed);
 inline constexpr auto stdlib_bulk_profile = "stdlib-conformance-batch";
 J stdlib_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
+J stdlib_sequence_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 std::string stdlib_candidate_header(const J &candidate,bool validation = false);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});

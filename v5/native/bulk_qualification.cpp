@@ -445,10 +445,12 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
   const bool native = spec.isMember("reference_handoff") && spec.isMember("test_evidence_only");
-  const bool stdlib = spec["profile_families"]==array({"stdlib_algorithm","stdlib_byte_sequence"});
+  const bool sequence = spec["profile_families"]==array({"bounded_owned_integer_sequence","stdlib_algorithm"});
+  const bool stdlib = sequence || spec["profile_families"]==array({"stdlib_algorithm","stdlib_byte_sequence"});
   const bool mpfr = spec["profile_families"] == array({"bounded_mpfr_rounded_result"});
   if (native || mpfr || spec.isMember("preparation")) {
-    auto report = stdlib ? stdlib_dispatch_preflight(run,discovery,discovery_pin) :
+    auto report = sequence ? stdlib_sequence_preflight(run,discovery,discovery_pin) :
+                  stdlib ? stdlib_dispatch_preflight(run,discovery,discovery_pin) :
                   native ? native_dispatch_preflight(run,discovery,discovery_pin) :
                   mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
     const auto pattern = runs / "v5-bulk-emission-control-XXXXXX";
