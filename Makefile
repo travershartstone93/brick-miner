@@ -42,6 +42,17 @@ V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
 V5_OBJECTS += sqlite_projection sqlite_projection_emission
 V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regular_release frame_ordinary png_qualification
 V5_OBJECTS += bulk_discovery
+
+GIR_ANNOTATIONS = v5/reference/gir_annotations.cpp v5/reference/gir_annotations_main.cpp v5/reference/gir_annotations_model.cpp v5/reference/gir_annotations_witness.cpp
+$(BUILD_DIR)/v5-gir-annotations: $(GIR_ANNOTATIONS) v5/reference/gir_annotations.hpp src/experiments/gir_document.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host -Isrc/experiments $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -larchive -o "$@"
+
+$(BUILD_DIR)/v5-gir-annotations-check: tests/v5/gir_annotations.cpp v5/reference/gir_annotations_model.cpp v5/reference/gir_annotations_witness.cpp v5/reference/gir_annotations.hpp src/experiments/gir_document.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host -Isrc/experiments -Iv5/reference $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -o "$@"
+
+.PHONY: check-gir-annotations
+check-gir-annotations: $(BUILD_DIR)/v5-gir-annotations-check
+	"$<"
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -140,7 +151,7 @@ $(BUILD_DIR)/unordered-finance-replay: replay-gaps/unordered-finance.cpp $(ROW_R
 $(BUILD_DIR)/uri-fragment-replay: replay-gaps/uri-fragments.cpp $(ROW_REPLAY_INPUTS)
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -o "$@"
 
-$(BUILD_DIR)/library-pilot: src/experiments/discovery.cpp src/experiments/pilot.cpp src/experiments/pilots.hpp src/experiments/original_adapter.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o
+$(BUILD_DIR)/library-pilot: src/experiments/discovery.cpp src/experiments/gir_document.hpp src/experiments/pilot.cpp src/experiments/pilots.hpp src/experiments/original_adapter.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -o "$@"
 
 $(BUILD_DIR)/shared-review: shared/requests.cpp shared/consumer.cpp shared/review.cpp shared/qualification.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o

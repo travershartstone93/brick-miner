@@ -1,6 +1,6 @@
 #include "pilots.hpp"
 #include "original_adapter.hpp"
-#include <pugixml.hpp>
+#include "gir_document.hpp"
 #include <regex>
 #include <sstream>
 
@@ -227,11 +227,9 @@ Candidates api_batch(const Path &work) {
         run(cmd, {.input = "#include <" + src["include"].asString() + ">\n"});
     auto nodes = parse(run({"jq", "-s", "."}, {.input = raw}));
     J selected = object();
-    std::optional<pugi::xml_document> gir;
+    std::optional<gir::Document> gir;
     if (module == "libsoup-3.0") {
-      gir.emplace();
-      check(gir->load_file("/usr/share/gir-1.0/Soup-3.0.gir"),
-            "cannot read GIR");
+      gir.emplace(bytes("/usr/share/gir-1.0/Soup-3.0.gir"));
     }
     for (const auto &role : src["signatures"].getMemberNames()) {
       J found = array();
@@ -244,12 +242,9 @@ Candidates api_batch(const Path &work) {
       check(found.size() == 1, "ambiguous or missing API binding " + role);
       auto f = found[0];
       if (gir) {
-        auto matches = gir->select_nodes(
-            ("//function[@c:identifier='" + f["name"].asString() + "']")
-                .c_str());
+        auto matches = gir->functions_named(f["name"].asString());
         check(matches.size() == 1 &&
-                  std::string(matches.first()
-                                  .node()
+                  std::string(matches.front()
                                   .child("return-value")
                                   .attribute("transfer-ownership")
                                   .value()) == "full",
