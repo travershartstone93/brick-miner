@@ -285,7 +285,8 @@ J oracle(const J &candidate,const J &runtime,const Path &out) {
     unsigned expected{};
     while (output >> scalar >> expected)
       observations.append(object({{"bytes",std::to_string(scalar)},{"expected",expected == 1}}));
-    check(observations.size() >= 2,"Missing discriminatory Unicode examples");
+    check(observations.size() >= 2 && observations[0u]["bytes"] == "0","Missing discriminatory Unicode examples");
+    observations.append(object({{"bytes","-0"},{"expected",observations[0u]["expected"]}}));
     observations.append(object({{"bytes","55296"},{"refuse",true}}));
     observations.append(object({{"bytes","01"},{"refuse",true}}));
   } else {
@@ -336,8 +337,10 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
     append(args,{"input","output"});
     const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
     const auto observed_value=refuse ? J() : load(data / "output");
-    check(refuse ? result.status == 1 && bytes(data / "output") == "prior" :
-          result.status == 0 && dump(observed_value) == dump(test["expected"]),"Bulk ordinary output differs from independent observation");
+    check(bytes(data / "input") == raw &&
+          (refuse ? result.status == 1 && bytes(data / "output") == "prior" :
+           result.status == 0 && dump(observed_value) == dump(test["expected"])),
+          "Bulk ordinary output or input preservation differs from independent observation");
     observed.append(object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
                             {"destination_preserved",refuse}}));
   }

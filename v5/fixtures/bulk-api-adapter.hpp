@@ -52,6 +52,8 @@ inline std::uint32_t read_scalar(const char *path) {
   if (first == input.npos)
     throw std::runtime_error("Expected a JSON Unicode scalar");
   input = input.substr(first,input.find_last_not_of(spaces)+1-first);
+  if (input == "-0")
+    return 0;
   std::uint32_t value{};
   const auto parsed = std::from_chars(input.data(),input.data()+input.size(),value);
   if (parsed.ec != std::errc{} || parsed.ptr != input.data()+input.size() ||
