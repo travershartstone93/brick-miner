@@ -349,6 +349,12 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
 }
 } // namespace
 
+J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
+  const auto manifest = load(pinned_projection_input(object({{"path",discovery.string()},{"sha256",pin}})));
+  const auto &original = manifest["inputs"]["batch"];
+  return archived_inventory(discovery,pin,approval(original["path"].asString(),original["sha256"].asString()));
+}
+
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
