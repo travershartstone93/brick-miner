@@ -8,6 +8,10 @@
     "d1f0ba0b258ce0ce137db689968a42ae1ff54557598c3d9e149027cef87c196d": {
       "kind": "scored-png-header",
       "decision_sha256": "d27ee7902452efe4711153f9e26fc3be4b4751afe67ca9519d1909f880a2e76c"
+    },
+    "21b08d55c52d53e4776c71ed6d199ca0131c2401983bdeee8223581cb3984f4a": {
+      "kind": "scored-corpus-batch",
+      "decision_sha256": "59254f2b274e825f232188c9c0158470ba979ca39067facab1d029d0c2fadddf"
     }
   },
   "ordinary_digest_decisions": [
