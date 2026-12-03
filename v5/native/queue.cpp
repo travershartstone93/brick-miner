@@ -485,7 +485,8 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
   check_corpus(frozen);
   check(digest(frozen) == frozen_pin, "Family freeze pin differs");
   const auto proposal_schema = load(frozen)["schema"];
-  if (proposal_schema == family_proposal_schema || proposal_schema == digest_proposal_schema) {
+  if (proposal_schema == family_proposal_schema || proposal_schema == digest_proposal_schema ||
+      proposal_schema == frame_metadata_proposal_schema) {
     const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
     const auto &authority = report["launch_authority"], &paths = report["proposed_locations"];
     check(!controls,"Use the ordinary proposal entry for documented dispatch");

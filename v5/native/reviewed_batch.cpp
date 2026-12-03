@@ -8,6 +8,7 @@
 #include "migration_reports.hpp"
 #include "qualified_bindings.hpp"
 #include "retained_import.hpp"
+#include "typed_reader_import.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iterator>
@@ -73,7 +74,9 @@ struct Batch {
   Files conditional_overlay;
   J composition, guarded_receipt;
   J current_import, verified_parent_return;
+  J cumulative_import;
 };
+constexpr auto cumulative_record = "evidence/cumulative-digest-import/decision.json";
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
   return path == "contracts.sqlite" || path == "coverage.json" || path == "cross-check.json" ||
@@ -620,6 +623,11 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
         {"request_sha256",batch.selection_pin},{"record",current_import_record}});
+  } else if (!batch.cumulative_import.isNull()) {
+    views["cumulative_digest_import"] = object({{"version","unllm.cumulative-digest-import/1"},
+        {"record",cumulative_record},{"decision_sha256",batch.selection_pin},
+        {"parent_sha256",batch.approval["parent_sha256"]},{"source_sha256",batch.approval["qualification_sha256"]},
+        {"queue",batch.approval["queue"]}});
   } else if (historical) {
     views["numeric_demand"] = batch.trial["interfaces"]["numeric_demand"];
     views["numeric_demand_additive"] = object({{"version", "unllm.numeric-demand-additive/1"},
@@ -777,6 +785,17 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     // each sibling, including the numeric-specific role and unit witnesses.
     // Preserve those rows verbatim and validate the newly observed ports here.
     check_semantic_ports(package,selected,array({contract}),load(package / definitions)["providers"]);
+  } else if (!batch.cumulative_import.isNull()) {
+    const auto identities = batch.selection["members"];
+    auto ports = array(), contracts = array();
+    for (const auto &row : load(package / "contracts.json"))
+      if (identities[row["capability_id"].asString()] == sha(dump(row)))
+        contracts.append(row);
+    for (const auto &row : load(package / "semantic-ports.json"))
+      if (identities[row["binding"].asString()] == row["contract_hash"])
+        ports.append(row);
+    check(contracts.size() == batch.identities.size(),"Cumulative semantic contracts are incomplete");
+    check_semantic_ports(package,ports,contracts,load(package / definitions)["providers"]);
   } else if (!batch.semantic_review.isNull())
     check_semantic_ports(package,load(package / "semantic-ports.json"),load(package / "contracts.json"),
                          load(package / definitions)["providers"]);
@@ -1793,8 +1812,8 @@ J verify_reviewed_family_return(const Path &package, const std::string &pin, con
   return readback(parent,package,pin,prepare_saved_family_return(parent,trial,direction,direction_pin));
 }
 
-J reviewed_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin,
-                         const Path &package, const std::string &pin) {
+namespace {
+Batch prepare_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin) {
   const auto review_path = trial / "evidence/family-batch/qualification.json";
   const auto review = load(review_path);
   const auto grant = load(trial / "evidence/family-batch/grant.json");
@@ -1806,8 +1825,14 @@ J reviewed_digest_export(const Path &parent, const Path &trial, const std::strin
         "Expected an approved digest stage and its original parent");
   const auto evidence = object({{"parent_sha256",parent_pin},{"stage",object({{"manifest_sha256",trial_pin},
       {"verified_capabilities",qualified},{"members",review["members"]}})}});
-  const auto batch = prepare_family_return(parent,trial,{evidence,digest(review_path),authority.asString(),
+  return prepare_family_return(parent,trial,{evidence,digest(review_path),authority.asString(),
                                           "bounded-record-digests",true});
+}
+} // namespace
+
+J reviewed_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin,
+                         const Path &package, const std::string &pin) {
+  const auto batch = prepare_digest_export(parent,trial,trial_pin);
   if (!package.empty())
     return readback(parent,package,pin,batch);
   const auto work = fresh_run("v5-reviewed-bounded-digests");
@@ -1817,6 +1842,301 @@ J reviewed_digest_export(const Path &parent, const Path &trial, const std::strin
   return object({{"package",object({{"path",staged.string()},{"sha256",digest(staged / "manifest.json")}})},
       {"receipt",object({{"path",(work / "receipt.json").string()},{"sha256",digest(work / "receipt.json")}})},
       {"qualification",object({{"path",trial.string()},{"sha256",trial_pin}})},{"production_activation",false}});
+}
+
+namespace {
+struct CumulativeDigest {
+  Batch delta;
+  Path parent;
+  J authority, guarded, typed;
+};
+
+Path pinned_return_file(const J &ref) {
+  const Path path = ref["path"].asString();
+  const auto relative = path.lexically_relative(runs.parent_path());
+  check(!relative.empty() && *relative.begin() != ".." && fs::is_regular_file(path) && fs::canonical(path) == path &&
+        digest(path) == ref["sha256"].asString(),"Changed or crossed cumulative import evidence: " + path.string());
+  return path;
+}
+
+J checked_local_inventory(const J &ref) {
+  const Path root = ref["path"].asString();
+  check_corpus(root);
+  check(fs::canonical(root) == root,"Cumulative catalog path crosses a symlink");
+  const auto manifest = parse(selection_input(root / "manifest.json",ref["sha256"].asString()));
+  auto actual = tree_hashes(root);
+  actual.removeMember("manifest.json");
+  check(actual == manifest["files"] && manifest["schema"] == "unllm.staged-acquisition/1" &&
+        digest(root / "bundle/SHA256SUMS") == manifest["bundle_sha256"].asString(),
+        "Cumulative catalog inventory or bundle seal differs");
+  return manifest;
+}
+
+void check_typed_lookup(const Path &package, const std::string &pin, const J &typed) {
+  auto query = load(pinned_return_file(typed["query"]));
+  check(lookup_reviewed_typed_reader(package,pin,query) == array({typed["record"]}),
+        "Cumulative catalog changed the typed SQLite reader");
+  query["scope"].removeMember("concurrent_writers");
+  check(lookup_reviewed_typed_reader(package,pin,query).empty(),
+        "Cumulative catalog accepted a widened SQLite request");
+}
+
+J check_guarded_members(const Path &package, const J &manifest, const J &guarded_manifest) {
+  const auto &files = manifest["files"], &original = guarded_manifest["files"];
+  const auto &view = manifest["interfaces"]["conditional_bindings"];
+  const auto preserve = [&](const std::string &file, const J &pin) {
+    check(pin.isString() && files[file] == pin && original[file] == pin &&
+          digest(project_file(package,file)) == pin.asString(),"Cumulative child changed guarded evidence: " + file);
+  };
+  check(view == guarded_manifest["interfaces"]["conditional_bindings"] &&
+        view["ordinary_lookup"] == "excluded","Cumulative child changed conditional lineage");
+  preserve(conditional_records,original[conditional_records]);
+  const auto doc = load(package / conditional_records);
+  auto ids = array();
+  const auto raw = load(package / definitions)["providers"];
+  for (const auto &member : doc["members"]) {
+    const auto &key = member["key"], &impl = member["implementation"];
+    check(member["disposition"] == "requires_argument_proof" &&
+          member["required_argument_proof"] == ascii_argument_requirement(key["from"]) &&
+          by_id(raw,"id",key["binding_id"]).isNull() && by_id(raw,"brick",key["component_id"]).isNull(),
+          "Cumulative child broadened a guarded provider");
+    preserve(impl["path"].asString(),impl["sha256"]);
+    preserve(member["contract"].asString(),member["producer_contract_sha256"]);
+    for (const auto *field : {"witnesses","closure"})
+      for (const auto &name : member[field].getMemberNames())
+        preserve(name,member[field][name]);
+    ids.append(key["binding_id"]);
+  }
+  check(ids.size() == 3,"Cumulative transfer requires the three exact guarded members");
+  return ids;
+}
+
+CumulativeDigest prepare_cumulative_digest(const J &authority, const Path &work, const J &queue_batch) {
+  const auto decision_path = pinned_return_file(authority);
+  const auto decision_text = bytes(decision_path);
+  const auto decision = parse(decision_text);
+  check(decision["schema"] == "unllm.evaluator-local-cumulative-import/1" &&
+        decision["decision"] == "approved" && decision["production_activation"] == false,
+        "Cumulative import is outside approved local scope");
+  const auto digest_return = load(pinned_return_file(decision["digest_return"]));
+  const auto typed = load(pinned_return_file(decision["typed_reader_return"]));
+  const auto guarded = load(pinned_return_file(decision["guarded_source_return"]));
+  const auto prior_export = load(pinned_return_file(decision["digest_export_receipt"]));
+  check(digest_return["package"] == decision["digest_source"] && typed["catalog"] == decision["target_parent"] &&
+        guarded["manifest_sha256"] == decision["verified_guarded_source_manifest"] &&
+        guarded["manifest_sha256"] == typed["base"]["sha256"] &&
+        prior_export["manifest_sha256"] == digest_return["package"]["sha256"] &&
+        prior_export["production_activation"] == false && typed["status"] == "verified" && guarded["status"] == "verified",
+        "Cumulative grant crosses the accepted digest, typed or guarded return");
+
+  const auto archived_guard = load(pinned_return_file(guarded["handoff"]));
+  const auto guard_receipt = load(pinned_return_file(object({{"path",guarded["receipt"]},{"sha256",guarded["receipt_sha256"]}})));
+  check(archived_guard["package"] == guarded["catalog"]["path"] && archived_guard["manifest_sha256"] == guarded["manifest_sha256"] &&
+        archived_guard["receipt_sha256"] == guarded["receipt_sha256"] && archived_guard["decision_sha256"] == guarded["decision_sha256"] &&
+        guard_receipt["manifest_sha256"] == guarded["manifest_sha256"] && guard_receipt["status"] == "verified" &&
+        guard_receipt["lineage"]["ordinary_lookup"] == "excluded" && guard_receipt["production_activation"] == false,
+        "Guarded source receipt or child binding differs");
+  const auto guarded_manifest = checked_local_inventory(guarded["catalog"]);
+  const auto parent_manifest = checked_local_inventory(typed["catalog"]);
+  const Path parent = typed["catalog"]["path"].asString();
+  auto typed_core = parent_manifest;
+  auto guard_core = guarded_manifest;
+  typed_core.removeMember("files");
+  guard_core.removeMember("files");
+  typed_core["interfaces"].removeMember("qualified_typed_readers");
+  check(typed_core == guard_core,"Typed parent does not inherit the accepted guarded catalog");
+  const auto &typed_files = parent_manifest["files"], &guarded_files = guarded_manifest["files"];
+  for (const auto &name : guarded_files.getMemberNames())
+    check(typed_files[name] == guarded_files[name],"Typed parent changed an accepted guarded member: " + name);
+  for (const auto &name : typed_files.getMemberNames())
+    check(guarded_files.isMember(name) || name.starts_with("evidence/typed-readers/") ||
+          name == "qualified-typed-readers.json" || name == "qualified-typed-readers.sqlite",
+          "Unexpected typed parent addition: " + name);
+  check_typed_lookup(parent,typed["catalog"]["sha256"].asString(),typed);
+
+  const Path original_parent = digest_return["baseline"]["path"].asString();
+  const Path qualification = digest_return["qualification"]["path"].asString();
+  const Path digest_source = digest_return["package"]["path"].asString();
+  const auto original = prepare_digest_export(original_parent,qualification,digest_return["qualification"]["sha256"].asString());
+  const auto source = readback(original_parent,digest_source,digest_return["package"]["sha256"].asString(),original);
+  check(source["members"] == prior_export["members"] &&
+        dump(source["memberships"]) == dump(prior_export["memberships"]),
+        "Digest export receipt crossed the verified exact source");
+  const auto freeze = load(qualification / "evidence/family-batch/grant.json");
+  const auto ledger = verified_terminal_family_ledger(work,queue_batch);
+  check(dump(ledger) == dump(freeze["digest_ordinary"]["terminal_ledger"]),
+        "Cumulative digest return is outside the original terminal queue");
+  const auto qualified = load(qualification / "evidence/family-batch/qualification.json");
+  auto approved = array();
+  for (const auto &row : qualified["members"])
+    approved.append(object({{"capability",row["capability"]},{"contract_sha256",row["contract_sha256"]},
+                            {"scope_sha256",row["scope_sha256"]}}));
+  check(approved == decision["qualified_members"] && approved.size() == source["members"].size(),
+        "Cumulative digest selection differs from the reviewed member set");
+
+  auto delta = original;
+  delta.baseline = parent_manifest;
+  delta.cumulative_import = decision;
+  delta.selection_pin = authority["sha256"].asString();
+  delta.approval["parent_sha256"] = typed["catalog"]["sha256"];
+  delta.approval["qualification_sha256"] = digest_return["package"]["sha256"];
+  delta.approval["authority_sha256"] = authority["sha256"];
+  delta.approval["scope"] = decision["scope"];
+  delta.approval["queue"] = work.string();
+  delta.overlay.erase(selection_member);
+  delta.overlay.erase(approval_member);
+  delta.overlay.erase("evidence/reviewed-local-family-registry.json");
+  delta.overlay[cumulative_record] = decision_text;
+  delta.overlay["evidence/cumulative-digest-import/source-export.json"] = bytes(Path(decision["digest_export_receipt"]["path"].asString()));
+  delta.overlay["evidence/cumulative-digest-import/parent-manifest.json"] = bytes(parent / "manifest.json");
+  delta.overlay["evidence/cumulative-digest-import/source-manifest.json"] = bytes(digest_source / "manifest.json");
+
+  auto cards = load(parent / "bundle/catalog.json"), components = load(parent / "bundle/components.json"),
+       raw = load(parent / definitions), contracts = load(parent / "contracts.json"),
+       ports = load(parent / "semantic-ports.json"), registry = load(parent / qualified_registry),
+       vocabulary = load(parent / "semantic-vocabulary.json");
+  const auto additions = load(digest_source / definitions), source_cards = load(digest_source / "bundle/catalog.json"),
+       source_components = load(digest_source / "bundle/components.json"), source_contracts = load(digest_source / "contracts.json"),
+       source_ports = load(digest_source / "semantic-ports.json"),
+       source_registry = load(digest_source / qualified_registry);
+  delta.exact_document = load(parent / qualified_records);
+  delta.semantic_review = load(parent / reviewed_family_semantics);
+  const auto new_semantics = original.semantic_review;
+  auto archived = load(digest_source / qualified_records)["records"];
+  for (const auto &member : delta.identities) {
+    const auto id = member["key"]["binding_id"], component = member["key"]["component_id"];
+    const auto name = id.asString();
+    append_row(cards,by_id(source_cards,"id",component),"id");
+    append_row(components,by_id(source_components,"id",component),"id");
+    append_row(raw["providers"],by_id(additions["providers"],"id",id),"id");
+    check(!raw["outcomes"].isMember(name) && !delta.semantic_review.isMember(name),
+          "Digest import collides with a parent semantic binding");
+    raw["outcomes"][name] = additions["outcomes"][name];
+    const auto contract = by_id(source_contracts,"provider_id",component);
+    append_row(contracts,contract,"provider_id");
+    for (const auto &port : source_ports)
+      if (port["binding"] == id && port["contract_hash"] == member["contract_sha256"])
+        ports.append(port);
+    const auto entry = std::find_if(archived.begin(),archived.end(),[&](const J &row){return row["binding"] == member;});
+    check(entry != archived.end(),"Missing exact digest archive in reviewed source");
+    delta.exact_document["records"].append(*entry);
+    const auto source_id = contract["source"]["id"];
+    const auto source_row = by_id(source_registry["sources"],"id",source_id);
+    const auto prior = by_id(registry["sources"],"id",source_id);
+    if (prior.isNull())
+      append_row(registry["sources"],source_row,"id");
+    else
+      check(prior == source_row,"Digest import would replace an inherited source");
+    delta.semantic_review[name] = new_semantics[name];
+    extend_family_vocabulary(vocabulary,new_semantics[name]["facts"]);
+  }
+  auto reviews = load(parent / "bundle/reviews.json");
+  reviews["catalog"] = cards;
+  for (const auto &[name,value] : std::map<std::string,J>{{"bundle/catalog.json",cards},{"bundle/components.json",components},
+      {definitions,raw},{"bundle/reviews.json",reviews},{"contracts.json",contracts},{"semantic-ports.json",ports},
+      {"semantic-vocabulary.json",vocabulary},{qualified_registry,registry},{qualified_records,delta.exact_document},
+      {reviewed_family_semantics,delta.semantic_review}})
+    delta.overlay[name] = dump(value);
+  delta.approval["semantic_evidence_sha256"] = sha(dump(delta.semantic_review));
+  for (const auto &[name,data] : delta.overlay)
+    if (parent_manifest["files"].isMember(name) && parent_manifest["files"][name] != sha(data)) {
+      check(name == definitions || name == "bundle/catalog.json" || name == "bundle/components.json" ||
+            name == "bundle/reviews.json" || name == "contracts.json" || name == "semantic-ports.json" ||
+            name == "semantic-vocabulary.json" || name == qualified_registry ||
+            name == qualified_records || name == reviewed_family_semantics,
+            "Digest import would replace an inherited witness: " + name);
+    }
+  return {delta,parent,authority,guarded,typed};
+}
+
+J cumulative_digest_completion(const Path &work, const J &queue_batch, bool publish, bool terminal) {
+  const auto registry = family_launch_registry();
+  const auto proposal = queue_batch["proposal_sha256"].asString();
+  const auto authority = registry["cumulative_digest_returns"][proposal];
+  if (authority.isNull() || !terminal)
+    return {};
+  check(queue_batch["development_controls"] == false,
+        "Cumulative return requires a terminal approved digest queue");
+  const auto plan = prepare_cumulative_digest(authority,work,queue_batch);
+  const auto destination = runs / ("v5-cumulative-digest-" + authority["sha256"].asString());
+  check_corpus(destination);
+  const auto verify_child = [&](const Path &directory, bool sealing) {
+    const auto package = directory / "package", final_package = destination / "package";
+    const auto pin = digest(package / "manifest.json");
+    const auto verified = readback(plan.parent,package,pin,plan.delta);
+    const auto manifest = load(package / "manifest.json");
+    check_typed_lookup(package,pin,plan.typed);
+    const auto guard_manifest = load(Path(plan.guarded["catalog"]["path"].asString()) / "manifest.json");
+    const auto guard_ids = check_guarded_members(package,manifest,guard_manifest);
+    const auto view = manifest["interfaces"]["conditional_bindings"];
+    const auto conditional_pin = manifest["files"][conditional_records];
+    const auto guarded_receipt = object({{"schema","unllm.conditional-family-return-receipt/1"},{"status","verified"},
+        {"manifest_sha256",pin},{"conditional_bindings_sha256",conditional_pin},{"lineage",view},
+        {"conditional_members",guard_ids.size()},{"source_return",plan.guarded["handoff"]},
+        {"decision_sha256",authority["sha256"]},{"production_activation",false}});
+    const auto guarded_handoff = object({{"schema","unllm.conditional-family-queue-return/1"},{"status","verified"},
+        {"package",final_package.string()},{"manifest_sha256",pin},{"receipt",(destination / "receipt.json").string()},
+        {"receipt_sha256",sha(dump(guarded_receipt))},{"conditional_bindings",(final_package / conditional_records).string()},
+        {"conditional_bindings_sha256",conditional_pin},{"origin",plan.guarded["origin"]},
+        {"decision_sha256",authority["sha256"]},{"production_activation",false}});
+    const auto review_bytes = bytes(directory / "catalog-review.json");
+    const auto stage = parse(review_bytes);
+    check(stage["members"] == verified["members"] && stage["manifest_sha256"] == pin &&
+          dump(stage["memberships"]) == dump(verified["memberships"]) && stage["production_activation"] == false,
+          "Cumulative receipt differs from reviewed stage");
+    const auto handoff = object({{"schema","unllm.cumulative-digest-queue-return/1"},{"status","verified"},
+        {"catalog",object({{"path",final_package.string()},{"sha256",pin}})},{"parent",plan.typed["catalog"]},
+        {"authority",authority},{"source",plan.delta.cumulative_import["digest_source"]},
+        {"catalog_review",object({{"path",(destination / "catalog-review.json").string()},{"sha256",sha(review_bytes)}})},
+        {"conditional_return",object({{"path",(destination / "conditional-handoff.json").string()},
+            {"sha256",sha(dump(guarded_handoff))}})},
+        {"conditional_receipt",object({{"path",(destination / "receipt.json").string()},
+            {"sha256",sha(dump(guarded_receipt))}})},
+        {"typed_reader",plan.typed["record"]},{"typed_query",plan.typed["query"]},
+        {"guarded_bindings",guard_ids},{"members",verified["members"]},
+        {"queue",work.string()},{"candidate_attempts_this_export",0},{"production_activation",false}});
+    for (const auto &[name,data] : std::map<std::string,J>{{"receipt.json",guarded_receipt},
+        {"conditional-handoff.json",guarded_handoff},{"handoff.json",handoff}})
+      if (sealing)
+        write(directory / name,data);
+      else
+        check(bytes(directory / name) == dump(data),"Cumulative return witness changed: " + name);
+    return handoff;
+  };
+  check(!fs::is_symlink(destination),"Unsafe cumulative return path");
+  if (fs::exists(destination))
+    return verify_child(destination,false);
+  if (!publish)
+    return object({{"status","awaiting_reviewed_export"},{"authority",authority}});
+  const auto pending = fresh_run("v5-cumulative-digest-staging");
+  stage_in(plan.parent,plan.delta,pending);
+  fs::rename(pending / "receipt.json",pending / "catalog-review.json");
+  const auto handoff = verify_child(pending,true);
+  for (const auto *name : {"qualified-query","tantivy-query","category-query"})
+    fs::remove(pending / name);
+  (void)pinned_return_file(authority);
+  run({"sync","-f",pending});
+  fs::rename(pending,destination);
+  run({"sync","-f",destination});
+  return handoff;
+}
+} // namespace
+
+J verify_cumulative_digest_catalog(const Path &package, const J &manifest) {
+  const auto &view = manifest["interfaces"]["cumulative_digest_import"];
+  const Path work = view["queue"].asString();
+  check_corpus(work);
+  const auto queue_batch = load(work / "batch.json");
+  const auto handoff = cumulative_digest_completion(work,queue_batch,false,true);
+  check(handoff["status"] == "verified" && handoff["catalog"]["path"] == package.string() &&
+        handoff["catalog"]["sha256"] == digest(package / "manifest.json"),
+        "Cumulative catalog is outside its terminal reviewed return");
+  auto ids = array();
+  for (const auto &contract : load(package / "contracts.json"))
+    ids.append(contract["capability_id"]);
+  for (const auto &contract : load(package / "class-contracts.json"))
+    ids.append(contract["provider_id"]);
+  return ids;
 }
 
 std::string prospective_family_export_pin(const J &batch) {
@@ -1835,6 +2155,8 @@ std::string prospective_family_export_pin(const J &batch) {
 J reviewed_family_completion(const Path &work, const J &batch, bool publish, bool terminal) {
   if (batch["schema"] != family_batch_schema || batch["development_controls"] != false)
     return {};
+  if (batch["dispatch_schema"] == digest_dispatch_schema)
+    return cumulative_digest_completion(work,batch,publish,terminal);
   // This registry is operator-controlled repository configuration. The queue
   // and neighboring evidence may supply bytes, never authorization.
   const auto policy_input = authority_input(export_authorities());

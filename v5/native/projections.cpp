@@ -2,6 +2,7 @@
 #include "family_batch.hpp"
 #include "migration_reports.hpp"
 #include "retained_import.hpp"
+#include "reviewed_batch.hpp"
 #include "qualified_bindings.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -895,6 +896,8 @@ J input_claim_parent(const Path &package, const J &manifest) {
 
 J verify(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package,expected);
+  if (manifest["interfaces"].isMember("cumulative_digest_import"))
+    return verify_cumulative_digest_catalog(package,manifest);
   if (manifest["interfaces"].isMember("scoped_family_stage"))
     return verify_family_stage(package,manifest);
   return verify_projection(package,manifest);
@@ -908,6 +911,8 @@ J verify_scoped_family_stage(const Path &package, const std::string &pin,
 
 J verify_intake_inventory(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package, expected);
+  if (manifest["interfaces"].isMember("cumulative_digest_import"))
+    return verify_cumulative_digest_catalog(package,manifest);
   if (manifest["interfaces"].isMember("scoped_family_stage"))
     return verify_family_stage(package,manifest);
   if (!manifest["interfaces"].isMember("input_record_claims"))

@@ -14,9 +14,7 @@ constexpr auto kind = "documented-digest-standalone";
 constexpr auto executable_scope = "offline_bounded_caller_owned_digest_qualification";
 
 J grant_for(const Path &proposal, const std::string &pin, J *allowed = nullptr) {
-  const auto policy = load(v5_root() / "family-launch-authorities.json");
-  check(policy["schema"] == "unllm.family-launch-authorities/1" && policy["approvals"].isObject(),
-        "Invalid trusted family execution registry");
+  const auto policy = family_launch_registry();
   const auto &grant = policy["approvals"][pin];
   if (grant.isNull())
     return {};
@@ -255,7 +253,7 @@ Path checked_ref(const J &reference) {
 }
 
 void check_decision(const J &decision, const std::string &pin) {
-  const auto pins = load(v5_root() / "family-launch-authorities.json")["ordinary_digest_decisions"];
+  const auto pins = family_launch_registry()["ordinary_digest_decisions"];
   check(std::find(pins.begin(),pins.end(),J(pin)) != pins.end() &&
         decision["permission"] == ordinary_permission && decision["decision"] == "approved" &&
         decision["production_activation"] == false &&

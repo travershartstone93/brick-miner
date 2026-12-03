@@ -40,7 +40,7 @@ $(BUILD_DIR)/package-pilot: project-input/package.cpp $(addprefix $(BUILD_DIR)/h
 V5_OBJECTS = acquisition integration pilot_api projections retained_import qualified_bindings category_coverage category_discovery database worker queue latch fifo measures xxhash sequences prefix file_qualification binding_identity archive_names decoded_text backfill digest_nomination declaration_rank upstream_documentation gap_admission gap_batch adapter_assessment measurement_discovery exploratory registered_source_pass utc_family family_batch family_preflight sqlite_family_dispatch family_profile family_semantics family_stage reviewed_batch cli
 V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
 V5_OBJECTS += sqlite_projection sqlite_projection_emission
-V5_OBJECTS += digest_qualification
+V5_OBJECTS += digest_qualification typed_reader_import
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -194,7 +194,7 @@ check-v5-queue: $(BUILD_DIR)/v5-miner $(BUILD_DIR)/v5-recovery $(BUILD_DIR)/bric
 	"$(BUILD_DIR)/v5-recovery"
 
 V5_INVENTORY_OBJECTS = inventory_main picker_inventory replay_usage binding_migration pending_discovery file_value_admission file_value_replay numeric_demand writer uri_reader recursive_files json_writer nested_lists schedule file_records parent_paths filter_extension relational_rows column first_items text_column nested_writer xml_reader structured_read_alias reverse_groups
-V5_INVENTORY_OBJECTS += run_relation_review typed_reader_import
+V5_INVENTORY_OBJECTS += run_relation_review
 $(BUILD_DIR)/v5-inventory: $(addprefix $(BUILD_DIR)/v5/,$(addsuffix .o,$(V5_INVENTORY_OBJECTS) $(filter-out cli,$(V5_OBJECTS)))) $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS))) | $(BUILD_DIR)/replay-gaps $(BUILD_DIR)/brick-scan
 	$(CXX) $^ $(V5_LIBS) -o "$@"
 

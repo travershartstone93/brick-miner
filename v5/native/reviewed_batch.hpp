@@ -39,6 +39,7 @@ Path stage_reviewed_family_return(const Path &parent, const Path &trial,
                                  const Path &direction, const std::string &direction_pin);
 J reviewed_digest_export(const Path &parent, const Path &trial, const std::string &trial_pin,
                          const Path &package = {}, const std::string &pin = {});
+J verify_cumulative_digest_catalog(const Path &package, const J &manifest);
 J verify_reviewed_family_return(const Path &package, const std::string &pin, const Path &parent,
                                const Path &trial, const Path &direction, const std::string &direction_pin);
 std::string prospective_family_export_pin(const J &batch);

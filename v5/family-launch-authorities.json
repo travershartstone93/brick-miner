@@ -3,5 +3,11 @@
   "approvals": {},
   "ordinary_digest_decisions": [
     "b0eaab1cbebc80a06199454ca7755f064b530b516615c4ae135522aa9c6943c7"
-  ]
+  ],
+  "cumulative_digest_returns": {
+    "2b89eca08ac0d66c5d424aa0310b603958daaf49094ce8e0fb9455106afb8509": {
+      "path": "/run/media/whisper/UNLLM_CORPUS/unllm/experiments/v5-finish-directed-Q9vwhHkv/public/cumulative-digest-import-decision.json",
+      "sha256": "7abbb67d6045d8e6148402a84dc0506b5964da3317257c47b83c1b307659951c"
+    }
+  }
 }

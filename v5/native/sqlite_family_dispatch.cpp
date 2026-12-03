@@ -8,7 +8,6 @@
 
 namespace v5 {
 namespace {
-constexpr auto authority_schema = "unllm.family-launch-authorities/1";
 constexpr auto fixture_authority = "e7882bef65137988a8f8eb39c5c83c32230f29be5d4f4561a07e4aecb3947b7b";
 
 std::string trim_line(const std::string &s) {
@@ -59,12 +58,7 @@ J scope_file(const Path &file, const std::string &pin) {
 } // namespace
 
 J sqlite_launch_authority(const J &proposal, const Path &file, const std::string &pin) {
-  const auto registry_path = v5_root() / "family-launch-authorities.json";
-  check(fs::is_regular_file(registry_path) && !fs::is_symlink(registry_path),
-        "Missing trusted family launch registry");
-  const auto registry = load(registry_path);
-  check(registry["schema"] == authority_schema && registry.size() == 2 && registry["approvals"].isObject(),
-        "Invalid trusted family launch registry");
+  const auto registry = family_launch_registry();
   const auto &grant = registry["approvals"][pin];
   if (grant.isNull())
     return {};

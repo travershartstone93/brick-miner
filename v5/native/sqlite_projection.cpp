@@ -1,5 +1,6 @@
 #include "sqlite_projection.hpp"
 #include "gap_batch.hpp"
+#include "family_batch.hpp"
 #include <algorithm>
 #include <charconv>
 #include <regex>
@@ -22,9 +23,7 @@ constexpr auto library = "libsqlite_typed_projection_trial.so";
 constexpr auto runtime = "runtime/lib/libsqlite3.so.0";
 
 J authority(const Path &proposal, const std::string &pin) {
-  const auto policy = load(v5_root() / "family-launch-authorities.json");
-  check(policy["schema"] == "unllm.family-launch-authorities/1" && policy.size() == 2 &&
-        policy["approvals"].isObject(), "Invalid trusted family launch registry");
+  const auto policy = family_launch_registry();
   const auto &grant = policy["approvals"][pin];
   if (!grant.isNull()) {
     const auto decision = proposal.parent_path() / "launch-decision.txt";

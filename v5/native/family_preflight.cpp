@@ -2,12 +2,27 @@
 #include "digest_qualification.hpp"
 #include "sqlite_projection.hpp"
 #include "database.hpp"
+#include "declaration_rank.hpp"
+#include "upstream_documentation.hpp"
 #include <algorithm>
 #include <charconv>
 #include <optional>
 #include <regex>
 
 namespace v5 {
+J family_launch_registry() {
+  const auto path = v5_root() / "family-launch-authorities.json";
+  check(fs::is_regular_file(path) && !fs::is_symlink(path),"Missing trusted family launch registry");
+  const auto registry = load(path);
+  const auto &ordinary = registry["ordinary_digest_decisions"];
+  const auto &cumulative = registry["cumulative_digest_returns"];
+  check(registry["schema"] == "unllm.family-launch-authorities/1" && registry["approvals"].isObject() &&
+        registry.size() == 2u + registry.isMember("ordinary_digest_decisions") + registry.isMember("cumulative_digest_returns") &&
+        (!registry.isMember("ordinary_digest_decisions") || ordinary.isArray()) &&
+        (!registry.isMember("cumulative_digest_returns") || cumulative.isObject()),
+        "Invalid trusted family launch registry");
+  return registry;
+}
 namespace {
 J pinned_input(const Path &file, const J &pin) {
   check(pin.isString() && fs::is_regular_file(file) && !fs::is_symlink(file) &&
@@ -17,6 +32,100 @@ J pinned_input(const Path &file, const J &pin) {
   return parse(input);
 }
 
+J frame_metadata_preflight(const Path &parent, const std::string &pin, const J &spec,
+                           const std::string &proposal_pin) {
+  check(spec.size() == 5 && spec["baseline"] == object({{"path",parent.string()},{"sha256",pin}}) &&
+        digest(parent / "manifest.json") == pin,"Frame preflight crossed its comparison catalog");
+  const auto &limits = spec["limits"], &inputs = spec["inputs"];
+  const auto defaults = load(v5_root() / "sources.json")["queue_policy"]["limits"];
+  check(limits.size() == 9 && limits["workers"] == 1 && limits["download_bytes"] == 0 &&
+        limits["candidate_cap"] == 2 && limits["max_attempts"] == 1 && limits["wall_seconds"].asUInt() <= 600 &&
+        limits["wall_seconds"].asUInt() > 0 && inputs.size() == 6,
+        "Frame proposal exceeded its bounded discovery scope");
+  for (const auto *key : {"wall_seconds_per_step","cpu_seconds_per_process","address_space_mib_per_process","disk_mib_per_run"})
+    check(limits[key].isUInt() && limits[key].asUInt() > 0 && limits[key].asUInt() <= defaults[key].asUInt(),
+          "Frame metadata resource cap exceeds queue policy");
+  check(spec["scope"] == object({{"max_bytes",4096},{"result","tagged_unsigned_extent"},
+      {"observation","first_frame_only"},{"skippable_frames","excluded"},{"phase","read_only_preflight"}}),
+      "Frame metadata qualification scope is unsupported");
+
+  const auto cohort = load(pinned_projection_input(inputs["cohort"]));
+  const auto batch = load(pinned_projection_input(object({{"path",(Path(cohort["queue"].asString()) / "batch.json").string()},
+      {"sha256",cohort["batch_sha256"]}}),16 * 1024 * 1024));
+  const auto snapshot = load(pinned_projection_input(inputs["snapshot"],16 * 1024 * 1024));
+  const auto &packet = snapshot["packet"];
+  check(cohort["schema"] == "unllm.unfamiliar-source-cohort-review/1" &&
+        cohort["baseline_sha256"] == pin && cohort["resume_exact"] == true && cohort["candidate_attempts"] == 0 &&
+        snapshot["packet_sha256"] == sha(dump(packet,false)),"Unverified frame declaration checkpoint");
+  unsigned matches = 0;
+  for (const auto &entry : batch["nomination"]["exploratory"]["cohort"]["source_checkpoints"])
+    matches += entry["sha256"] == inputs["snapshot"]["sha256"];
+  check(matches == 1,"Frame header snapshot is outside the completed survey");
+  const auto module = registered_module(load(pinned_projection_input(cohort["registry"])),packet["module"].asString());
+  verify_public_callable_source(module,packet);
+  const auto source = packet["source"];
+  const auto signature = run({"gpgv","--keyring",source["keyring"]["path"].asString(),"--status-fd","1",
+      source["signature"]["path"].asString(),source["package"]["path"].asString()},{.seconds=10,.max_output_bytes=65536});
+  check(signature.find("VALIDSIG " + source["signer"].asString() + " ") != signature.npos,
+        "Frame metadata source signature changed");
+  const auto leads = load(pinned_projection_input(inputs["declarations"]));
+  const auto &declarations = leads["declarations"];
+  check(leads["source"] == source && source["source_id"] == "zstd" && declarations.size() == 3,
+        "Frame metadata declarations crossed their signed source");
+  for (const auto &row : declarations)
+    check(std::count(packet["scanned_callables"].begin(),packet["scanned_callables"].end(),row) == 1,
+          "Frame metadata call is absent from the signed declaration cohort");
+  const auto witnesses = declaration_sites(packet,declarations);
+
+  const auto archive = source["package"]["path"].asString();
+  const auto runtime = load(pinned_projection_input(inputs["runtime"]));
+  const auto elf = pinned_projection_input(object({{"path",runtime["path"]},{"sha256",runtime["sha256"]}}),2 * 1024 * 1024);
+  const auto library_bytes = run({"bsdtar","-xOf",archive,runtime["member"].asString()},
+                                  {.seconds=10,.max_output_bytes=2 * 1024 * 1024});
+  check(runtime["source_sha256"] == source["package"]["sha256"] && sha(library_bytes) == runtime["sha256"].asString(),
+        "Frame runtime did not come from the signed archive");
+  const auto dynamic = run({"readelf","-dW",elf},{.seconds=5,.max_output_bytes=65536});
+  const auto exports = run({"readelf","--dyn-syms","-W",elf},{.seconds=5,.max_output_bytes=256 * 1024});
+  auto needed = array();
+  const std::regex dependency(R"(Shared library: \[([^\]]+)\])");
+  for (auto it = std::sregex_iterator(dynamic.begin(),dynamic.end(),dependency); it != std::sregex_iterator(); ++it)
+    needed.append((*it)[1].str());
+  check(sha(dynamic) == runtime["dynamic_sha256"].asString() && needed == array({"libc.so.6"}),
+        "Frame runtime has an unresolved dependency closure");
+  for (const auto &row : declarations)
+    check(exports.find(" " + row["symbol"].asString() + "\n") != exports.npos,
+          "Signed frame runtime does not export the frozen declaration");
+  const auto notice = pinned_projection_input(inputs["license"]);
+  const auto materials = packaged_evidence_members(archive,{"usr/share/licenses/zstd/LICENSE"});
+  check(sha(materials.at("usr/share/licenses/zstd/LICENSE")) == digest(notice),"Frame license differs from the signed package");
+
+  const auto oracle = load(pinned_projection_input(inputs["oracle"]));
+  const auto &cases = oracle["cases"];
+  check(oracle["schema"] == "unllm.development-zstd-frame-oracle/1" && oracle["candidate_execution"] == false &&
+        cases.size() >= 8 && cases.size() <= 16,"Missing bounded independent frame cases");
+  std::set<std::string> names, outcomes;
+  for (const auto &row : cases) {
+    const auto hex = row["frame_hex"].asString();
+    check(names.insert(row["name"].asString()).second && hex.size() % 2 == 0 &&
+          hex.size() / 2 <= spec["scope"]["max_bytes"].asUInt() &&
+          hex.find_first_not_of("0123456789abcdef") == hex.npos,"Invalid frame reference bytes");
+    for (const auto *field : {"declared_size","compressed_extent"}) {
+      const auto &result = row[field];
+      const auto status = result["status"].asString();
+      check((status == "known" && result.size() == 2 && result["bytes"].isUInt64()) ||
+            ((status == "unknown" || status == "invalid") && result.size() == 1),
+            "Frame metadata oracle conflates byte values with status");
+      outcomes.insert(status);
+    }
+  }
+  check(outcomes == std::set<std::string>{"known","unknown","invalid"},"Frame oracle lost a status distinction");
+  return object({{"schema","unllm.frame-metadata-preflight/1"},{"proposal_sha256",proposal_pin},{"baseline",spec["baseline"]},
+      {"cited_declarations",witnesses},{"scope",spec["scope"]},{"limits",limits},{"source",source},{"runtime",runtime},
+      {"dependency_pins",object({{"libc.so.6",digest("/usr/lib/libc.so.6")},
+          {"loader",digest("/usr/lib/ld-linux-x86-64.so.2")}})},{"oracle",inputs["oracle"]},{"cases",cases.size()},
+      {"can_launch",false},{"first_blocker","Frame metadata needs a native tagged-result qualification worker and an exact execution grant"},
+      {"candidate_attempts",0},{"reserved",false},{"staged",0},{"production_activation",false}});
+}
 } // namespace
 
 J sqlite_lifecycle_reference(const J &fixture) {
@@ -273,6 +382,8 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   const auto spec = pinned_input(proposal,proposal_pin);
   if (spec["schema"] == digest_proposal_schema)
     return preflight_digest_qualification(parent,pin,proposal,proposal_pin);
+  if (spec["schema"] == frame_metadata_proposal_schema)
+    return frame_metadata_preflight(parent,pin,spec,proposal_pin);
   if (spec["profile"] == sqlite_projection_profile)
     return preflight_sqlite_projection(parent,pin,proposal,proposal_pin);
   const bool measured = spec["novelty_policy"] == sqlite_behavior_policy;
