@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "family_batch.hpp"
+#include "gap_batch.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -8,7 +9,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--preflight] | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
                  "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION [--sqlite-lifecycle-control DIRECTION] | "
                  "prepare-sqlite-proposal PACKAGE SHA256 PRIOR SHA256 REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
@@ -69,6 +70,7 @@ int main(int argc, char **argv) try {
   std::string gap_pin, discovery_module, family_pin;
   bool family_controls = false;
   bool family_preflight = false;
+  bool gap_preflight = false;
   if (cmd == "backfill" && argc >= offset + 2 &&
       std::string(argv[offset]) == "--profile") {
     profile = argv[offset + 1];
@@ -78,6 +80,11 @@ int main(int argc, char **argv) try {
     gap_batch = fs::canonical(argv[offset + 1]);
     gap_pin = argv[offset + 2];
     offset += 3;
+    if (argc > offset && std::string_view(argv[offset]) == "--preflight") {
+      gap_preflight = true;
+      ++offset;
+      check(argc == offset,"Relational gap preflight accepts no discovery override or worker steps");
+    }
   }
   if (cmd == "unattended" && gap_batch.empty() && argc >= offset + 2 &&
       std::string_view(argv[offset]) == "--producer-root") {
@@ -135,6 +142,13 @@ int main(int argc, char **argv) try {
       std::cout << work.string() << std::endl;
     } else {
       const auto registry = load(v5_root() / "sources.json");
+      if (gap_preflight) {
+        check(package == fs::canonical(argv[4]) && std::string_view(argv[3]) == argv[5],
+              "Relational gap preflight requires a single comparison carrier");
+        verify(package,argv[3]);
+        std::cout << dump(preflight_relational_gap_batch(registry,gap_batch,gap_pin));
+        return 0;
+      }
       const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
           : plan_unattended(registry, package, argv[3], fs::canonical(argv[4]), argv[5],
                             gap_batch, gap_pin, producer_root, discovery_module);

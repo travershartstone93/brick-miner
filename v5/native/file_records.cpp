@@ -105,23 +105,6 @@ void retain_adapter(const Path &stage, const Path &bundle, const Path &origin,
                 stage / "original" / binding["header"].asString());
 }
 
-J file_argument_scope(const J &arguments, const J &parameters) {
-  check(arguments.isArray() && parameters.isObject() &&
-            arguments.size() == parameters.size(),
-        "file selector tuple differs from binding arity");
-  auto predicates = array();
-  for (Json::ArrayIndex i = 0; i < arguments.size(); ++i) {
-    const auto parameter = arguments[i].asString();
-    check(parameters[parameter].isString(),
-          "file selector argument is missing or non-text: " + parameter);
-    predicates.append(object({{"id", "exact_text"}, {"parameter", parameter},
-                               {"argument_index", static_cast<int>(i) + 1},
-                               {"argument_type", "const std::string&"},
-                               {"value", parameters[parameter]}}));
-  }
-  return predicates;
-}
-
 namespace {
 void verify_archive_materials(const Path &stage, const Path &bundle,
                               const Path &base, const J &src,

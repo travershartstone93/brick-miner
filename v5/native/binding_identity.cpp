@@ -11,6 +11,24 @@ Path binding_header(const Path &bundle, const std::string &name) {
     return project_file(bundle, "providers/" + name);
   return project_file(bundle, "headers/" + name);
 }
+
+J file_argument_scope(const J &arguments, const J &parameters) {
+  check(arguments.isArray() && parameters.isObject() &&
+            arguments.size() == parameters.size(),
+        "file selector tuple differs from binding arity");
+  auto predicates = array();
+  for (Json::ArrayIndex i = 0; i < arguments.size(); ++i) {
+    const auto parameter = arguments[i].asString();
+    check(parameters[parameter].isString(),
+          "file selector argument is missing or non-text: " + parameter);
+    predicates.append(object({{"id", "exact_text"}, {"parameter", parameter},
+                               {"argument_index", static_cast<int>(i) + 1},
+                               {"argument_type", "const std::string&"},
+                               {"value", parameters[parameter]}}));
+  }
+  return predicates;
+}
+
 namespace {
 // The component locates shared implementation bytes. Each row names one
 // binding.

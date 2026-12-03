@@ -455,6 +455,117 @@ J checked_relational_review(const Path &file, const J &gap, const J &task, const
   return receipt;
 }
 
+J projection_predecessor(const J &registry, const J &edge, const J &origins) {
+  check(edge["qualified_matches"].empty() && edge["compatibility_matches"].size() == 1 &&
+            edge["compatibility_matches"][0u]["qualified"] == false,
+        "Relational projection preflight needs one checked compatibility lead");
+  const auto &lead = edge["compatibility_matches"][0u];
+  const auto &row = lead["binding"];
+  J job, source;
+  for (const auto &item : registry["jobs"])
+    if (item["target"] == row["id"] && item["callable"] == row["call"] && item["parameter"].isObject()) {
+      check(job.isNull(),"Ambiguous registered projection profile");
+      job = item;
+    }
+  check(!job.isNull(),"No registered projection qualification profile");
+  for (const auto &item : registry["sources"])
+    if (item["id"] == job["source"]) {
+      check(source.isNull(),"Ambiguous registered projection source");
+      source = item;
+    }
+  check(!source.isNull() && source["method"] == "signed-local-package" &&
+            source["approval"] == "local-pilot","No registered local projection archive and profile");
+  J stage_ref;
+  // Ranked jobs already cite their predecessors. Reuse that sealed scope
+  // instead of looking for newly discovered callables in the package.
+  for (const auto &item : registry["jobs"])
+    for (const auto &ref : item["previous_scopes"])
+      if (ref["schema"] == "unllm.scoped-file-evidence/1" && ref["selector"]["parameters"] == job["parameter"]) {
+        check(stage_ref.isNull() || stage_ref == ref,"Conflicting registered projection predecessor");
+        stage_ref = ref;
+      }
+  check(!stage_ref.isNull(),"Missing sealed exact-selector projection evidence");
+  const auto stage_manifest = project_file(runs,stage_ref["manifest"].asString());
+  const auto stage = stage_manifest.parent_path();
+  const auto manifest = local_json(stage_manifest);
+  auto actual = tree_hashes(stage);
+  actual.removeMember("manifest.json");
+  const auto &files = manifest["files"];
+  check(manifest["schema"] == stage_ref["schema"] &&
+            stage_ref["sha256"] == digest(stage_manifest) && files == actual,
+        "Retained projection manifest or members differ");
+  const auto domain = load(stage / "domain.json"), provenance = load(stage / "source.json"),
+             contract = load(stage / "contract.json"), integration = load(stage / "integration.json"),
+             standalone = load(stage / "standalone.json"), spec = load(stage / "spec.json");
+  const auto &iface = contract["interface"], &record = contract["source"];
+  const auto binding_key = object({{"component_id",row["brick"]},{"binding_id",row["id"]},
+      {"from",edge["from"]},{"to",edge["to"]}});
+  const auto logical = compact_hash(binding_key);
+  check(provenance["binding"] == row && provenance["source_id"] == source["id"] &&
+            record["id"] == source["id"] && record["archive_sha256"] == source["sha256"] &&
+            record["implementation_sha256"] == provenance["kernel_sha256"] &&
+            provenance["arch_signature_sha256"] == source["signature_sha256"] &&
+            provenance["arch_signer"] == source["signer"] &&
+            record["source_registry_sha256"] == files["sources.json"] &&
+            iface["callable"] == row["call"] && iface["parameters"] == job["parameter"] &&
+            iface["structural_input"] == edge["from"] && iface["structural_output"] == edge["to"] &&
+            contract["qualification"]["level"] == "ordinary-emission-tested" &&
+            manifest["binding_id"] == logical && domain["logical_id"] == logical && domain["binding_key"] == binding_key &&
+            domain["raw_binding_sha256"] == lead["binding_sha256"] && domain["contract_sha256"] == files["contract.json"] &&
+            domain["quantifier"] == "arguments" && domain["all_of"] == file_argument_scope(row["args"],job["parameter"]) &&
+            spec["parameters"] == job["parameter"],
+        "Retained projection qualification differs from the exact compatibility binding");
+  const auto archive = project_file(runs,Path(source["archive"].asString()).lexically_relative(runs).generic_string());
+  check(source["sha256"] == digest(archive) && source["signature_sha256"] == digest(archive.string() + ".sig"),
+        "Registered projection archive or signature differs");
+  const auto abi_header = "original/" + row["header"].asString();
+  check(domain["header_sha256"] == files[abi_header] &&
+            bytes(stage / "original/provider_types.hpp").find("using Fields = std::vector<std::string>;") != std::string::npos,
+        "Retained projection no longer has the observed text-only row ABI");
+  for (const auto &origin : origins) {
+    const auto manifest_file = reference_path(experiment_root(),origin["producer_evidence"]["origin"]["manifest"]);
+    const auto catalog = local_json(manifest_file);
+    const auto package = manifest_file.parent_path();
+    const auto effective_header = binding_header(package / "bundle",row["header"].asString());
+    check(digest(effective_header) == domain["header_sha256"].asString() &&
+              digest(catalog_member(package,catalog,"bundle/providers/provider_types.hpp")) ==
+                  files["original/provider_types.hpp"].asString() &&
+              origin["compatibility_matches"] == edge["compatibility_matches"],
+          "Origin does not retain the exact observed projection implementation");
+    for (const auto &runtime : provenance["runtime_files"]) {
+      const auto member = "bundle/runtime/duckdb/lib/" + runtime["path"].asString();
+      check(catalog["files"][member] == runtime["sha256"],"Origin projection runtime differs: " + member);
+      catalog_member(package,catalog,member);
+    }
+  }
+  J rejected_null, ordered;
+  for (const auto &test : standalone["cases"]) {
+    if (test["name"] == "late-null")
+      rejected_null = test["observation"];
+    if (test["name"] == "ordered")
+      ordered = test["observation"];
+  }
+  const auto &rows = ordered["rows"];
+  check(spec["inputs"]["late-null"]["sql"].asString().find("NULL") != std::string::npos &&
+            rejected_null["exception"] == "invalid_argument" && rejected_null["phase"] == "visit" &&
+            rejected_null["rows"].size() == 1 && rows.isArray() && !rows.empty() &&
+            rows[0u]["fields"][4u].isString() && ordered["same_instance_repeat"] == true &&
+            integration["staged"]["execution"].size() == 2u * standalone["cases"].size() &&
+            integration["removed"]["gaps"]["r"].asString().find(row["id"].asString()) != std::string::npos,
+        "Missing archived projection observations for the ABI and NULL mismatch");
+  return object({{"source_id",source["id"]},{"release",source["release"]},{"source_family",source["family"]},
+      {"method",source["method"]},{"archive",source["archive"]},{"archive_sha256",source["sha256"]},
+      {"signature_sha256",source["signature_sha256"]},{"signer",source["signer"]},{"rights",source["rights"]},
+      {"manifest",stage_ref},{"binding",lead},{"logical_id",logical},{"selector",job["parameter"]},
+      {"contract_sha256",files["contract.json"]},{"domain_sha256",files["domain.json"]},
+      {"adapter_sha256",files["original/adapter.cpp"]},{"provider_abi_sha256",files["original/provider_types.hpp"]},
+      {"notices",object({{"sqlite",files["notices/sqlite-license.txt"]},{"abi",files["notices/provider-abi-MIT"]}})},
+      {"runtime",provenance["runtime_files"]},{"scope",contract["qualification"]["scope"]},
+      {"archived_evidence",object({{"standalone_sha256",files["standalone.json"]},{"ordinary_sha256",files["integration.json"]},
+          {"standalone_cases",standalone["cases"].size()},{"ordinary_cases_per_arm",integration["staged"]["execution"].size()},
+          {"late_selected_null",rejected_null},{"retained_numeric_representation","text"},
+          {"semantic_output",iface["semantic_output"]},{"state_protocol",contract["claims"]["state_protocol"]}})}});
+}
 Export verified_export(const J &registry, const J &entry, bool pickup, bool recorded_v1_provenance) {
   check(entry.isObject() && entry.size() == 4 &&
             entry["origin"].isObject() && entry["origin"].size() == 2,
@@ -1101,6 +1212,63 @@ J review_relational_file_gap(const Path &file, const std::string &pin, const Pat
   check(entry["origin"]["manifest"] == file_reference(origin / "manifest.json",gap["catalog_sha256"]),
         "Relational standalone review requires the exact origin catalog");
   return checked_relational_review(file,gap,task,entry);
+}
+
+J preflight_relational_gap_batch(const J &registry, const Path &batch, const std::string &pin) {
+  const auto reference = file_reference(batch,pin);
+  const auto verified = checked_batch(registry,reference,false,{},SourceSelection::registered_sources,false);
+  auto projections = object(), deferred = object();
+  for (const auto &entry : verified.summary["exports"]) {
+    const auto &receipt = entry["acquisition_receipt"];
+    check(receipt["disposition"] == "pending_catalog_review" && receipt["mining_authorized"] == false,
+          "Relational gap preflight accepts only verified pending relational exports");
+    const auto &scope = receipt["review_scope"];
+    const auto &edge = receipt["reviewed_edge"];
+    const auto id = receipt["gap_id"].asString();
+    const auto origin = object({{"catalog_sha256",receipt["catalog_sha256"]},
+        {"gap_sha256",receipt["gap_sha256"]},{"lookup_task_sha256",receipt["lookup_task_sha256"]},
+        {"acquisition_receipt_sha256",sha(dump(receipt))},{"producer_evidence",receipt["producer_evidence"]},
+        {"catalog_projection_sha256",edge["catalog_projection_sha256"]},
+        {"qualification_records_sha256",edge["qualification_records_sha256"]},
+        {"compatibility_matches",edge["compatibility_matches"]}});
+    const bool projection = scope == "read_only_relation_projection";
+    check(projection || scope == "existing_database_transaction","Unsupported relational acquisition scope");
+    auto &demand = projection ? projections[id] : deferred[id];
+    const auto required = projection ? object({{"from",edge["from"]},{"to",edge["to"]},
+        {"access",edge["access"]},{"source",edge["source"]}}) :
+        object({{"from",edge["from"]},{"to",edge["to"]},{"state_input",edge["state_input"]},{"contract",edge["contract"]}});
+    if (demand.isNull())
+      demand = object({{"gap_id",id},{"scope",scope},{"required_edge",required},
+          {"confirmed_admission",receipt["confirmed_admission"]},{"origins",array()}});
+    check(demand["required_edge"] == required && demand["confirmed_admission"] == receipt["confirmed_admission"],
+          "Relational origins disagree on one demand");
+    demand["origins"].append(origin);
+    if (projection)
+      demand["checked_edge"] = edge;
+    else
+      demand["disposition"] = "deferred_distinct_transaction";
+  }
+  check(projections.size() == 1,"Relational gap preflight requires one read-only projection demand");
+  auto demand = *projections.begin();
+  demand["retained_lead"] = projection_predecessor(registry,demand["checked_edge"],demand["origins"]);
+  demand.removeMember("checked_edge");
+  demand["acquisition_route"] = "adapt_retained_provider";
+  demand["first_blocker"] = object({{"id","typed_row_abi_unavailable"},
+      {"retained_abi","brick_data::Rows with std::vector<std::string> fields"},
+      {"required","A Main-consumable row contract and ABI that preserves integer values and represents SQL NULL separately from text."},
+      {"measured_limits","The legacy reader converted numeric columns to strings and refused a selected NULL after one valid row."}});
+  demand["reference_needed"] = object({{"type","independent typed-row fixture oracle"},
+      {"checks",array({"Read-only SQLite file and unchanged input inventory.",
+          "Positive signed integer cells retain integer precision and their associated nullable text within each row.",
+          "Selected NULL, empty text and nonempty text remain distinct.",
+          "Identical tuples retain multiplicity, with no ordering requirement added to the admitted projection.",
+          "Run standalone and ordinary reader checks on the same sealed cases, with exact edge removal."})},
+      {"current_evidence","Archived exact scans selector observes text rows and does not qualify this typed projection."}});
+  return object({{"schema","brick-miner.relational-gap-preflight/1"},{"input",reference},
+      {"status","blocked_on_typed_row_abi"},{"demand",demand},{"deferred",deferred},
+      {"proposal_ready",false},{"proposal_sha256",J()},{"candidate_cap",0},{"eligible_profiles",0},
+      {"source_screenings",0},{"scheduled_jobs",array()},{"reserved",false},{"candidate_attempts",0},
+      {"mining_authorized",false},{"staged",false},{"activated",false}});
 }
 
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,

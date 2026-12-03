@@ -4,6 +4,8 @@
 namespace v5 {
 miner::J review_relational_file_gap(const miner::Path &gap_file, const std::string &pin,
                                     const miner::Path &origin);
+miner::J preflight_relational_gap_batch(const miner::J &registry, const miner::Path &batch,
+                                        const std::string &pin);
 miner::J plan_gap_nominations(const miner::J &registry, const miner::Path &batch,
                               const std::string &pin, const std::string &discovery_module);
 miner::J plan_producer_gap_nominations(const miner::J &registry, const miner::Path &root,
