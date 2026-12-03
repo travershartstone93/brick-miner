@@ -8,4 +8,6 @@ miner::J plan_discovery_families(const miner::J &registry, const std::string &ca
 void verify_pending_families(const miner::J &registry, const miner::J &nomination);
 miner::J prepare_exploratory_digest_references(const miner::J &registry, const miner::J &exploration,
                                                const miner::J &frozen = {});
+miner::J prepare_documented_digest_batch(const miner::J &registry, const miner::J &exploration,
+                                         const miner::J &frozen = {});
 }

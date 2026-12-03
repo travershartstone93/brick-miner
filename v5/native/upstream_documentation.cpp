@@ -433,4 +433,41 @@ J documented_digest_shape(const J &decl, const J &manual, const std::string &hea
   }
   return {};
 }
+
+J documented_digest_variant(const J &decl, const J &manual) {
+  if (!one_shot_digest_shape(decl) || manual["state"] != "documented_for_review" ||
+      manual["symbol"] != decl["symbol"] || manual["declaration_sha256"] != compact_hash(decl))
+    return {};
+  const auto evidence = [&](const std::string &category, const std::string &property) {
+    J match;
+    for (const auto &row : manual["claims"][category]) {
+      if (row["property"] != property)
+        continue;
+      if (!match.isNull())
+        return J();
+      match = row;
+    }
+    return match;
+  };
+  const auto span = evidence("buffer","one_shot_input_and_output");
+  const auto width = evidence("buffer","minimum_output_capacity_bytes");
+  const auto returned = evidence("return","digest_pointer");
+  const auto null_output = evidence("interaction","null_output_thread_safety");
+  if (span["passages"].size() != 2 || width["passages"].size() != 1 ||
+      width["header_evidence"]["member_sha256"] != decl["member_sha256"] ||
+      returned["passages"].size() != 1 || null_output["passages"].size() != 1 ||
+      !width["value"].isUInt() || width["value"].asUInt() == 0 || width["value"].asUInt() > 128)
+    return {};
+  // The manual binds the named variant to the shared memory-span protocol.
+  // The variant's own macro supplies its width. Never infer another member's algorithm.
+  auto references = object();
+  for (const auto &claim : {span,width,returned,null_output})
+    for (const auto &ref : claim["passages"])
+      references[ref.asString()] = manual["passages"][ref.asString()];
+  return object({{"documented_algorithm",decl["symbol"]},{"digest_octets",width["value"]},
+      {"page",manual["page"]},{"aliases",manual["aliases"]},{"passages",references},
+      {"header_width",width["header_evidence"]},{"buffer_scope","caller_owned_nonnull_output"},
+      {"input_scope","contiguous_readable_byte_span"},{"returned_pointer","digest_pointer"},
+      {"null_output","excluded_thread_unsafe"}});
+}
 } // namespace v5

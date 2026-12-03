@@ -803,6 +803,8 @@ J plan_unattended(const J &registry, const Path &package, const std::string &pin
     nomination["family_preparation"] = prepare_registered_utc_family(registry,nomination["exploratory"],catalog_pin);
   if (cohort.isObject() && registry.isMember("exploratory_digest_preparation"))
     nomination["digest_reference_preparation"] = prepare_exploratory_digest_references(registry,nomination["exploratory"]);
+  if (cohort["number"].asUInt() == 1 && registry.isMember("exploratory_digest_preparation"))
+    nomination["documented_digest_batch"] = prepare_documented_digest_batch(registry,nomination["exploratory"]);
   return chosen;
 }
 

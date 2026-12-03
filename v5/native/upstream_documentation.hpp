@@ -10,4 +10,5 @@ miner::J packaged_callable_documentation(const miner::Path &archive,
 bool one_shot_digest_shape(const miner::J &decl);
 miner::J documented_digest_shape(const miner::J &decl, const miner::J &manual,
                                 const std::string &header);
+miner::J documented_digest_variant(const miner::J &decl, const miner::J &manual);
 }

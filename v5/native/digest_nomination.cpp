@@ -426,10 +426,12 @@ J assess_digest_family(const J &source, const J &family, const J &algorithms,
   return row;
 }
 
-J reference_vectors(const J &oracle, const J &frozen) {
+J reference_vectors(const J &oracle, const J &frozen, bool wide = false) {
   static const std::regex hex("[0-9a-f]+");
-  constexpr unsigned lengths[] = {0,1,7,63,64,65};
-  check(frozen.isNull() || (frozen.isArray() && frozen.size() == std::size(lengths)),
+  std::vector<unsigned> lengths{0,1,7,63,64,65};
+  if (wide)
+    lengths.insert(lengths.end(),{127,128,129,4096});
+  check(frozen.isNull() || (frozen.isArray() && frozen.size() == lengths.size()),
         "Frozen Nettle case count changed");
   auto vectors = array();
   for (const auto length : lengths) {
@@ -512,6 +514,97 @@ J prepare_exploratory_digest_references(const J &registry, const J &exploration,
       {"families",families},{"plans",plans},{"counts",counts},{"allocated_plans",plans.size()},
       {"candidate_executions",0},{"qualification_authorized",false},{"staging_authorized",false}});
   check(frozen.isNull() || dump(result) == dump(frozen), "Frozen digest triage differs from signed evidence or policy");
+  return result;
+}
+
+J prepare_documented_digest_batch(const J &registry, const J &exploration, const J &frozen) {
+  constexpr auto schema = "unllm.documented-digest-batch/1";
+  const auto &cohort = exploration["cohort"], &ref = registry["exploratory_digest_preparation"]["reference_inventory"];
+  const auto inventory = reference_inventory(ref);
+  const auto &algorithms = inventory["algorithms"];
+  const auto &snapshots = cohort["source_checkpoints"];
+  check(cohort["number"].asUInt() == 1 && snapshots.isArray() && snapshots.size() == exploration["sources"].size() &&
+        (frozen.isNull() || frozen["schema"] == schema),"Invalid documented digest starting cohort");
+  auto sources = array(), plans = array();
+  unsigned total = 0, shape_matches = 0;
+  bool checked_reference = false;
+  for (Json::ArrayIndex i = 0; i < snapshots.size(); ++i) {
+    const auto &saved = snapshots[i];
+    const auto checkpoint = parse(pinned(project_file(runs,saved["path"].asString()),saved["sha256"]));
+    const auto &packet = checkpoint["packet"], &source = packet["source"], &calls = packet["scanned_callables"];
+    const auto &sampled = exploration["sources"][i];
+    check(checkpoint["scope_sha256"] == cohort["scope_sha256"] && checkpoint["packet_sha256"] == sha(dump(packet,false)) &&
+          sampled["module"] == packet["module"] && sampled["source"] == source &&
+          sampled["coverage"] == packet["coverage"] && calls.isArray(),"Digest batch crossed its signed declaration scan");
+    total += calls.size();
+    auto selected = array();
+    std::set<std::string> identities, duplicates;
+    for (const auto &row : sampled["duplicates"])
+      duplicates.insert(row["declaration"]["symbol"].asString() + "\n" + row["declaration"]["signature"].asString());
+    unsigned repeated = 0;
+    for (const auto &call : calls) {
+      if (!one_shot_digest_shape(call))
+        continue;
+      const auto identity = call["symbol"].asString() + "\n" + call["signature"].asString();
+      if (!identities.insert(identity).second)
+        continue;
+      if (duplicates.contains(identity)) {
+        ++repeated;
+        continue;
+      }
+      if (selected.size() < 20)
+        selected.append(call);
+    }
+    shape_matches += identities.size();
+    const auto sites = declaration_sites(packet,selected);
+    const auto docs = sites.empty() ? J() : packaged_callable_documentation(source["package"]["path"].asString(),
+        source["package"]["sha256"],sites);
+    auto rows = array();
+    for (Json::ArrayIndex j = 0; j < sites.size(); ++j) {
+      const auto &call = sites[j];
+      const auto claim = documented_digest_variant(call,docs["callables"][j]);
+      auto disposition = std::string("missing_variant_specific_buffer_or_return_evidence");
+      if (!claim.isNull()) {
+        const auto id = normalize(claim["documented_algorithm"].asString());
+        const auto &oracle = algorithms[id];
+        const auto width = claim["digest_octets"].asUInt();
+        if (width < 28)
+          disposition = "outside_modern_digest_width_scope";
+        else if (oracle.isNull() || oracle["digest_octets"].asUInt() != width)
+          disposition = "no_exact_independent_oracle";
+        else if (plans.size() == 4)
+          disposition = "deferred_plan_budget";
+        else {
+          const auto &cached = frozen["plans"][plans.size()];
+          if (!frozen.isNull())
+            check(cached["algorithm"] == id && cached["declaration_sha256"] == compact_hash(call),
+                  "Frozen digest family substituted its algorithm or declaration");
+          else if (!checked_reference) {
+            check(dump(oracle_catalog()) == dump(algorithms),"Independent digest reference inventory changed");
+            checked_reference = true;
+          }
+          plans.append(object({{"source",source},{"algorithm",id},{"oracle",oracle},
+              {"declaration",call},{"declaration_sha256",compact_hash(call)},{"documented_variant",claim},
+              {"case_rule","deterministic raw byte spans/2"},{"cases",reference_vectors(oracle,cached["cases"],true)},
+              {"candidate_execution_authorized",false}}));
+          disposition = "independent_reference_prepared_awaiting_source_grant";
+        }
+      }
+      rows.append(object({{"declaration",call},{"manual_sha256",compact_hash(docs["callables"][j])},
+                          {"claim",claim},{"disposition",disposition}}));
+    }
+    sources.append(object({{"module",packet["module"]},{"source",source},{"scan",saved},
+        {"declaration_sites",calls.size()},{"shape_matches",Json::UInt64(identities.size())},
+        {"known_exact_duplicates",repeated},{"documented_scope_limit",20},
+        {"deferred_before_documentation",Json::UInt64(identities.size() - repeated - selected.size())},
+        {"candidates",rows}}));
+  }
+  auto result = object({{"schema",schema},{"comparison",exploration["comparison"]},
+      {"reference_inventory",ref},{"reference_tools",inventory["tool_sha256"]},{"sources",sources},{"plans",plans},
+      {"screened_declaration_sites",total},{"signature_matches",shape_matches},{"reference_plans",plans.size()},
+      {"whole_file_composition","Still requires independent file reads, hexadecimal conversion and failure evidence."},
+      {"candidate_attempts",0},{"qualified",0},{"staged",0},{"new_distinct_capabilities",0}});
+  check(frozen.isNull() || dump(frozen) == dump(result),"Frozen documented digest batch differs from its evidence");
   return result;
 }
 

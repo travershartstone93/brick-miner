@@ -267,6 +267,8 @@ void verify_discovery(const J &registry, const J &batch) {
       prepare_registered_utc_family(registry,discovery,pin,nomination["family_preparation"]);
     if (nomination.isMember("digest_reference_preparation"))
       prepare_exploratory_digest_references(registry,discovery,nomination["digest_reference_preparation"]);
+    if (nomination.isMember("documented_digest_batch"))
+      prepare_documented_digest_batch(registry,discovery,nomination["documented_digest_batch"]);
   }
 }
 
