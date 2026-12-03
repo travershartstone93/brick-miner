@@ -5,6 +5,7 @@
 #include "reviewed_batch.hpp"
 #include "regular_release.hpp"
 #include "frame_ordinary.hpp"
+#include "bulk_qualification.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -21,6 +22,7 @@ int main(int argc, char **argv) try {
                  "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES | "
                  "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
+                 "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
                  "publish-regular-release DECISION SHA256\n";
     return 0;
   }
@@ -36,6 +38,20 @@ int main(int argc, char **argv) try {
   if (cmd == "verify") {
     check(argc == 4, "expected package and manifest digest");
     std::cout << dump(verify(fs::canonical(argv[2]), argv[3]));
+    return 0;
+  }
+  if (cmd == "qualify-bulk") {
+    check(argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--preflight"),
+          "Expected approved bulk batch and terminal discovery database pins");
+    const auto approval = fs::canonical(argv[2]), inventory = fs::canonical(argv[4]);
+    if (argc == 7) {
+      std::cout << dump(bulk_preflight(approval,argv[3],inventory,argv[5]));
+      return 0;
+    }
+    const auto work = reserve_bulk_qualification(approval,argv[3],inventory,argv[5]);
+    std::cout << work.string() << std::endl;
+    advance(work,std::numeric_limits<unsigned>::max());
+    std::cout << dump(finish_bulk_qualification(work));
     return 0;
   }
   if (cmd == "qualify-record-digests") {
@@ -205,6 +221,11 @@ int main(int argc, char **argv) try {
     work = fs::canonical(argv[2]);
   prepare_exploratory_queue(work);
   advance(work, steps);
+  if (fs::is_regular_file(work / "batch.json") &&
+      load(work / "batch.json").get("dispatch_schema","") == bulk_dispatch) {
+    std::cout << dump(finish_bulk_qualification(work));
+    return 0;
+  }
   auto state = queue_status(work);
   if (state.isMember("manifest_sha256"))
     std::cout << (work / "stage/package").string() << " "

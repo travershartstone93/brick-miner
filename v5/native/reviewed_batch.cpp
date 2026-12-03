@@ -6,6 +6,8 @@
 #include "database.hpp"
 #include "digest_qualification.hpp"
 #include "frame_ordinary.hpp"
+#include "bulk_qualification.hpp"
+#include "upstream_documentation.hpp"
 #include "sqlite_projection.hpp"
 #include "regular_release.hpp"
 #include "migration_reports.hpp"
@@ -78,7 +80,7 @@ struct Batch {
   Files conditional_overlay;
   J composition, guarded_receipt;
   J current_import, verified_parent_return;
-  J cumulative_import, frame_import;
+  J cumulative_import, frame_import, bulk_import;
 };
 constexpr auto cumulative_record = "evidence/cumulative-digest-import/decision.json";
 
@@ -627,6 +629,9 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
         {"request_sha256",batch.selection_pin},{"record",current_import_record}});
+  } else if (!batch.bulk_import.isNull()) {
+    views[bulk_view] = object({{"version","unllm.bulk-qualification-catalog/1"},{"record",bulk_record},
+        {"parent_sha256",batch.approval["parent_sha256"]},{"batch_sha256",batch.selection_pin}});
   } else if (!batch.frame_import.isNull()) {
     views[frame_view] = object({{"version",frame_profile},{"record",frame_record},
         {"parent_sha256",batch.approval["parent_sha256"]},{"decision_sha256",batch.selection_pin}});
@@ -792,7 +797,7 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     // each sibling, including the numeric-specific role and unit witnesses.
     // Preserve those rows verbatim and validate the newly observed ports here.
     check_semantic_ports(package,selected,array({contract}),load(package / definitions)["providers"]);
-  } else if (!batch.cumulative_import.isNull() || !batch.frame_import.isNull()) {
+  } else if (!batch.cumulative_import.isNull() || !batch.frame_import.isNull() || !batch.bulk_import.isNull()) {
     const auto identities = batch.selection["members"];
     auto ports = array(), contracts = array();
     for (const auto &row : load(package / "contracts.json"))
@@ -2423,6 +2428,244 @@ J verify_frame_ordinary_catalog(const Path &package, const J &manifest) {
       qualified_category_interface(),category_discovery_interface());
   const auto pin = digest(package / "manifest.json");
   preserved_frame_interfaces(parent,package,manifest,baseline,pin);
+  return ids;
+}
+namespace {
+J bulk_source_row(const J &source) {
+  return object({{"id",source["package"]},{"revision",source["version"]},{"sha256",source["archive"]["sha256"]},
+      {"signer",source["signer"]},{"license",source["licenses"]},{"scope","isolated signed corpus batch"}});
+}
+
+J bulk_contract(const J &candidate,const J &identity,const J &record,const J &direct,
+                const Path &proof,const std::string &file) {
+  auto claims=object();
+  const auto claim = [&](const char *name,const char *status,const J &description,const J &evidence) {
+    claims[name]=object({{"status",status},{"detail",description},{"evidence",evidence}});
+  };
+  for (const auto *field : {"formal_predicates","mathematical_properties","invariants","state_protocol",
+                            "concurrency","thread_affinity","specification_question"})
+    claim(field,"unknown","No separately established claim in the bounded profile.",array());
+  const bool unicode=candidate["profile"]["id"] == "unicode-binary";
+  const auto category=unicode ? "text_processing" : "files_storage";
+  const auto &source=candidate["source"];
+  claim("preconditions","declared",unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
+        "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
+  claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
+  claim("refinements","observed",unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
+        "Returns the independently calculated unsigned 32-bit checksum as JSON integer.",array({"standalone.json","integration.json"}));
+  claim("effects","observed","Out-of-scope inputs preserved the existing output in observed refusal controls.",array({"integration.json"}));
+  claim("ownership","declared","Each invocation owns transient input storage and publishes a separate output.",array({"scope.json"}));
+  claim("upstream_usage","declared",candidate["declaration"]["symbol"],array({"scope.json"}));
+  constexpr auto level="ordinary-emission-tested";
+  return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
+      {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
+      {"description",candidate["description"]},{"primary_family",category},
+      {"facets",object({{"technical_hierarchy",array({category})},{"application",array({unicode ? "Unicode classification" : "file checksums"})},
+          {"construction_role",array({"transform"})},{"abstraction",array({unicode ? "Unicode scalar" : "byte file"})},
+          {"implementation_form",array({"generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
+          {"dependencies",array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
+          {"license",source["licenses"]},{"qualification",array({level})}})},
+      {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
+          {"semantic_input",unicode ? "JSON Unicode scalar" : "bounded byte file"},
+          {"semantic_output",unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
+      {"claims",claims},{"source",object({{"id",source["package"]},{"revision",source["version"]},
+          {"archive_sha256",source["archive"]["sha256"]},{"implementation_sha256",identity["header_sha256"]},
+          {"header",file},{"source_registry_sha256",digest(proof / "sources.json")}})},
+      {"fingerprint",object({{"suite_sha256",digest(proof / "spec.json")},{"observations_sha256",direct["behavior_sha256"]},
+                             {"scope","Independent bounded behavior profile and ordinary exact emission"}})},
+      {"property_signature",array({"effects","postconditions","refinements"})},
+      {"qualification",object({{"level",level},{"independent","standalone.json"},{"integration","integration.json"},
+                                {"scope","Local additive stage for the pinned signed runtime"}})}});
+}
+
+void bulk_preserved(const Path &parent,const Path &child,const J &manifest) {
+  const auto old=load(parent / "manifest.json");
+  (void)check_guarded_members(child,manifest,old);
+  const auto handoff=load(parent.parent_path() / "handoff.json");
+  const auto query=load(pinned_return_file(handoff["typed_query"]));
+  const auto prior=lookup_reviewed_typed_reader(parent,digest(parent / "manifest.json"),query);
+  check(prior.size() == 1 && prior == lookup_reviewed_typed_reader(child,digest(child / "manifest.json"),query),
+        "Bulk catalog changed the inherited typed SQLite scope");
+}
+} // namespace
+
+J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
+  const auto destination=work.parent_path() / "reviewed";
+  const Path parent=queue["parent"].asString();
+  const auto parent_pin=queue["parent_sha256"].asString();
+  const auto &selected=summary["selected"];
+  if (fs::exists(destination / "handoff.json")) {
+    const auto old=load(destination / "handoff.json");
+    check(old["summary"] == summary && old["production_activation"] == false,"Bulk terminal report changed on replay");
+    const auto catalog=old["catalog"];
+    (void)verify(catalog["path"].asString(),catalog["sha256"].asString());
+    return old;
+  }
+  if (selected.empty())
+    return object({{"schema","unllm.bulk-qualification-return/1"},{"summary",summary},
+        {"catalog",object({{"path",parent.string()},{"sha256",parent_pin}})},{"net_new_selectable",0},
+        {"disposition","no_eligible_additions"},{"production_activation",false}});
+  (void)verify(parent,parent_pin);
+  Batch batch;
+  batch.baseline=load(parent / "manifest.json");
+  require_views(parent,batch.baseline);
+  batch.exact_document=load(parent / qualified_records);
+  batch.semantic_review=load(parent / reviewed_family_semantics);
+  batch.identities=array();
+  batch.connectors=object();
+  batch.selection["members"]=object();
+  batch.selection_pin=queue["proposal_sha256"].asString();
+  batch.approval=object({{"parent_sha256",parent_pin},{"authority_sha256",queue["release_sha256"]},
+      {"qualification_sha256",digest(work / "queue.sqlite")},{"semantic_evidence_sha256",digest(parent / reviewed_family_semantics)},
+      {"scope","Approved local offline cumulative bulk qualification"}});
+  batch.bulk_import=object({{"schema","unllm.bulk-qualification-catalog/1"},{"batch",queue["proposal_sha256"]},
+      {"parent",object({{"path",parent.string()},{"sha256",parent_pin}})},{"queue",work.string()},
+      {"terminal_sqlite_sha256",digest(work / "queue.sqlite")},{"members",array()},{"production_activation",false}});
+  const auto scratch=fresh_run("v5-bulk-export");
+  auto tasks=array(), provenance=object();
+  Files headers;
+  for (const auto &member : selected) {
+    const auto job=member["job"].asString(), id=member["result"]["candidate"]["operation"].asString();
+    const auto &candidate=member["result"]["candidate"], &profile=candidate["profile"];
+    const auto row=load(work / job / "integration.json")["row"];
+    auto task=object({{"id",id},{"call",row["call"]},{"from",row["from"]},{"to",row["to"]},
+        {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
+    tasks.append(task);
+    provenance[id]=candidate["source"];
+    check(headers.emplace(id,bytes(work / job / "adapter.hpp")).second,"Repeated bulk operation identifier");
+    check(!profile["id"].asString().empty(),"Bulk export lacks a prepared profile");
+  }
+  const auto new_bundle=register_tasks(read_tree(parent / "bundle"),tasks,headers,provenance,scratch);
+  const auto draft=scratch / "draft";
+  write_tree(draft,new_bundle);
+  auto contracts=load(parent / "contracts.json"), ports=load(parent / "semantic-ports.json"), registry=load(parent / qualified_registry);
+  for (const auto &selected : summary["selected"]) {
+    const auto job=selected["job"].asString();
+    const auto &result=selected["result"], &candidate=result["candidate"];
+    const auto id=candidate["operation"].asString(), pkg=candidate["family"].asString();
+    const auto member=work / job;
+    const auto observed=load(member / "integration.json"), direct=load(member / "standalone.json");
+    const auto raw=by_id(load(draft / "providers/contracts.json")["providers"],"id",id);
+    check(observed["row"] == raw && observed["ordinary_complete"] == 1 && observed["exact_removal_complete"] == 0 &&
+          result["behavior_sha256"] == direct["behavior_sha256"] &&
+          observed["header_sha256"] == sha(headers.at(id)) &&
+          digest(member / "checkpoint.json") == selected["checkpoint_sha256"].asString(),
+          "Bulk ordinary result changed before shared export");
+    auto identity=file_binding_identity(raw,draft);
+    const auto header="headers/"+identity["header"].asString();
+    const auto proof=scratch / "proof" / id;
+    const auto source_entry=bulk_source_row(candidate["source"]);
+    const auto prior=by_id(registry["sources"],"id",source_entry["id"]);
+    if (prior.isNull())
+      append_row(registry["sources"],source_entry,"id");
+    else
+      check(prior == source_entry,"Bulk batch crossed an inherited source revision");
+    write(proof / "sources.json",object({{"schema","unllm.source-registry/1"},{"sources",array({source_entry})}}));
+    const auto &source=candidate["source"];
+    std::set<std::string> notices{candidate["declaration"]["member"].asString()};
+    for (const auto &row : source["notice_members"])
+      notices.insert(row.asString());
+    const auto rights=packaged_evidence_members(source["archive"]["path"].asString(),notices);
+    for (const auto &[name,bytes] : rights)
+      save(proof / "upstream" / name,bytes);
+    if (pkg == "libunistring")
+      for (const auto *license : {"LGPL-3.0-or-later","GPL-2.0-or-later"})
+        save(proof / "licenses" / license,bytes(Path("/usr/share/licenses/spdx") / (std::string(license)+".txt")));
+    save(proof / "original" / header,headers.at(id));
+    for (const auto *name : {"standalone.json","integration.json","goal.json"})
+      save(proof / name,bytes(member / name));
+    write(proof / "spec.json",direct["cases"]);
+    write(proof / "environment.json",object({{"runtime",queue["freeze"]["runtime"]},{"worker",queue["freeze"]["environment"]["worker"]},
+        {"profiles",object({{"adapter",queue["freeze"]["adapter"]},{"probe",queue["freeze"]["probe"]}})}}));
+    write(proof / "scope.json",object({{"candidate",candidate},{"authority",queue["release_sha256"]},{"batch",queue["proposal_sha256"]}}));
+    write(proof / "tested-programs.json",object({{"verdict","passed"},{"programs_sha256",object({{"direct",direct["program_sha256"]},
+        {"ordinary",observed["program_sha256"]}})},{"integration_sha256",digest(proof / "integration.json")},
+        {"standalone_sha256",digest(proof / "standalone.json")},{"environment_sha256",digest(proof / "environment.json")},
+        {"spec_sha256",digest(proof / "spec.json")}}));
+    const auto contract=bulk_contract(candidate,identity,raw,direct,proof,header);
+    validate(contract,load(parent / "contract.schema.json"));
+    write(proof / "contract.json",contract);
+    identity["contract_sha256"]=digest(proof / "contract.json");
+    identity["qualification"]="ordinary-emission-tested";
+    const auto entry=seal_exact_archive(proof,batch,identity,object({{"catalog_sha256",parent_pin},{"scope","bulk ordinary qualification"},
+        {"source_stage_sha256",queue["freeze_sha256"]}}));
+    batch.exact_document["records"].append(entry);
+    batch.bulk_import["members"].append(entry);
+    batch.identities.append(identity);
+    batch.selection["members"][id]=identity["contract_sha256"];
+    contracts.append(contract);
+    for (const auto &port : semantic_ports(contract,raw,J()))
+      ports.append(port);
+    batch.overlay["bundle/" + header]=headers.at(id);
+  }
+  for (const auto *path : {"catalog.json","components.json","providers/contracts.json","reviews.json"})
+    batch.overlay["bundle/" + std::string(path)]=new_bundle.at(path);
+  batch.overlay["contracts.json"]=dump(contracts);
+  batch.overlay["semantic-ports.json"]=dump(ports);
+  batch.overlay[qualified_registry]=dump(registry);
+  batch.overlay[qualified_records]=dump(batch.exact_document);
+  batch.overlay[bulk_record]=dump(batch.bulk_import);
+  const auto pending=scratch / "reviewed";
+  fs::create_directory(pending);
+  const auto built=stage_in(parent,batch,pending);
+  const auto manifest=load(built / "manifest.json");
+  const auto pin=digest(built / "manifest.json");
+  bulk_preserved(parent,built,manifest);
+  fs::rename(pending / "receipt.json",pending / "catalog-review.json");
+  const auto published=destination / "package";
+  const auto guard=frame_guard(parent,pending,published,pin,object({{"decision",object({{"sha256",queue["release_sha256"]}})}}));
+  const auto handoff=object({{"schema","unllm.bulk-qualification-return/1"},{"summary",summary},
+      {"catalog",object({{"path",published.string()},{"sha256",pin}})},
+      {"parent",batch.bulk_import["parent"]},{"members",batch.bulk_import["members"]},{"conditional_return",guard},
+      {"net_new_selectable",batch.identities.size()},{"production_activation",false}});
+  write(pending / "handoff.json",handoff);
+  for (const auto *helper : {"qualified-query","tantivy-query","category-query"})
+    fs::remove(pending / helper);
+  fs::remove_all(draft);
+  fs::remove_all(scratch / "proof");
+  run({"sync","-f",pending});
+  fs::rename(pending,destination);
+  run({"sync","-f",destination});
+  return handoff;
+}
+
+J verify_bulk_catalog(const Path &package,const J &manifest) {
+  const auto review=load(project_file(package,bulk_record));
+  const Path work=review["queue"].asString(), parent=review["parent"]["path"].asString();
+  const auto source=load(work / "batch.json");
+  const auto registry=family_launch_registry();
+  const auto &authority=registry["approvals"][review["batch"].asString()];
+  check(authority["kind"] == "scored-corpus-batch" && source["release_sha256"] == authority["decision_sha256"] &&
+        source["proposal_sha256"] == review["batch"] &&
+        digest(work / "queue.sqlite") == review["terminal_sqlite_sha256"].asString() &&
+        review["parent"]["sha256"] == digest(parent / "manifest.json"),"Bulk catalog crossed its parent or spent queue");
+  auto exact=load(parent / qualified_records);
+  auto ids=array();
+  for (const auto &row : load(parent / "contracts.json"))
+    ids.append(row["capability_id"]);
+  for (const auto &row : load(parent / "class-contracts.json"))
+    ids.append(row["provider_id"]);
+  const auto defs=load(package / definitions);
+  for (const auto &entry : review["members"]) {
+    const auto &binding=entry["binding"];
+    const auto id=binding["key"]["binding_id"];
+    const auto file=project_file(package,entry["contract"].asString());
+    auto identity=file_binding_identity(by_id(defs["providers"],"id",id),package / "bundle");
+    identity["contract_sha256"]=digest(file);
+    identity["qualification"]="ordinary-emission-tested";
+    check(identity == binding,"Bulk exact binding differs from its staged proof");
+    verify_binding_records(file.parent_path(),array({binding}));
+    exact["records"].append(entry);
+    ids.append(id);
+  }
+  check(dump(exact) == dump(load(package / qualified_records)),"Bulk catalog changed the inherited qualified binding set");
+  auto rows=array();
+  for (const auto &entry : exact["records"])
+    rows.append(entry["binding"]);
+  verify_exact_binding_table(package / "contracts.sqlite",rows);
+  verify_qualified_categories(package,load(parent / qualified_parent),exact["records"],
+      qualified_category_interface(),category_discovery_interface());
+  bulk_preserved(parent,package,manifest);
   return ids;
 }
 J verify_cumulative_digest_catalog(const Path &package, const J &manifest) {

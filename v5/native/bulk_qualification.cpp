@@ -1,0 +1,485 @@
+#include "bulk_qualification.hpp"
+#include "bundle.hpp"
+#include "database.hpp"
+#include "sqlite_projection.hpp"
+#include "upstream_documentation.hpp"
+#include <QByteArray>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <fstream>
+#include <regex>
+#include <sstream>
+
+namespace v5 {
+namespace {
+constexpr auto adapter = "fixtures/bulk-api-adapter.hpp";
+constexpr auto probe = "fixtures/bulk-reference-probe.cpp";
+constexpr auto compiler = "/usr/bin/g++-15";
+constexpr auto unit = 1024 * 1024;
+
+J file_ref(const Path &file) {
+  return object({{"path",file.string()},{"sha256",digest(file)}});
+}
+
+J approval(const Path &file,const std::string &pin) {
+  const auto registry = family_launch_registry();
+  const auto &grant = registry["approvals"][pin];
+  const auto input = object({{"path",file.string()},{"sha256",pin}});
+  const auto spec = load(pinned_projection_input(input));
+  check(grant["kind"] == "scored-corpus-batch" && spec["schema"] == "unllm.evaluator-bounded-corpus-batch/1",
+        "No exact bulk execution authority");
+  const auto decision = object({{"path",(file.parent_path() / "launch-decision.txt").string()},
+      {"sha256",grant["decision_sha256"]}});
+  const auto review = load(pinned_projection_input(decision));
+  check(review["decision"] == "approved" && review["kind"] == grant["kind"] && review["proposal"] == input &&
+        spec["acceptance"]["production_activation"] == false,"Bulk decision crossed its frozen proposal");
+  const auto &limits = spec["limits"];
+  check(limits["max_attempted_candidates"].isUInt() && limits["max_attempted_candidates"].asUInt() <= 2500 &&
+        limits["wall_seconds"].isUInt() && limits["wall_seconds"].asUInt() <= 43200 &&
+        limits["cpu_seconds_per_process"].isUInt() && limits["cpu_seconds_per_process"].asUInt() <= 30 &&
+        limits["worker_processes_max"].isUInt() && limits["worker_processes_max"].asUInt() <= 2 &&
+        limits["memory_mib_per_worker"].isUInt() && limits["memory_mib_per_worker"].asUInt() <= 1024 &&
+        limits["scratch_mib_total"].isUInt() && limits["scratch_mib_total"].asUInt() <= 8192 &&
+        limits["retain_free_mib"].isUInt() && limits["retain_free_mib"].asUInt() >= 8192 &&
+        limits["max_attempts_per_candidate"] == 1 && limits["network_bytes"] == 0,"Bulk limits crossed the approved envelope");
+  return object({{"decision",decision},{"proposal",input},{"spec",spec}});
+}
+
+J read_catalog(const J &ref) {
+  const Path path = ref["path"].asString();
+  check_corpus(path);
+  const auto manifest = load(path / "manifest.json");
+  check(digest(path / "manifest.json") == ref["sha256"].asString() &&
+        digest(path / "bundle/providers/contracts.json") == manifest["files"]["bundle/providers/contracts.json"].asString(),
+        "Bulk comparison catalog differs from the pinned raw inventory");
+  return load(path / "bundle/providers/contracts.json")["providers"];
+}
+
+std::string identifier(std::string value) {
+  std::replace(value.begin(),value.end(),'-','_');
+  return value;
+}
+
+J profile(const std::string &pkg,const J &row) {
+  const auto name = row["symbol"].asString(), signature = row["signature"].asString();
+  if (row["kind"] != "Function" || row["disposition"] != "pending_eligibility" ||
+      row["language_linkage"] != "C" || !row["external_linkage"].asBool())
+    return {};
+  if (pkg == "libunistring" && name.starts_with("uc_is_property_") &&
+      std::regex_match(signature,std::regex(R"((bool|_Bool) \((ucs4_t|uint32_t|unsigned int)\)( noexcept)?)")))
+    return object({{"id","unicode-binary"},{"meaning",name.substr(15)},{"library","/usr/lib/libunistring.so.5"},
+        {"member","usr/lib/libunistring.so.5.2.1"},{"from","application/json"}});
+  if (pkg == "libdeflate" && std::regex_match(name,std::regex("libdeflate_(crc32|adler32)")) &&
+      std::regex_match(signature,std::regex(R"((uint32_t|unsigned int) \((uint32_t|unsigned int), const void \*, size_t\)( noexcept)?)")))
+    return object({{"id","checksum"},{"meaning",name.substr(11)},{"library","/usr/lib/libdeflate.so.0"},
+        {"member","usr/lib/libdeflate.so.0"},{"from","application/octet-stream"}});
+  return {};
+}
+
+std::string signed_member_sha(const J &archive,const std::string &member) {
+  const Path local = archive["path"].asString();
+  check(local.parent_path() == "/var/cache/pacman/pkg" && digest(local) == archive["sha256"].asString(),
+        "Bulk native dependency archive differs");
+  const auto result = run({"/usr/bin/bash","-c","set -o pipefail; bsdtar -xOf \"$1\" \"$2\" | sha256sum","bulk",
+                          local,member},{.seconds=30,.max_output_bytes=200});
+  return result.substr(0,64);
+}
+
+void pin_signed_declarations(J &candidates) {
+  std::map<std::string,std::map<std::string,std::string>> headers;
+  for (const auto &job : candidates.getMemberNames()) {
+    auto &candidate=candidates[job];
+    const auto &decl=candidate["declaration"], &source=candidate["source"];
+    const auto& archive=source["archive"];
+    const auto package=candidate["family"].asString(), member=decl["member"].asString();
+    auto &package_headers=headers[package];
+    if (!package_headers.contains(member)) {
+      check(member.starts_with("usr/include/") && member.find("..") == member.npos &&
+            digest(archive["path"].asString()) == archive["sha256"].asString(),"Bulk header crossed a signed input");
+      package_headers[member]=packaged_evidence_members(archive["path"].asString(),{member}).at(member);
+    }
+    const auto &text=package_headers.at(member);
+    const auto symbol=decl["symbol"].asString();
+    check(sha(text) == decl["member_sha256"].asString() &&
+          std::regex_match(symbol,std::regex("[A-Za-z_][A-Za-z0-9_]*")), "Bulk signed declaration hash differs");
+    std::istringstream lines(text);
+    std::string line,at;
+    for (unsigned n=1; n<=decl["line"].asUInt() && std::getline(lines,line); ++n)
+      if (n+1 >= decl["line"].asUInt())
+        at+=line+"\n";
+    if (std::getline(lines,line))
+      at+=line;
+    check(at.find(symbol+"(") != at.npos || at.find(symbol+" (") != at.npos,
+          "Bulk scan location does not match the signed callable: " + symbol);
+    if (candidate["profile"]["id"] == "unicode-binary") {
+      const auto shape = "extern[ \\t]+bool[ \\t]+" + symbol + R"([ \t]*\([ \t]*ucs4_t[ \t]+[A-Za-z_0-9]+[ \t]*\))";
+      check(at.find("_UC_ATTRIBUTE_CONST") != at.npos && std::regex_search(at,std::regex(shape)),
+            "Signed unary Unicode declaration lacks its exact const-call ABI");
+    } else {
+      const auto shape = symbol + R"([ \t]*\(uint32_t [a-z]+, const void \*[a-z]+, size_t [a-z]+\))";
+      check(std::regex_search(at,std::regex(shape)),"Signed checksum declaration lacks its exact ABI");
+    }
+    candidate["declaration_excerpt"]=at;
+  }
+}
+
+J native_environment(const J &sources,const J &profiles) {
+  auto runtime = object();
+  for (const auto &pkg : profiles.getMemberNames()) {
+    const auto &profile = profiles[pkg];
+    const auto path = profile["library"].asString();
+    check(digest(path) == signed_member_sha(sources[pkg]["archive"],profile["member"].asString()),
+          "Installed bulk provider differs from its signed member: " + pkg);
+    runtime[pkg] = file_ref(path);
+  }
+  if (profiles.isMember("libunistring")) {
+    for (const auto *name : {"libicuuc.so.78.3","libicudata.so.78.3"}) {
+      const Path path = Path("/usr/lib") / name;
+      check(digest(path) == signed_member_sha(sources["icu"]["archive"],"usr/lib/" + std::string(name)),
+            "Independent Unicode data runtime differs from its signed package");
+      runtime[name] = file_ref(path);
+    }
+  }
+  for (const auto *path : {"/usr/lib/libQt6Core.so.6","/usr/lib/libc.so.6","/usr/lib/libm.so.6",
+                         "/usr/lib/libstdc++.so.6","/usr/lib/libgcc_s.so.1","/usr/lib/ld-linux-x86-64.so.2"})
+    runtime[path] = file_ref(path);
+  return runtime;
+}
+
+J archived_inventory(const Path &file,const std::string &pin,const J &authority) {
+  check_corpus(file);
+  const auto manifest=load(pinned_projection_input(object({{"path",file.string()},{"sha256",pin}})));
+  const auto &config=manifest["inputs"], &totals=manifest["stage_counts"];
+  check(manifest["schema"] == "unllm.bulk-declaration-inventory/1" && manifest["state"] == "complete" &&
+        config["batch"] == authority["proposal"] && config["decision"] == authority["decision"] &&
+        config["catalogs"][0u]["catalog"] == authority["spec"]["qualification_baseline"] &&
+        config["catalogs"][1u]["catalog"] == authority["spec"]["comparison_catalogs"][0u] &&
+        totals["signed_headers"] == 863 && totals["packages_admitted"] == 26 &&
+        totals["candidate_attempts"] == 0 && totals["model_calls"] == 0,
+        "Terminal inventory crossed the approved cohort or discovery boundary");
+  auto sources=object(), counts=object();
+  const auto &approved=authority["spec"]["sources"];
+  check(manifest["sources"].size() == approved.size(),"Bulk discovery omitted a source");
+  for (Json::ArrayIndex i=0; i<approved.size(); ++i) {
+    const auto &source=manifest["sources"][i]["source"];
+    check(source == approved[i],"Terminal discovery changed an immutable signed source");
+    sources[source["package"].asString()]=source;
+  }
+  const auto read=[&](const char *name) {
+    return pinned_projection_input(object({{"path",(file.parent_path() / name).string()},
+        {"sha256",manifest["outputs"][name]}}),128*unit);
+  };
+  std::map<std::pair<std::string,std::string>,std::string> headers;
+  const auto header_file=read("headers.jsonl");
+  std::ifstream input(header_file);
+  for (std::string line; std::getline(input,line);) {
+    const auto row=parse(line);
+    const auto pkg=row["package"].asString(), member=row["member"].asString(), state=row["disposition"].asString();
+    check(sources.isMember(pkg) && row["sha256"].isString() && !state.empty() && state != "pending" &&
+          headers.emplace(std::make_pair(pkg,member),row["sha256"].asString()).second,"Unapproved or repeated signed header row");
+    counts[pkg][state]=counts[pkg][state].asUInt()+1;
+    counts[pkg]["total"]=counts[pkg]["total"].asUInt()+1;
+  }
+  check(input.eof() && headers.size() == 863,"Incomplete signed header readback");
+  for (const auto &name : sources.getMemberNames())
+    check(counts[name]["total"] == sources[name]["public_header_count"],"Bulk header count differs from batch approval");
+  const auto declarations=read("declarations.jsonl");
+  std::ifstream records(declarations);
+  auto rows=array();
+  std::set<std::string> seen,candidates;
+  for (std::string line; std::getline(records,line);) {
+    auto row=parse(line);
+    const auto pkg=row["package"].asString(), member=row["member"].asString(), id=row["site_id"].asString();
+    const auto found=headers.find({pkg,member});
+    check(found != headers.end() && row["header_sha256"] == found->second &&
+          row["archive_sha256"] == sources[pkg]["archive"]["sha256"] && seen.insert(id).second,
+          "Bulk declaration crossed a signed header or repeated its site");
+    const auto stable=object({{"archive_sha256",row["archive_sha256"]},{"member",row["member"]},{"line",row["line"]},
+        {"column",row["column"]},{"symbol",row["symbol"]},{"kind",row["kind"]},{"signature",row["signature"]}});
+    check(id == compact_hash(stable),"Bulk declaration site identity differs");
+    if (row["candidate_id"].isString())
+      candidates.insert(row["candidate_id"].asString());
+    row["source"]=pkg;
+    row["member_sha256"]=row["header_sha256"];
+    rows.append(row);
+  }
+  check(records.eof() && rows.size() == totals["declaration_sites"].asUInt64() &&
+        candidates.size() == totals["candidate_identities"].asUInt64() &&
+        digest(declarations) == manifest["outputs"]["declarations.jsonl"].asString() &&
+        digest(header_file) == manifest["outputs"]["headers.jsonl"].asString(),"Bulk declaration counts or payload pins changed");
+  return object({{"rows",rows},{"sources",sources},{"headers",counts},{"discovery_counts",totals}});
+}
+
+J register_member(const J &candidate) {
+  return object({{"id",candidate["operation"]},{"call","brick_miner::" + candidate["operation"].asString()},
+      {"from","in:" + candidate["profile"]["from"].asString()},{"to","out:application/json"},
+      {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
+}
+
+std::string candidate_header(const J &candidate,const J &runtime) {
+  const auto &profile = candidate["profile"];
+  const auto unicode = profile["id"] == "unicode-binary";
+  const auto symbol = candidate["declaration"]["symbol"].asString();
+  const auto method = unicode ? "unicode_property" : "checksum";
+  const auto extra = unicode ? "" : profile["meaning"] == "crc32" ? ",0" : ",1";
+  return bytes(v5_root() / adapter) + "\nnamespace brick_miner {\ninline void " +
+      candidate["operation"].asString() + "(const char *input,const char *output) {\n  bulk::" + method +
+      "(input,output,\"" + runtime["path"].asString() + "\",\"" + runtime["sha256"].asString() +
+      "\",\"" + symbol + "\"" + extra + ");\n}\n}\n";
+}
+
+J complete(const Path &bundle,const J &goal,const Path &out) {
+  const auto result = plan(bundle,goal,out);
+  check(result["clarifications"].empty() && result["interpretation_errors"].empty(),"Bulk ordinary request refused before planning");
+  auto passed = array();
+  for (const auto &p : result["providers"])
+    if (p["status"] == "complete" && p["uncovered"].empty())
+      passed.append(p);
+  return passed;
+}
+
+J oracle(const J &candidate,const J &runtime,const Path &out) {
+  const auto &profile = candidate["profile"];
+  const auto executable = probe_program(out / "standalone");
+  save(out / "reference-probe.cpp",bytes(v5_root() / probe));
+  save(out / "bulk-adapter.hpp",bytes(v5_root() / adapter));
+  Strings command{compiler,"-std=c++20","-O2","-fPIC",out / "reference-probe.cpp","-o",executable};
+  append(command,flags({"Qt6Core","icu-uc"}));
+  run(command,{.seconds=20,.max_output_bytes=65536});
+  auto args = sandbox(executable);
+  append(args,{profile["id"].asString(),profile["meaning"].asString(),runtime["path"].asString(),
+      runtime["sha256"].asString(),candidate["declaration"]["symbol"].asString()});
+  write(out / "probe-start.json",object({{"profile",profile["id"]},{"executable_sha256",digest(executable)}}));
+  const auto result=execute(args,{.seconds=12,.max_output_bytes=65536});
+  save(out / "standalone.stdout",result.out);
+  save(out / "standalone.stderr",result.err);
+  auto observations=array();
+  auto disposition = object({{"exit",result.status},{"program_sha256",digest(executable)},
+                             {"candidate_executed",result.status == 0 || result.status == 4}});
+  if (result.status != 0)
+    return disposition;
+  std::istringstream output(result.out);
+  if (profile["id"] == "unicode-binary") {
+    std::string property,fingerprint; unsigned yes,no,errors;
+    check(bool(output >> property >> yes >> no >> errors >> fingerprint) && yes && no &&
+          yes+no == 1112064 && errors == 0 && fingerprint.size() == 64,"Invalid independent Unicode fingerprint");
+    disposition["canonical_property"] = property;
+    disposition["behavior_sha256"] = fingerprint;
+    disposition["scalars"] = yes+no;
+    std::uint32_t scalar{};
+    unsigned expected{};
+    while (output >> scalar >> expected)
+      observations.append(object({{"bytes",std::to_string(scalar)},{"expected",expected == 1}}));
+    check(observations.size() >= 2,"Missing discriminatory Unicode examples");
+    observations.append(object({{"bytes","55296"},{"refuse",true}}));
+    observations.append(object({{"bytes","01"},{"refuse",true}}));
+  } else {
+    for (const auto &bytes : {std::string{},std::string("123456789"),std::string("\0\xff\rX",4),std::string(4096,'a')}) {
+      std::uint32_t answer;
+      check(bool(output >> answer),"Missing independent checksum observation");
+      observations.append(object({{"bytes_hex",QByteArray::fromStdString(bytes).toHex().toStdString()},{"expected",answer}}));
+    }
+    disposition["behavior_sha256"] = sha(dump(observations));
+    observations.append(object({{"bytes",std::string(4097,'a')},{"refuse",true}}));
+  }
+  disposition["cases"] = observations;
+  return disposition;
+}
+
+J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out,const std::string &header) {
+  const auto id = candidate["operation"].asString();
+  const auto task = register_member(candidate);
+  const auto goal = spec_for(candidate["profile"]["from"].asString(),"application/json",
+      object({{"outcome",id},{"parameters",object()},{"uncovered",array()}}));
+  write(out / "goal.json",goal);
+  const auto bundle=register_tasks(read_tree(parent / "bundle"),array({task}),{{id,header}},
+       object({{id,candidate["declaration"]}}),out);
+  const auto meta = parse(bundle.at("providers/contracts.json"));
+  const auto row=select_binding(meta["providers"],id,"miner_"+id,task["from"].asString(),task["to"].asString());
+  const auto draft=out / ".bundle";
+  write_tree(draft,bundle);
+  const auto run_dir=out / "ordinary";
+  const auto plans=complete(draft,goal,run_dir);
+  write_tree(draft,remove_binding(bundle,row));
+  check(complete(draft,goal,out / "removed").empty() && plans.size() == 1 &&
+        plans[0u]["plan"]["steps"].size() == 1 && plans[0u]["plan"]["steps"][0u]["provider"] == id,
+        "Bulk candidate failed ordinary selection or exact removal");
+  fs::remove_all(draft);
+  const auto executable=probe_program(out / "ordinary-program");
+  build_emission(plans[0u],run_dir,executable,compiler);
+  auto observed=array();
+  unsigned n=0;
+  for (const auto &test : direct["cases"]) {
+    const auto data=out / "case-data" / std::to_string(n++);
+    const auto raw=test.isMember("bytes_hex") ? QByteArray::fromHex(QByteArray::fromStdString(
+        test["bytes_hex"].asString())).toStdString() : test["bytes"].asString();
+    save(data / "input",raw);
+    const bool refuse=test["refuse"].asBool();
+    if (refuse)
+      save(data / "output","prior");
+    auto args=sandbox(executable,data);
+    append(args,{"input","output"});
+    const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
+    const auto observed_value=refuse ? J() : load(data / "output");
+    check(refuse ? result.status == 1 && bytes(data / "output") == "prior" :
+          result.status == 0 && dump(observed_value) == dump(test["expected"]),"Bulk ordinary output differs from independent observation");
+    observed.append(object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
+                            {"destination_preserved",refuse}}));
+  }
+  return object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
+      {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
+}
+} // namespace
+
+J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
+  const auto run=approval(file,pin);
+  const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
+  const auto inventory=archived_inventory(discovery,discovery_pin,run);
+  std::set<std::string> existing;
+  auto comparison=spec["comparison_catalogs"];
+  comparison.append(parent);
+  for (const auto &catalog : comparison)
+    for (const auto &row : read_catalog(catalog))
+      for (const auto *field : {"id","call","effect"})
+        if (row[field].isString())
+          existing.insert(row[field].asString());
+  auto candidates=object(), records=array(), counts=object(), profiles=object();
+  auto seen=std::set<std::pair<std::string,std::string>>{};
+  const auto &sources=inventory["sources"];
+  for (const auto &decl : inventory["rows"]) {
+    const auto pkg=decl["source"].asString(), symbol=decl["symbol"].asString();
+    const auto matched=profile(pkg,decl);
+    auto row=object({{"site",decl["site_id"]},{"candidate",decl["candidate_id"]},{"source",pkg},{"symbol",symbol}});
+    std::string disposition;
+    if (decl["disposition"] != "pending_eligibility")
+      disposition=decl["disposition"].asString();
+    else if (matched.isNull())
+      disposition="no_reusable_reference_profile";
+    else {
+      const auto meaning=matched["meaning"].asString();
+      const auto name=matched["id"] == "unicode-binary" ? "unicode_property_" + identifier(meaning) : meaning + "_bytes";
+      if (existing.contains(name) || existing.contains(symbol) || existing.contains("::" + symbol))
+        disposition="existing_catalog_overlap";
+      else if (!seen.emplace(pkg,symbol).second)
+        disposition="declaration_alias_or_redeclaration";
+      else if (candidates.size() >= limits["max_attempted_candidates"].asUInt())
+        disposition="approved_candidate_cap";
+      else {
+        disposition="eligible";
+        const auto id="family-bulk-" + sha(pkg + "/" + symbol).substr(0,24);
+        const auto description=matched["id"] == "unicode-binary" ?
+            "Check Unicode 17.0 binary property " + meaning + " on one Unicode scalar" :
+            "Compute the " + meaning + " checksum of a byte file";
+        candidates[id]=object({{"family",pkg},{"profile",matched},{"declaration",decl},{"operation",name},
+                               {"description",description},{"source",sources[pkg]}});
+        profiles[pkg]=matched;
+        row["job"]=id;
+      }
+    }
+    row["disposition"]=disposition;
+    counts[disposition]=counts[disposition].asUInt()+1;
+    records.append(row);
+  }
+  pin_signed_declarations(candidates);
+  return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",run["proposal"]},{"decision",run["decision"]},
+      {"discovery",object({{"path",discovery.string()},{"sha256",discovery_pin}})},{"parent",parent},
+      {"limits",limits},{"discovery_counts",inventory["discovery_counts"]},{"header_dispositions",inventory["headers"]},{"site_dispositions",records},
+      {"counts",counts},{"candidates",candidates},{"runtime",native_environment(sources,profiles)},
+      {"adapter",file_ref(v5_root() / adapter)},{"probe",file_ref(v5_root() / probe)},
+      {"compiler",file_ref(compiler)},{"production_activation",false}});
+}
+
+J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started) {
+  const auto &limits=preflight["limits"], &pin=preflight["approval"]["sha256"], &parent=preflight["parent"];
+  const auto frozen=object({{"dispatch_grant_sha256",identity["grant_sha256"]},{"environment",environment_pins()},
+      {"preflight_sha256",identity["preflight_sha256"]},{"runtime",preflight["runtime"]},
+      {"adapter",preflight["adapter"]},{"probe",preflight["probe"]},{"compiler",preflight["compiler"]},{"packages",array()}});
+  const auto jobs=preflight["candidates"];
+  return object({{"schema",family_batch_schema},{"dispatch_schema",bulk_dispatch},{"proposal",preflight["approval"]["path"]},
+      {"proposal_sha256",pin},{"launch_identity",identity},{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},
+      {"freeze",frozen},{"freeze_sha256",sha(dump(frozen))},{"release_sha256",preflight["decision"]["sha256"]},
+      {"started_at",started},{"deadline",started+limits["wall_seconds"].asInt64()},{"development_controls",false},
+      {"limits",object({{"wall_seconds",limits["wall_seconds"]},{"wall_seconds_per_step",90},
+          {"cpu_seconds_per_process",limits["cpu_seconds_per_process"]},{"address_space_mib_per_process",limits["memory_mib_per_worker"]},
+          {"disk_mib_per_run",limits["scratch_mib_total"]},{"reserve_mib",limits["retain_free_mib"]},
+          {"max_attempts",1},{"workers",1},{"download_bytes",0}})},
+      {"inventory",array()},{"candidates",jobs},{"nomination",object({{"bulk",preflight["counts"]},
+          {"family_batch",object({{"families",array()},{"jobs",jobs}})}})}});
+}
+
+void verify_bulk_dispatch(const J &batch,const Path &work) {
+  const auto freeze=work.parent_path() / "preflight.json";
+  check(digest(freeze) == batch["freeze"]["preflight_sha256"].asString() &&
+        digest("/proc/self/exe") == batch["launch_identity"]["worker_sha256"].asString(),"Bulk worker or measured preflight changed");
+  const auto report=load(freeze);
+  const auto authority=approval(report["approval"]["path"].asString(),report["approval"]["sha256"].asString());
+  check(authority["decision"] == report["decision"] &&
+        digest(report["discovery"]["path"].asString()) == report["discovery"]["sha256"].asString(),"Bulk trusted launch inputs changed");
+  for (const auto *type : {"adapter","probe","compiler"})
+    check(digest(report[type]["path"].asString()) == report[type]["sha256"].asString(),"Measured bulk profile changed");
+  for (const auto &entry : report["runtime"])
+    check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Measured bulk runtime changed");
+  check(dump(bulk_queue_batch(report,batch["launch_identity"],batch["started_at"].asInt64())) == dump(batch),
+        "Bulk candidate set differs from the spent reservation");
+}
+
+void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,const Path &out) {
+  const auto preflight=work.parent_path() / "preflight.json";
+  check(digest(preflight) == batch["freeze"]["preflight_sha256"].asString() &&
+        digest("/proc/self/exe") == batch["launch_identity"]["worker_sha256"].asString(),"Bulk attempt crossed its pinned worker");
+  const auto &candidate=batch["candidates"][id];
+  const auto &runtime=batch["freeze"]["runtime"][candidate["family"].asString()];
+  check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
+  for (const auto &entry : batch["freeze"]["runtime"])
+    check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
+  auto direct=oracle(candidate,runtime,out);
+  write(out / "standalone.json",direct);
+  auto result=object({{"candidate",candidate},{"ordinary_qualified",false},{"candidate_executed",direct["candidate_executed"]},
+      {"disposition",direct["exit"] == 3 ? "missing_independent_property" : "reference_mismatch_or_probe_error"}});
+  if (direct["exit"] == 0) {
+    const auto header=candidate_header(candidate,runtime);
+    save(out / "adapter.hpp",header);
+    const auto integration=exercise(candidate,direct,batch["parent"].asString(),out,header);
+    write(out / "integration.json",integration);
+    result["ordinary_qualified"]=true;
+    result["disposition"]="ordinary-qualified";
+    result["behavior_sha256"]=direct["behavior_sha256"];
+  }
+  write(out / "result.json",result);
+}
+
+J finish_bulk_qualification(const Path &work) {
+  const auto status=queue_status(work), batch=load(work/"batch.json");
+  check(batch["dispatch_schema"] == bulk_dispatch,"Expected a measured bulk qualification queue");
+  auto summary=object({{"schema","unllm.bulk-qualification-summary/1"},{"approval",batch["proposal_sha256"]},
+      {"process_environment",batch["launch_identity"]},{"site_dispositions",batch["nomination"]["bulk"]},
+      {"queue",work.string()},{"jobs",status["jobs"]},{"production_activation",false}});
+  auto selected=array(), dispositions=object();
+  std::set<std::string> fingerprints;
+  unsigned attempts=0, executed=0, qualified=0, terminal=0;
+  for (const auto &job : status["jobs"]) {
+    attempts+=job["attempts"].asUInt();
+    terminal+=job["state"] == "done";
+    const auto &result=job["qualification"];
+    const auto disposition=result.isObject() ? result["disposition"].asString() : job["state"].asString();
+    dispositions[disposition]=dispositions[disposition].asUInt()+1;
+    executed+=result["candidate_executed"].asBool();
+    if (disposition != "ordinary-qualified")
+      continue;
+    ++qualified;
+    if (fingerprints.insert(result["behavior_sha256"].asString()).second)
+      selected.append(object({{"job",job["name"]},{"checkpoint_sha256",job["receipt_sha256"]},{"result",result}}));
+    else
+      dispositions["equivalent_behavior"]=dispositions["equivalent_behavior"].asUInt()+1;
+  }
+  summary["execution"]=object({{"scheduled",status["jobs"].size()},{"attempts",attempts},{"native_candidate_executions",executed},
+      {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
+      {"terminal_jobs",terminal},{"dispositions",dispositions},{"model_calls",0},{"per_symbol_manual_decisions",0}});
+  summary["selected"]=selected;
+  if (!status["jobs"].empty() && terminal == status["jobs"].size())
+    summary["terminal"]=verified_terminal_family_ledger(work,batch);
+  else if (!status["jobs"].empty())
+    return summary;
+  return publish_bulk_catalog(work,summary,batch);
+}
+} // namespace v5

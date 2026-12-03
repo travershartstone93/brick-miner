@@ -5,6 +5,7 @@
 #include "reviewed_batch.hpp"
 #include "regular_release.hpp"
 #include "frame_ordinary.hpp"
+#include "bulk_qualification.hpp"
 #include "qualified_bindings.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -898,6 +899,8 @@ J input_claim_parent(const Path &package, const J &manifest) {
 
 J verify(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package,expected);
+  if (manifest["interfaces"].isMember(bulk_view))
+    return verify_bulk_catalog(package,manifest);
   if (manifest["interfaces"].isMember(frame_view))
     return verify_frame_ordinary_catalog(package,manifest);
   if (manifest["interfaces"].isMember("regular_release_candidate"))
@@ -917,6 +920,8 @@ J verify_scoped_family_stage(const Path &package, const std::string &pin,
 
 J verify_intake_inventory(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package, expected);
+  if (manifest["interfaces"].isMember(bulk_view))
+    return verify_bulk_catalog(package,manifest);
   if (manifest["interfaces"].isMember(frame_view))
     return verify_frame_ordinary_catalog(package,manifest);
   if (manifest["interfaces"].isMember("regular_release_candidate"))

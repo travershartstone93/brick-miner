@@ -41,6 +41,7 @@ V5_OBJECTS = acquisition integration pilot_api projections retained_import quali
 V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
 V5_OBJECTS += sqlite_projection sqlite_projection_emission
 V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regular_release frame_ordinary png_qualification
+V5_OBJECTS += bulk_qualification
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"

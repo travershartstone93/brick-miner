@@ -225,6 +225,8 @@ J family_queue_limits(const J &batch, const J &defaults) {
     for (const auto *name : {"wall_seconds_per_step","cpu_seconds_per_process","address_space_mib_per_process",
                              "disk_mib_per_run","max_attempts"})
       limits[name] = batch["limits"][name];
+  if (batch["limits"].isMember("reserve_mib"))
+    limits["reserve_mib"] = batch["limits"]["reserve_mib"];
   return limits;
 }
 } // namespace v5

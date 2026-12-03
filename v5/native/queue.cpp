@@ -2,6 +2,7 @@
 #include "digest_qualification.hpp"
 #include "frame_qualification.hpp"
 #include "png_qualification.hpp"
+#include "bulk_qualification.hpp"
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
@@ -251,11 +252,14 @@ void verify_dispatch_reservation(const Path &work, const J &batch) {
     check(identity["worker_receipt_sha256"] == digest(png_worker_receipt_path(batch["proposal_sha256"].asString())) &&
           identity["worker_receipt_sha256"] == batch["freeze"]["png_worker_receipt_sha256"],
           "PNG reservation lost its frozen worker pin");
+  if (batch["dispatch_schema"] == bulk_dispatch)
+    verify_bulk_dispatch(batch,work);
 }
 
 void verify_discovery(const J &registry, const J &batch) {
   if (batch["schema"] == family_batch_schema) {
-    verify_family_batch(batch);
+    if (batch["dispatch_schema"] != bulk_dispatch)
+      verify_family_batch(batch);
     return;
   }
   const auto &nomination = batch["nomination"];
@@ -488,6 +492,64 @@ void prepare_exploratory_queue(const Path &work) {
   check_queue_space(survey,registry["queue_policy"]["limits"]);
   fs::rename(ready,work);
   sync_path(survey);
+}
+
+Path reserve_bulk_qualification(const Path &approved,const std::string &pin,const Path &discovery,
+                                const std::string &discovery_pin) {
+  const auto scope = runs / ("v5-family-" + pin);
+  const auto work = scope / "scored";
+  const auto reservation = runs / ("." + scope.filename().string() + "-reservation.json");
+  check_corpus(scope);
+  Lock lease(runs / ".v5-worker.lock");
+  if (fs::is_regular_file(work / "queue.sqlite")) {
+    const auto batch=load(work / "batch.json");
+    verify_dispatch_reservation(work,batch);
+    const auto preflight=load(scope / "preflight.json");
+    check(preflight["approval"]["path"] == approved.string() && preflight["approval"]["sha256"] == pin &&
+          preflight["discovery"]["path"] == discovery.string() && preflight["discovery"]["sha256"] == discovery_pin,
+          "Bulk restart crossed the original request");
+    return work;
+  }
+  const auto report=bulk_preflight(approved,pin,discovery,discovery_pin);
+  const auto &parent=report["parent"];
+  const auto worker=digest("/proc/self/exe");
+  const auto identity=object({{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},{"proposal_sha256",pin},
+      {"grant_sha256",compact_hash(report["decision"])},{"decision_sha256",report["decision"]["sha256"]},
+      {"worker_sha256",worker},{"preflight_sha256",sha(dump(report))}});
+  const auto claim=object({{"queue_root",scope.string()},{"identity",identity}});
+  const auto request=scope / "request.json";
+  const auto preflight=scope / "preflight.json";
+  if (!fs::exists(reservation)) {
+    run({"git","-C",root,"diff","--quiet","HEAD","--","Makefile","src","v5"});
+    check(!fs::exists(scope),"Unclaimed bulk qualification workspace");
+    const auto revision=run({"git","-C",root,"rev-parse","HEAD"});
+    const auto worker_receipt=reservation.parent_path() / ("." + scope.filename().string() + "-bulk-worker.json");
+    if (!fs::exists(worker_receipt))
+      write_exploration_checkpoint(worker_receipt,dump(object({{"revision",revision},{"identity",identity}})));
+    check(load(worker_receipt)["identity"] == identity,"Bulk grant already has a different profile or worker freeze");
+    write_exploration_checkpoint(reservation,dump(claim));
+  }
+  check(!fs::is_symlink(reservation) && load(reservation) == claim,"Bulk grant is already reserved for a different input");
+  ensure_directory(scope);
+  if (!fs::exists(preflight))
+    write_exploration_checkpoint(preflight,dump(report));
+  const auto now=Json::Int64(std::time(nullptr));
+  if (!fs::exists(request))
+    write_exploration_checkpoint(request,dump(object({{"identity",identity},{"started_at",now}})));
+  const auto stored=load(request);
+  check(!fs::is_symlink(preflight) && !fs::is_symlink(request) &&
+        stored["identity"] == identity && digest(preflight) == identity["preflight_sha256"].asString(),
+        "Bulk request does not match the sealed reserve");
+  const auto batch=bulk_queue_batch(report,identity,stored["started_at"].asInt64());
+  check(now < batch["deadline"].asInt64(),"Bulk batch time budget expired before scheduling");
+  check_queue_space(scope,family_queue_limits(batch,registry_config()["queue_policy"]["limits"]));
+  QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
+  check(temp.isValid(),"Cannot reserve bulk queue ledger");
+  const Path draft=temp.path().toStdString();
+  initialize_queue(draft,batch);
+  fs::rename(draft,work);
+  sync_path(scope);
+  return work;
 }
 
 Path reserve_family_batch(const Path &parent, const std::string &pin, const Path &frozen,
@@ -948,6 +1010,8 @@ J queue_status(const Path &work) {
         check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
         frame_standalone += job["qualification"]["disposition"] == "standalone-verified";
       }
+      if (batch["dispatch_schema"] == bulk_dispatch)
+        check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
       if (png_scoring) {
         check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
         png_standalone += job["qualification"]["disposition"] == "standalone-verified";

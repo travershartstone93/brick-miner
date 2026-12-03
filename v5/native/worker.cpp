@@ -2,6 +2,7 @@
 #include "digest_qualification.hpp"
 #include "frame_qualification.hpp"
 #include "png_qualification.hpp"
+#include "bulk_qualification.hpp"
 #include "family_batch.hpp"
 #include "sqlite_projection.hpp"
 #include "exploratory.hpp"
@@ -236,10 +237,18 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
           qualify_frame_metadata(batch_config,name,work,out);
         else if (batch_config["dispatch_schema"] == png_dispatch_schema)
           qualify_png_dimensions(batch_config,name,work,out);
+        else if (batch_config["dispatch_schema"] == bulk_dispatch)
+          qualify_bulk_member(batch_config,name,work,out);
         else
           qualify_family_declaration(batch_config,name,out);
       } catch (const std::exception &error) {
         auto result = object({{"disposition","pending"},{"reason",std::string(error.what()).substr(0,8192)}});
+        if (batch_config["dispatch_schema"] == bulk_dispatch) {
+          result["candidate"] = batch_config["candidates"][name];
+          result["candidate_executed"] = fs::is_regular_file(out / "standalone.json") &&
+              load(out / "standalone.json")["candidate_executed"].asBool();
+          result["disposition"] = "qualification_worker_pending";
+        }
         if (fs::is_directory(out / ".test-programs")) {
           result["program_sha256"] = tree_hashes(out / ".test-programs");
           write(out / "result.json",result);
@@ -389,7 +398,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
       "/proc",
       "--tmpfs",
       "/tmp"};
-  if (batch["dispatch_schema"] == frame_dispatch_schema || batch["dispatch_schema"] == png_dispatch_schema)
+  if (batch["dispatch_schema"] == frame_dispatch_schema || batch["dispatch_schema"] == png_dispatch_schema ||
+      batch["dispatch_schema"] == bulk_dispatch)
     append(cmd,{"--setenv","UNLLM_MODEL","off","--setenv","UNLLM_NO_SERVER","1"});
   auto ro = [&](const Path &a) { append(cmd, {"--ro-bind", a, a}); };
   for (const auto &f : std::vector<Path>{
@@ -443,6 +453,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
     else if (batch["dispatch_schema"] == png_dispatch_schema)
       for (const auto &file : png_qualification_mounts(batch,work))
         ro(file);
+    else if (batch["dispatch_schema"] == bulk_dispatch)
+      ro(work.parent_path() / "preflight.json");
     else
       ro(runs / family_detached_review);
     for (const auto &f : batch["freeze"]["packages"])

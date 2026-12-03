@@ -1,0 +1,17 @@
+#pragma once
+#include "family_batch.hpp"
+
+namespace v5 {
+inline constexpr auto bulk_dispatch = "unllm.bulk-qualification-dispatch/1";
+inline constexpr auto bulk_view = "bulk_qualification";
+inline constexpr auto bulk_record = "evidence/bulk-qualification/return.json";
+J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
+Path reserve_bulk_qualification(const Path &approval, const std::string &pin, const Path &discovery,
+                                const std::string &discovery_pin);
+J bulk_queue_batch(const J &preflight, const J &identity, Json::Int64 started);
+void verify_bulk_dispatch(const J &batch, const Path &work);
+void qualify_bulk_member(const J &batch, const std::string &job, const Path &work, const Path &out);
+J finish_bulk_qualification(const Path &work);
+J publish_bulk_catalog(const Path &work,const J &summary,const J &batch);
+J verify_bulk_catalog(const Path &package,const J &manifest);
+}
