@@ -420,7 +420,7 @@ Result launch(const Job &job, const Path &work, const Path &out,
     ro(work / "batch.json");
     ro(batch["parent"].asString());
     if (batch["dispatch_schema"] == sqlite_projection_dispatch)
-      for (const auto &file : sqlite_projection_mounts(batch,work))
+      for (const auto &file : sqlite_projection_mounts(batch,work,job.name))
         ro(file);
     else
       ro(runs / family_detached_review);
