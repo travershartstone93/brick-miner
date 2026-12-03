@@ -302,7 +302,39 @@ J oracle(const J &candidate,const J &runtime,const Path &out) {
   return disposition;
 }
 
-J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out,const std::string &header) {
+J exercise_cases(const Path &executable,const J &cases,const Path &work,bool diagnostic) {
+  auto observed=array();
+  unsigned n=0;
+  for (const auto &test : cases) {
+    const auto data=work / std::to_string(n++);
+    const auto raw=test.isMember("bytes_hex") ? QByteArray::fromHex(QByteArray::fromStdString(
+        test["bytes_hex"].asString())).toStdString() : test["bytes"].asString();
+    save(data / "input",raw);
+    const bool refuse=test["refuse"].asBool();
+    if (refuse)
+      save(data / "output","prior");
+    auto args=sandbox(executable,data);
+    append(args,{"input","output"});
+    const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
+    const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
+    auto witness=object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
+                          {"destination_preserved",refuse && fs::is_regular_file(data / "output") && bytes(data / "output") == "prior"}});
+    if (diagnostic)
+      witness["diagnostic"] = result.err;
+    observed.append(witness);
+    if (diagnostic)
+      write(work / "observations.json",observed);
+    check(bytes(data / "input") == raw &&
+          (refuse ? result.status == 1 && bytes(data / "output") == "prior" :
+           result.status == 0 && dump(observed_value) == dump(test["expected"])) &&
+          (!diagnostic || !refuse || result.err == test["refusal_reason"].asString() + "\n"),
+          "Bulk output or input preservation differs from independent observation at case " + std::to_string(n-1));
+  }
+  return observed;
+}
+
+J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out,const std::string &header,
+           const Path &compile_only_output = {}) {
   const auto id = candidate["operation"].asString();
   const auto task = register_member(candidate);
   const auto goal = spec_for(candidate["profile"]["from"].asString(),"application/json",
@@ -321,31 +353,40 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
         plans[0u]["plan"]["steps"].size() == 1 && plans[0u]["plan"]["steps"][0u]["provider"] == id,
         "Bulk candidate failed ordinary selection or exact removal");
   fs::remove_all(draft);
-  const auto executable=probe_program(out / "ordinary-program");
+  const auto executable=compile_only_output.empty() ? probe_program(out / "ordinary-program") : compile_only_output;
   build_emission(plans[0u],run_dir,executable,compiler);
-  auto observed=array();
-  unsigned n=0;
-  for (const auto &test : direct["cases"]) {
-    const auto data=out / "case-data" / std::to_string(n++);
-    const auto raw=test.isMember("bytes_hex") ? QByteArray::fromHex(QByteArray::fromStdString(
-        test["bytes_hex"].asString())).toStdString() : test["bytes"].asString();
-    save(data / "input",raw);
-    const bool refuse=test["refuse"].asBool();
-    if (refuse)
-      save(data / "output","prior");
-    auto args=sandbox(executable,data);
-    append(args,{"input","output"});
-    const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
-    const auto observed_value=refuse ? J() : load(data / "output");
-    check(bytes(data / "input") == raw &&
-          (refuse ? result.status == 1 && bytes(data / "output") == "prior" :
-           result.status == 0 && dump(observed_value) == dump(test["expected"])),
-          "Bulk ordinary output or input preservation differs from independent observation");
-    observed.append(object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
-                            {"destination_preserved",refuse}}));
-  }
+  const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false);
   return object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
+}
+
+Path gmp_probe(const J &candidate,const std::string &header,const Path &out,const Path &compile_only_output = {}) {
+  auto source = "#include \"adapter.hpp\"\n#include <iostream>\n"
+      "int main(int argc,char **argv) {\n"
+      "  if (argc != 3) return 2;\n"
+      "  try { brick_miner::" + candidate["operation"].asString() + "(argv[1], argv[2]); }\n"
+      "  catch (const std::exception &e) { std::cerr << e.what() << '\\n'; return 1; }\n}\n";
+  save(out / "adapter.hpp",header);
+  save(out / "direct.cpp",source);
+  const auto executable=compile_only_output.empty() ? probe_program(out / "standalone") : compile_only_output;
+  Strings command{compiler,"-std=c++17","-pedantic-errors","-O2","-fPIC",out / "direct.cpp","-o",executable};
+  append(command,flags({"Qt6Core"}));
+  run(command,{.seconds=20,.max_output_bytes=65536});
+  return executable;
+}
+
+J gmp_observations(const J &candidate,const std::string &header,const Path &out) {
+  const auto executable = gmp_probe(candidate,header,out);
+  write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
+  const auto &cases = candidate["cases"];
+  const auto observed = exercise_cases(executable,cases,out / "direct-cases",true);
+  // Compare observed input, return and refusal behavior without identities or planned output roles.
+  auto behavior = array();
+  for (const auto &row : observed)
+    behavior.append(object({{"input",row["input_sha256"]},{"result",row["value"]},{"exit",row["exit"]},
+                           {"diagnostic",row["diagnostic"]}}));
+  return object({{"exit",0},{"program_sha256",digest(executable)},{"candidate_executed",true},
+      {"behavior_sha256",sha(dump(behavior))},{"cases",cases},{"observations",observed}});
 }
 } // namespace
 
@@ -358,6 +399,21 @@ J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
+  if (spec.isMember("preparation")) {
+    auto report = gmp_dispatch_preflight(run,discovery,discovery_pin);
+    const auto pattern = runs / "v5-gmp-emission-control-XXXXXX";
+    check_corpus(pattern);
+    QTemporaryDir scratch(QString::fromStdString(pattern.string()));
+    check(scratch.isValid(),"Cannot reserve GMP ordinary compile-only scratch");
+    const Path work = scratch.path().toStdString();
+    const auto candidate = *report["candidates"].begin();
+    const auto header = gmp_candidate_header(candidate,report["runtime"]["gmp"]);
+    const auto probe = gmp_probe(candidate,header,work,work / "standalone");
+    const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program");
+    report["numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
+        {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
+    return report;
+  }
   const auto inventory=archived_inventory(discovery,discovery_pin,run);
   std::set<std::string> existing;
   auto comparison=spec["comparison_catalogs"];
@@ -415,10 +471,12 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
 
 J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started,const J &recovery) {
   const auto &limits=preflight["limits"], &pin=preflight["approval"]["sha256"], &parent=preflight["parent"];
-  const auto frozen=object({{"dispatch_grant_sha256",identity["grant_sha256"]},{"environment",environment_pins()},
+  auto frozen=object({{"dispatch_grant_sha256",identity["grant_sha256"]},{"environment",environment_pins()},
       {"preflight_sha256",identity["preflight_sha256"]},{"runtime",preflight["runtime"]},
       {"adapter",preflight["adapter"]},{"probe",preflight["probe"]},{"compiler",preflight["compiler"]},{"packages",array()},
       {"predispatch_recovery",recovery}});
+  if (preflight.isMember("numeric_scope"))
+    frozen["numeric_scope"] = preflight["numeric_scope"];
   const auto jobs=preflight["candidates"];
   return object({{"schema",family_batch_schema},{"dispatch_schema",bulk_dispatch},{"proposal",preflight["approval"]["path"]},
       {"proposal_sha256",pin},{"launch_identity",identity},{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},
@@ -466,12 +524,20 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
   for (const auto &entry : batch["freeze"]["runtime"])
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
-  auto direct=oracle(candidate,runtime,out);
+  const bool numeric = candidate["profile"]["id"] == "gmp-integer";
+  std::string header;
+  if (numeric) {
+    check(batch["freeze"]["numeric_scope"].isObject(),"The GMP worker requires the numeric scope freeze");
+    header = gmp_candidate_header(candidate,runtime);
+    check(candidate["adapter_sha256"] == sha(header),"GMP adapter bytes crossed the execution freeze");
+  }
+  auto direct=numeric ? gmp_observations(candidate,header,out) : oracle(candidate,runtime,out);
   write(out / "standalone.json",direct);
   auto result=object({{"candidate",candidate},{"ordinary_qualified",false},{"candidate_executed",direct["candidate_executed"]},
       {"disposition",direct["exit"] == 3 ? "missing_independent_property" : "reference_mismatch_or_probe_error"}});
   if (direct["exit"] == 0) {
-    const auto header=candidate_header(candidate,runtime);
+    if (!numeric)
+      header=candidate_header(candidate,runtime);
     save(out / "adapter.hpp",header);
     const auto integration=exercise(candidate,direct,batch["parent"].asString(),out,header);
     write(out / "integration.json",integration);
@@ -511,6 +577,8 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
       {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
       {"terminal_jobs",terminal},{"dispositions",dispositions},{"model_calls",0},{"per_symbol_manual_decisions",0}});
   summary["selected"]=selected;
+  if (batch["freeze"].isMember("numeric_scope"))
+    summary["numeric_scope"] = batch["freeze"]["numeric_scope"];
   if (!externally_verified.isNull())
     summary["terminal"]=externally_verified;
   else if (!status["jobs"].empty() && terminal == status["jobs"].size())

@@ -247,6 +247,10 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
           result["candidate"] = batch_config["candidates"][name];
           result["candidate_executed"] = fs::is_regular_file(out / "standalone.json") &&
               load(out / "standalone.json")["candidate_executed"].asBool();
+          if (fs::is_regular_file(out / "direct-cases/observations.json"))
+            for (const auto &observation : load(out / "direct-cases/observations.json"))
+              if (observation["exit"] == 0)
+                result["candidate_executed"] = true;
           result["disposition"] = "qualification_worker_pending";
         }
         if (fs::is_directory(out / ".test-programs")) {

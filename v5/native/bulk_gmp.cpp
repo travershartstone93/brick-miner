@@ -1,4 +1,5 @@
 #include "bulk_qualification.hpp"
+#include "bundle.hpp"
 #include "sqlite_projection.hpp"
 #include "upstream_documentation.hpp"
 #include <QTemporaryDir>
@@ -307,6 +308,167 @@ J cohort(const J &discovery,const J &manifest,const J &union_manifest,const Path
                  {"gir",gir_summary}});
 }
 } // namespace
+
+std::string gmp_candidate_header(const J &candidate,const J &runtime) {
+  const auto &member = candidate["declaration"];
+  const auto &profile = member["profile"];
+  const auto symbol = member["symbol"].asString(), operation = candidate["operation"].asString();
+  check(std::regex_match(symbol,std::regex("__gmpz_[A-Za-z0-9_]+")) &&
+        std::regex_match(operation,std::regex("gmp_[a-z0-9_]+")),"Invalid GMP registered callable");
+  const auto quote = [](const J &value) { return dump(value,false); };
+  Strings domains;
+  for (const auto &domain : profile["input_domains"])
+    domains.push_back(domain == "mpz_signed64" ? "Domain::signed64" :
+                      domain == "bit_index_0_to_126" ? "Domain::bit_index" : "Domain::exponent");
+  const auto &role = profile["result_roles"][0u];
+  const auto outputs = profile["initialized_result_cells"].asUInt();
+  const auto scalar = outputs ? "none" : role == "boolean_0_or_1" ? "boolean" :
+      role == "comparison_sign_minus1_0_1" ? "sign" : "unsigned_count";
+  const auto guard = profile["eligibility_guard"] == "nonzero divisor" ? "nonzero_divisor" : "domains";
+  const auto fn = validate_shape(member);
+  // Keep the reviewed C++20 source intact. The ordinary emitter uses C++17.
+  auto portable = bytes(v5_root() / "fixtures/bulk-gmp-call.hpp");
+  for (const auto &[from,to] : std::map<std::string,std::string>{
+      {"#include <span>\n",""},{"std::span<const Domain>","ArrayView<Domain>"},
+      {"std::span<const std::string>","ArrayView<std::string>"},
+      {"[&]<class T>() -> T {","[&](auto type) -> typename decltype(type)::type {\n    using T = typename decltype(type)::type;"},
+      {"operand.template operator()<Args>()","operand(ArgumentType<Args>{})"}}) {
+    check(portable.find(from) != portable.npos,"Reviewed GMP source no longer matches the C++17 projection");
+    portable = replace(portable,from,to);
+  }
+  return bytes(v5_root() / "fixtures/bulk-api-adapter.hpp") + "\n#ifndef BRICK_MINER_GMP_FILE_ADAPTER\n"
+      "#define BRICK_MINER_GMP_FILE_ADAPTER\n" + bytes(v5_root() / "fixtures/bulk-gmp-compat.hpp") + "\n" +
+      portable + "\n" + bytes(v5_root() / "fixtures/bulk-gmp-file.hpp") + "\n#endif\n" +
+      "\nnamespace brick_miner {\ninline void " + operation + "(const char *input,const char *output) {\n"
+      "  using namespace bulk_gmp;\n  static constexpr std::array domains{" + join(domains,", ") + "};\n"
+      "  file<" + fn + ">(input, output, " + quote(runtime["path"]) + ", " + quote(runtime["sha256"]) +
+      ", " + quote(symbol) + ", {domains, " + std::to_string(outputs) + ", " +
+      (profile["initialized_mutable_seed"].asBool() ? "true" : "false") + ", Scalar::" + scalar + ", Guard::" + guard + "});\n}\n}\n";
+}
+
+J gmp_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin) {
+  const auto &grant = authority["spec"];
+  const auto prepared = load(pinned_projection_input(grant["preparation"],4 * 1024 * 1024));
+  const auto &principals = prepared["principal_members"], &runtime = grant["runtime"], &parent = grant["qualification_baseline"];
+  check(prepared["schema"] == "unllm.prospective-gmp-qualification/1" && prepared["candidate_attempts"] == 0 &&
+        prepared["reservations"] == 0 && prepared["catalog"] == parent && prepared["inventory"] == grant["source_inventory"] &&
+        grant["source_inventory"] == reference(inventory,inventory_pin) && prepared["reference_manifest"] == grant["reference_manifest"] &&
+        prepared["reference_oracle"] == grant["independent_oracle"] && prepared["abi"]["runtime"] == runtime &&
+        prepared["adapter"] == grant["prepared_adapter"] && prepared["compiler"] == grant["compiler"] &&
+        grant["sources"].size() == 1 && prepared["source"] == grant["sources"][0u] && principals.isObject() &&
+        principals.size() == grant["limits"]["max_attempted_candidates"].asUInt() &&
+        principals.size() == grant["acceptance"]["cohort_size"].asUInt(), "GMP dispatch crossed the scored preparation");
+  (void)pinned_projection_input(grant["source_inventory"]);
+  (void)pinned_projection_input(grant["source_keyring"],8 * 1024 * 1024);
+  const auto adapter = v5_root() / "fixtures/bulk-gmp-call.hpp";
+  check(grant["prepared_adapter"] == reference(adapter,digest(adapter)),"GMP ABI adapter differs from the grant");
+  const auto manifest = pinned_projection_input(grant["reference_manifest"],4 * 1024 * 1024);
+  const auto oracle = pinned_projection_input(grant["independent_oracle"],16 * 1024 * 1024);
+  const Path anchor = prepared["reference_source_anchor"]["path"].asString();
+  check(prepared["reference_source_anchor"]["sha256"] == digest(anchor),"GMP reference source anchor changed");
+  const auto reference_data = load(manifest);
+  check(reference_data["input"]["keyring"] == grant["source_keyring"] &&
+        runtime["sha256"] == digest(runtime["path"].asString()) &&
+        fs::canonical("/usr/lib/libgmp.so.10") == Path(runtime["path"].asString()) &&
+        prepared["abi"]["header_sha256"] == digest("/usr/include/gmp.h") &&
+        grant["compiler"]["sha256"] == digest(compiler),"GMP signed compiler, runtime or header changed");
+  const auto pattern = runs / "v5-gmp-freeze-XXXXXX";
+  check_corpus(pattern);
+  QTemporaryDir scratch(QString::fromStdString(pattern.string()));
+  check(scratch.isValid(),"Cannot reserve disposable GMP freeze scratch");
+  const Path work = scratch.path().toStdString();
+  const auto config = load(inventory);
+  check(config["stage_counts"]["candidate_identities"] == prepared["cohort"]["inventory_candidates"],
+        "GMP preparation omitted original discovery identities");
+  auto discovery = object({{"sources",object({{"gmp",config["sources"][0u]["source"]}})}});
+  for (const auto &entry : config["sources"])
+    if (entry["source"]["package"] == "gmp")
+      discovery["sources"]["gmp"] = entry["source"];
+  const auto observed_abi = source_abi(reference_data,discovery,work);
+  for (const auto &key : prepared["abi"].getMemberNames())
+    check(prepared["abi"][key] == observed_abi[key],"Signed GMP ELF evidence changed: " + key);
+
+  const auto families = strings(grant["profile_families"]);
+  auto plan = cases_for(principals);
+  const auto base_cases = plan["cases"].size();
+  const std::array<Strings,4> overlap_cases = {{{"7","3","2"},{"-7","-3","-2"},{"5","8","-1"},{"-1","-1","7"}}};
+  std::set<std::string> symbols,operations;
+  for (const auto &id : principals.getMemberNames()) {
+    const auto &row = principals[id], &p = row["profile"], &domains = p["input_domains"];
+    check(row == reference_data["candidates"][id] && row["disposition"] == "reference_ready" &&
+          std::ranges::find(families,p["family"].asString()) != families.end() &&
+          symbols.insert(row["symbol"].asString()).second && operations.insert(p["behavior_id"].asString()).second,
+          "GMP dispatch found a crossed or repeated principal reference");
+    for (std::size_t i=0; i<overlap_cases.size(); ++i) {
+      auto args = array();
+      for (Json::ArrayIndex j=0; j<domains.size(); ++j)
+        args.append(domains[j] == "mpz_signed64" ? overlap_cases[i][j] : std::to_string(1u+i));
+      // Shared arithmetic probes distinguish rounding and guard behavior without individual case tables.
+      plan["cases"].append(object({{"name",id + "/overlap_" + std::to_string(i)},{"candidate_id",id},{"arguments",args}}));
+    }
+  }
+  const auto verdicts = reference_verdicts(oracle,anchor,manifest,grant["reference_manifest"]["sha256"].asString(),
+                                           work,plan,principals);
+  auto cases = object(), candidates = object(), overlaps = object(), catalog_comparison = array();
+  for (Json::ArrayIndex i=0; i<verdicts.size(); ++i) {
+    const auto &row = verdicts[i];
+    if (i<base_cases)
+      check(dump(row) == dump(prepared["oracle_cases"][i]),"Approved GMP independent base cases changed");
+    const auto &expected = row["expected"];
+    const bool refuse = expected["status"] == "refused";
+    cases[row["candidate_id"].asString()].append(object({{"bytes",dump(row["arguments"],false)},
+        {"expected",refuse ? J() : expected["values"]},{"refuse",refuse},{"refusal_reason",expected["reason"]}}));
+  }
+  auto comparisons = grant["comparison_catalogs"];
+  comparisons.append(parent);
+  for (const auto &comparison : comparisons) {
+    const Path package = comparison["path"].asString();
+    const auto actual = load(package / "manifest.json");
+    check(comparison["sha256"] == digest(package / "manifest.json") &&
+          actual["files"]["contracts.json"] == digest(package / "contracts.json") &&
+          actual["files"]["bundle/providers/contracts.json"] == digest(package / "bundle/providers/contracts.json"),
+          "Unverified GMP overlap comparison catalog");
+    const auto raw = load(package / "bundle/providers/contracts.json");
+    const auto contracts = load(package / "contracts.json");
+    auto hits = array();
+    for (const auto &row : raw["providers"]) {
+      auto name = row["call"].asString();
+      if (const auto ns = name.rfind("::"); ns != name.npos)
+        name.erase(0,ns+2);
+      if (symbols.contains(name) || (name.starts_with("gmp_") && operations.contains(name.substr(4)))) {
+        overlaps[name] = row["id"];
+        hits.append(row["id"]);
+      }
+    }
+    for (const auto &contract : contracts)
+      if (contract["interface"]["semantic_input"] == "bounded signed-64 decimal-string operands as JSON array")
+        check(false,"Existing GMP-shaped behavior requires a cross-catalog oracle comparison");
+    catalog_comparison.append(object({{"catalog",comparison},{"raw_bindings",raw["providers"].size()},
+        {"contracts",contracts.size()},{"exact_callable_overlaps",hits}}));
+  }
+  check(overlaps.empty(),"GMP grant crossed previously cataloged callable identity");
+  for (const auto &id : principals.getMemberNames()) {
+    const auto &row = principals[id], &p = row["profile"];
+    const auto operation = "gmp_" + p["behavior_id"].asString();
+    const auto job = "family-bulk-" + id.substr(0,24);
+    auto candidate = object({{"family","gmp"},{"profile",object({{"id","gmp-integer"},{"from","application/json"},
+         {"meaning",p["behavior_id"]}})},{"operation",operation},{"description","GMP integer " + replace(p["behavior_id"].asString(),"_"," ") +
+         " with ordered decimal-string results"},{"declaration",row},{"source",prepared["source"]},{"cases",cases[id]}});
+    candidate["adapter_sha256"] = sha(gmp_candidate_header(candidate,runtime));
+    check(!candidates.isMember(job),"GMP job identity collision");
+    candidates[job] = candidate;
+  }
+  const auto file_adapter = v5_root() / "fixtures/bulk-gmp-file.hpp";
+  auto counts = prepared["cohort"]["counts"];
+  counts["eligible"] = candidates.size();
+  return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",authority["proposal"]},{"decision",authority["decision"]},
+      {"discovery",grant["source_inventory"]},{"parent",parent},{"limits",grant["limits"]},{"discovery_counts",config["stage_counts"]},
+      {"counts",counts},{"candidates",candidates},{"runtime",object({{"gmp",runtime},{"GMP header",reference("/usr/include/gmp.h",digest("/usr/include/gmp.h"))}})},
+      {"adapter",grant["prepared_adapter"]},{"probe",reference(file_adapter,digest(file_adapter))},{"compiler",grant["compiler"]},
+      {"numeric_scope",object({{"preparation",grant["preparation"]},{"reference_manifest",grant["reference_manifest"]},
+          {"independent_oracle",grant["independent_oracle"]},{"additional_cases",verdicts.size()-base_cases},
+          {"observation_plan_sha256",sha(dump(verdicts))},{"catalog_comparison",catalog_comparison}})},{"production_activation",false}});
+}
 
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,const std::string &handoff_pin,
                    const Path &gir_handoff,const std::string &gir_pin) {

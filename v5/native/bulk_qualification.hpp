@@ -4,11 +4,14 @@
 namespace v5 {
 inline constexpr auto bulk_dispatch = "unllm.bulk-qualification-dispatch/1";
 inline constexpr auto bulk_view = "bulk_qualification";
+inline constexpr auto bulk_successor_view = "bulk_qualification_successor";
 inline constexpr auto bulk_record = "evidence/bulk-qualification/return.json";
 inline constexpr auto bulk_union_view = "bulk_frame_union";
 J publish_bulk_frame_union(const Path &proposal,const std::string &pin);
 J verify_bulk_frame_union(const Path &package,const J &manifest);
 J reviewed_bulk_discovery(const Path &discovery,const std::string &pin);
+J gmp_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
+std::string gmp_candidate_header(const J &candidate,const J &runtime);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
