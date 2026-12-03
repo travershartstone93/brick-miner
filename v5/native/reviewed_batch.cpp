@@ -5,6 +5,9 @@
 #include "family_semantics.hpp"
 #include "database.hpp"
 #include "digest_qualification.hpp"
+#include "frame_ordinary.hpp"
+#include "sqlite_projection.hpp"
+#include "regular_release.hpp"
 #include "migration_reports.hpp"
 #include "qualified_bindings.hpp"
 #include "retained_import.hpp"
@@ -13,6 +16,7 @@
 #include <chrono>
 #include <iterator>
 #include <sys/statvfs.h>
+#include <QByteArray>
 #include <QTemporaryDir>
 
 namespace v5 {
@@ -74,7 +78,7 @@ struct Batch {
   Files conditional_overlay;
   J composition, guarded_receipt;
   J current_import, verified_parent_return;
-  J cumulative_import;
+  J cumulative_import, frame_import;
 };
 constexpr auto cumulative_record = "evidence/cumulative-digest-import/decision.json";
 
@@ -623,6 +627,9 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
         {"request_sha256",batch.selection_pin},{"record",current_import_record}});
+  } else if (!batch.frame_import.isNull()) {
+    views[frame_view] = object({{"version",frame_profile},{"record",frame_record},
+        {"parent_sha256",batch.approval["parent_sha256"]},{"decision_sha256",batch.selection_pin}});
   } else if (!batch.cumulative_import.isNull()) {
     views["cumulative_digest_import"] = object({{"version","unllm.cumulative-digest-import/1"},
         {"record",cumulative_record},{"decision_sha256",batch.selection_pin},
@@ -785,7 +792,7 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     // each sibling, including the numeric-specific role and unit witnesses.
     // Preserve those rows verbatim and validate the newly observed ports here.
     check_semantic_ports(package,selected,array({contract}),load(package / definitions)["providers"]);
-  } else if (!batch.cumulative_import.isNull()) {
+  } else if (!batch.cumulative_import.isNull() || !batch.frame_import.isNull()) {
     const auto identities = batch.selection["members"];
     auto ports = array(), contracts = array();
     for (const auto &row : load(package / "contracts.json"))
@@ -2122,6 +2129,302 @@ J cumulative_digest_completion(const Path &work, const J &queue_batch, bool publ
 }
 } // namespace
 
+namespace {
+void verify_frame_values(const J &source, const J &tests, const J &report, const J &job) {
+  const auto &seen = report["observations"];
+  check(dump(tests) == dump(frame_ordinary_cases(source,job)) &&
+        seen.size() == tests.size() && report["ordinary_complete"] == 1 &&
+        report["baseline_complete"] == 0 && report["exact_removal_complete"] == 0 &&
+        report["call"] == job["task"]["call"],"Frame ordinary evidence is incomplete");
+  for (Json::ArrayIndex i = 0; i < tests.size(); ++i) {
+    const auto &test = tests[i], &observation = seen[i];
+    const auto bytes = QByteArray::fromHex(QByteArray::fromStdString(test["hex"].asString()));
+    check(observation["name"] == test["name"] && observation["input_sha256"] == sha(bytes.toStdString()) &&
+          (test["refuse"].asBool() ?
+           observation["exit"] == 1 && observation["destination_preserved"] == true :
+           observation["exit"] == 0 && dump(observation["value"]) == dump(test["expected"])),
+          "Frame ordinary result differs from its frozen oracle");
+  }
+}
+
+J frame_contract(const Path &draft, const J &review, const J &job, const J &raw, const Path &archive) {
+  const auto &source = review["source"], &task = job["task"];
+  const std::string header = "headers/" + raw["header"].asString();
+  auto claims = object();
+  const auto claim = [&](const char *field, const char *status,const J &detail, const J &evidence) {
+    claims[field] = object({{"status",status},{"detail",detail},{"evidence",evidence}});
+  };
+  for (const auto *field : {"formal_predicates","mathematical_properties","invariants","state_protocol",
+                           "concurrency","thread_affinity","specification_question"})
+    claim(field,"unknown","No separately established claim in this scope.",array());
+  claim("preconditions","declared","Local byte input of at most 4096 bytes; skippable first frame excluded.",array({"scope.json"}));
+  claim("refinements","observed","Numeric payload appears only with the known tag.",array({"integration.json","scope.json"}));
+  claim("ownership","declared","Input is read into caller-owned bounded storage; output is a new metadata document.",array({"scope.json"}));
+  claim("upstream_usage","declared",job["symbol"],array({"scope.json"}));
+  claim("postconditions","observed",task["meaning"],array({"standalone.json","integration.json"}));
+  claim("effects","observed","Guard controls preserved the existing destination or left it absent.",array({"integration.json"}));
+  constexpr auto level = "ordinary-emission-tested";
+  return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
+      {"capability_id",task["id"]},{"provider_id",raw["brick"]},{"legacy_brick",raw["brick"]},
+      {"description",task["meaning"]},{"primary_family","files_storage"},
+      {"facets",object({{"technical_hierarchy",array({"files_storage"})},
+          {"application",array({"compressed file inspection"})},{"construction_role",array({"transform"})},
+          {"abstraction",array({"first standard frame"})},{"implementation_form",array({"public API invocation adapter"})},
+          {"platform",array({"Linux x86_64"})},{"dependencies",array({"signed Zstandard 1.5.7-2","Qt6Core","C++20"})},
+          {"resources",array({"4096 input bytes maximum"})},{"license",array({"BSD-3-Clause OR GPL-2.0-only"})},
+          {"qualification",array({level})}})},
+      {"interface",object({{"callable",raw["call"]},{"structural_input",raw["from"]},{"structural_output",raw["to"]},
+          {"semantic_input","Bounded standard Zstandard frame bytes"},{"semantic_output",task["meaning"]},
+          {"parameters",object()}})},
+      {"claims",claims},{"source",object({{"id","zstd"},{"revision","1.5.7-2"},{"archive_sha256",source["package"]["sha256"]},
+          {"implementation_sha256",digest(draft / header)},{"header",header},
+          {"source_registry_sha256",digest(archive / "sources.json")}})},
+      {"fingerprint",object({{"suite_sha256",digest(archive / "spec.json")},
+          {"observations_sha256",digest(archive / "integration.json")},{"scope","Pinned signed runtime, independent byte oracle and normal emitted program"}})},
+      {"property_signature",array({"effects","postconditions","refinements"})},
+      {"qualification",object({{"level",level},{"independent","standalone.json"},{"integration","integration.json"},
+          {"scope","Local tagged metadata and isolated additive review; no decompression or payload validation"}})}});
+}
+
+void verify_frame_authority(const J &review) {
+  const auto &ref = review["decision"];
+  const auto grant = reviewed_release_decision(pinned_projection_input(ref),ref["sha256"].asString(),
+      "frame_ordinary_qualification","unllm.evaluator-frame-ordinary-qualification-decision/1");
+  const auto proposal = load(pinned_projection_input(grant["proposal"]));
+  check(review["schema"] == frame_profile && review["parent"] == grant["parent"] &&
+        review["proposal"] == grant["proposal"] && review["terminal_evidence"] == grant["terminal_evidence"] &&
+        review["contract"] == grant["contract"] && review["source"] == proposal["source"] &&
+        review["jobs"].size() == grant["members"].size() && review["production_activation"] == false,
+        "Frame stage crossed its approved source, parent or resource scope");
+  const auto terminal = load(pinned_projection_input(grant["terminal_evidence"]));
+  for (Json::ArrayIndex i = 0; i < review["jobs"].size(); ++i) {
+    const auto &job = review["jobs"][i], &terminal_job = terminal["operations"][i];
+    check(job["job"] == grant["members"][i] && terminal_job["job"] == job["job"] &&
+          job["standalone"] == terminal_job["result"] && job["declaration"] == terminal_job["candidate"],
+          "Frame stage exchanged a standalone qualification");
+    (void)pinned_projection_input(job["standalone"]);
+  }
+}
+
+void preserved_frame_interfaces(const Path &parent, const Path &package, const J &manifest,
+                                const J &baseline, const std::string &pin) {
+  const auto original = load(parent.parent_path() / "handoff.json");
+  const auto query = load(pinned_return_file(original["typed_query"]));
+  check(original["catalog"]["path"] == parent.string() &&
+        original["catalog"]["sha256"] == digest(parent / "manifest.json") &&
+        lookup_reviewed_typed_reader(package,pin,query) == array({original["typed_reader"]}),
+        "Frame qualification changed the existing typed SQLite view");
+  (void)check_guarded_members(package,manifest,baseline);
+}
+
+J frame_guard(const Path &parent, const Path &pending, const Path &package, const std::string &pin, const J &review) {
+  const auto previous = load(parent.parent_path() / "handoff.json");
+  auto guard = load(pinned_return_file(previous["conditional_return"]));
+  auto receipt = load(pinned_return_file(previous["conditional_receipt"]));
+  const auto directory = package.parent_path();
+  receipt["manifest_sha256"] = pin;
+  receipt["source_return"] = previous["conditional_return"];
+  receipt["decision_sha256"] = review["decision"]["sha256"];
+  guard["package"] = package.string();
+  guard["manifest_sha256"] = pin;
+  guard["receipt"] = (directory / "receipt.json").string();
+  guard["receipt_sha256"] = sha(dump(receipt));
+  guard["decision_sha256"] = review["decision"]["sha256"];
+  guard["conditional_bindings"] = (package / conditional_records).string();
+  write(pending / "receipt.json",receipt);
+  write(pending / "conditional-handoff.json",guard);
+  return object({{"path",(directory / "conditional-handoff.json").string()},{"sha256",sha(dump(guard))}});
+}
+} // namespace
+
+J publish_frame_ordinary(const Path &parent, const Path &work, const J &review) {
+  verify_frame_authority(review);
+  const Path prepared = review["prepared"].asString(), draft = prepared / "bundle";
+  const auto &source = review["source"];
+  Batch batch;
+  batch.baseline = load(parent / "manifest.json");
+  require_views(parent,batch.baseline);
+  batch.frame_import = review;
+  batch.identities = array();
+  batch.connectors = object();
+  batch.selection["members"] = object();
+  batch.selection_pin = review["decision"]["sha256"].asString();
+  batch.semantic_review = load(parent / reviewed_family_semantics);
+  batch.approval = object({{"parent_sha256",review["parent"]["sha256"]},
+      {"qualification_sha256",review["terminal_evidence"]["sha256"]},{"authority_sha256",batch.selection_pin},
+      {"semantic_evidence_sha256",digest(parent / reviewed_family_semantics)},{"scope",review["contract"]}});
+  auto registry = load(parent / qualified_registry);
+  batch.exact_document = load(parent / qualified_records);
+  auto contracts = load(parent / "contracts.json"), ports = load(parent / "semantic-ports.json");
+  const auto source_entry = object({{"id","zstd"},{"revision","1.5.7-2"},{"sha256",source["package"]["sha256"]},
+      {"signer",source["signer"]},{"license","BSD-3-Clause OR GPL-2.0-only"},
+      {"scope","reviewed local standard-frame metadata only"}});
+  append_row(registry["sources"],source_entry,"id");
+  const auto stage = work / "stage";
+  const auto pending = fresh_run("v5-frame-ordinary-publication");
+  const auto archives = pending / "proof";
+  for (const auto &job : review["jobs"]) {
+    const auto id = job["task"]["id"].asString(), name = job["job"].asString();
+    const auto checked = prepared / name;
+    const auto archive = archives / name;
+    const auto integration = load(checked / "integration.json");
+    const auto tests = load(checked / "cases.json");
+    verify_frame_values(source,tests,integration,job);
+    const auto &raw = integration["raw"];
+    auto exact = file_binding_identity(raw,draft);
+    check(exact["header_sha256"] == integration["header_sha256"] &&
+          integration["runtime_sha256"] == source["runtime"]["sha256"],"Frame emitter crossed header or runtime identity");
+    const auto header = "headers/" + exact["header"].asString();
+    save(archive / "original" / header,bytes(draft / header));
+    save(archive / "LICENSE",bytes(pinned_projection_input(source["license"])));
+    write(archive / "sources.json",object({{"schema","unllm.source-registry/1"},{"sources",array({source_entry})}}));
+    for (const auto *file : {"standalone.json","integration.json","resolved-runtime.txt","goal.json"})
+      save(archive / file,bytes(checked / file));
+    for (const auto *file : {"main.cpp","component.hpp"})
+      save(archive / "emission" / file,bytes(checked / "ordinary" / file));
+    save(archive / "spec.json",bytes(checked / "cases.json"));
+    write(archive / "environment.json",object({{"toolchain",review["toolchain"]},{"runtime",source["runtime"]},
+        {"closure",source["dependency_pins"]},{"signed_header",source["archive_header"]}}));
+    write(archive / "scope.json",object({{"schema",frame_profile},{"declaration",job["declaration"]},
+        {"contract",review["contract"]},{"unit",job["unit"]},{"field",job["field"]},{"raw",raw},
+        {"native_source",source},{"decision",review["decision"]}}));
+    write(archive / "tested-programs.json",object({{"verdict","passed"},{"programs_sha256",object({
+        {"direct",load(archive / "standalone.json")["program_sha256"]},{"ordinary",integration["program_sha256"]}})},
+        {"integration_sha256",digest(archive / "integration.json")},{"standalone_sha256",digest(archive / "standalone.json")},
+        {"environment_sha256",digest(archive / "environment.json")},{"spec_sha256",digest(archive / "spec.json")}}));
+    const auto contract = frame_contract(draft,review,job,raw,archive);
+    validate(contract,load(parent / "contract.schema.json"));
+    write(archive / "contract.json",contract);
+    exact["contract_sha256"] = digest(archive / "contract.json");
+    exact["qualification"] = contract["qualification"]["level"];
+    const auto entry = seal_exact_archive(archive,batch,exact,object({
+        {"catalog_sha256",review["parent"]["sha256"]},{"source_stage_sha256",review["terminal_evidence"]["sha256"]},
+        {"scope",frame_profile}}));
+    batch.exact_document["records"].append(entry);
+    batch.identities.append(exact);
+    batch.selection["members"][id] = exact["contract_sha256"];
+    contracts.append(contract);
+    for (const auto &port : semantic_ports(contract,raw,J()))
+      ports.append(port);
+    batch.overlay["bundle/" + header] = bytes(draft / header);
+    batch.frame_import["members"].append(entry);
+  }
+  for (const auto *member : {"catalog.json","components.json","providers/contracts.json","reviews.json"})
+    batch.overlay["bundle/" + std::string(member)] = bytes(draft / member);
+  batch.overlay[qualified_registry] = dump(registry);
+  batch.overlay[qualified_records] = dump(batch.exact_document);
+  batch.overlay["contracts.json"] = dump(contracts);
+  batch.overlay["semantic-ports.json"] = dump(ports);
+  batch.overlay[frame_record] = dump(batch.frame_import);
+  stage_in(parent,batch,pending);
+  fs::rename(pending / "receipt.json",pending / "catalog-review.json");
+  const auto package = stage / "package", built = pending / "package";
+  const auto manifest = load(built / "manifest.json");
+  const auto pin = digest(built / "manifest.json");
+  preserved_frame_interfaces(parent,built,manifest,batch.baseline,pin);
+  for (const auto *helper : {"qualified-query","tantivy-query","category-query"})
+    fs::remove(pending / helper);
+  const auto guard = frame_guard(parent,pending,package,pin,review);
+  const auto handoff = object({{"schema","unllm.frame-metadata-return/1"},{"status","verified"},
+      {"catalog",object({{"path",package.string()},{"sha256",pin}})},
+      {"parent",review["parent"]},{"decision",review["decision"]},{"members",batch.frame_import["members"]},
+      {"ordinary_review",object({{"path",(package / frame_record).string()},{"sha256",manifest["files"][frame_record]}})},
+      {"conditional_return",guard},{"attempts_this_invocation",batch.identities.size()},
+      {"standalone_replays",0},{"production_activation",false}});
+  write(pending / "handoff.json",handoff);
+  fs::remove_all(archives);
+  run({"sync","-f",pending});
+  fs::rename(pending,stage);
+  run({"sync","-f",stage});
+  return handoff;
+}
+
+J verify_frame_ordinary_catalog(const Path &package, const J &manifest) {
+  const auto review = load(project_file(package,frame_record));
+  verify_frame_authority(review);
+  const auto parent = Path(review["parent"]["path"].asString());
+  const auto baseline = checked_local_inventory(review["parent"]);
+  const auto view = manifest["interfaces"][frame_view];
+  check(view == object({{"version",frame_profile},{"record",frame_record},{"parent_sha256",review["parent"]["sha256"]},
+      {"decision_sha256",review["decision"]["sha256"]}}) &&
+      review["jobs"].size() == review["members"].size(),"Invalid frame ordinary interface");
+  auto interfaces = manifest["interfaces"];
+  interfaces.removeMember(frame_view);
+  check(interfaces == baseline["interfaces"],"Frame package changed inherited interfaces");
+  const auto &files = manifest["files"];
+  const auto &inherited = baseline["files"];
+  const std::set<std::string> registrations{definitions,"bundle/catalog.json","bundle/components.json","bundle/reviews.json",
+      "contracts.json","semantic-ports.json",qualified_records,qualified_registry};
+  for (const auto &file : inherited.getMemberNames())
+    if (!registrations.contains(file) && !rebuilt(file,true))
+      check(files[file] == inherited[file],"Frame package changed inherited evidence: " + file);
+  const auto intact = [&](const char *name, size_t additions) {
+    auto current = load(package / name);
+    const auto old = load(parent / name);
+    check(current.isArray() && current.size() == old.size() + additions,
+          "Frame package has an inconsistent catalog delta: " + std::string(name));
+    current.resize(old.size());
+    check(dump(current) == dump(old),"Frame package changed inherited rows: " + std::string(name));
+  };
+  intact("bundle/catalog.json",review["jobs"].size());
+  intact("bundle/components.json",review["jobs"].size());
+  intact("contracts.json",review["jobs"].size());
+  intact("semantic-ports.json",2*review["jobs"].size());
+  auto exact = load(parent / qualified_records);
+  J ids = array();
+  for (const auto &contract : load(parent / "contracts.json"))
+    ids.append(contract["capability_id"]);
+  for (const auto &contract : load(parent / "class-contracts.json"))
+    ids.append(contract["provider_id"]);
+  const auto defs = load(package / definitions);
+  auto prior = registration(defs);
+  const auto old = registration(load(parent / definitions));
+  check(prior["providers"].size() == old["providers"].size() + review["jobs"].size(),
+        "Frame package did not add exactly its approved raw bindings");
+  auto records = array();
+  for (Json::ArrayIndex i=0; i<review["jobs"].size(); ++i) {
+    const auto &job = review["jobs"][i], &entry = review["members"][i], &binding = entry["binding"];
+    const auto id = job["task"]["id"].asString();
+    const auto contract_path = project_file(package,entry["contract"].asString());
+    const auto archive = contract_path.parent_path();
+    const auto contract = load(contract_path);
+    const auto report = load(archive / "integration.json");
+    verify_frame_values(review["source"],load(archive / "spec.json"),report,job);
+    auto raw = file_binding_identity(by_id(defs["providers"],"id",id),package / "bundle");
+    raw["contract_sha256"] = digest(contract_path);
+    raw["qualification"] = "ordinary-emission-tested";
+    check(raw == binding && contract["capability_id"] == id &&
+          contract["source"]["implementation_sha256"] == raw["header_sha256"] && raw["call"] == job["task"]["call"] &&
+          load(archive / "scope.json")["contract"] == review["contract"] &&
+          load(archive / "scope.json")["unit"] == job["unit"] &&
+          digest(archive / "standalone.json") == job["standalone"]["sha256"].asString() &&
+          report["runtime_sha256"] == review["source"]["runtime"]["sha256"],
+          "Frame archived qualification does not match its exact raw/header/contract identity");
+    const auto local_manifest = load(archive / "manifest.json");
+    auto actual = tree_hashes(archive);
+    actual.removeMember("manifest.json");
+    check(entry["manifest_sha256"] == digest(archive / "manifest.json") &&
+          local_manifest["files"] == actual && local_manifest["binding_id"] == binding["logical_id"] &&
+          local_manifest["catalog_sha256"] == review["parent"]["sha256"],
+          "Frame archive seal does not match its exact binding and approved parent");
+    validate(contract,load(package / "contract.schema.json"));
+    verify_binding_records(archive,array({binding}));
+    exact["records"].append(entry);
+    ids.append(id);
+    prior["outcomes"].removeMember(id);
+  }
+  prior["providers"].resize(old["providers"].size());
+  check(dump(prior) == dump(old),"Frame package changed unselected provider registrations");
+  check(dump(exact) == dump(load(package / qualified_records)),"Frame package changed inherited exact bindings");
+  for (const auto &entry : exact["records"])
+    records.append(entry["binding"]);
+  verify_exact_binding_table(package / "contracts.sqlite",records);
+  verify_qualified_categories(package,load(parent / qualified_parent),exact["records"],
+      qualified_category_interface(),category_discovery_interface());
+  const auto pin = digest(package / "manifest.json");
+  preserved_frame_interfaces(parent,package,manifest,baseline,pin);
+  return ids;
+}
 J verify_cumulative_digest_catalog(const Path &package, const J &manifest) {
   const auto &view = manifest["interfaces"]["cumulative_digest_import"];
   const Path work = view["queue"].asString();

@@ -4,6 +4,7 @@
 #include "digest_qualification.hpp"
 #include "reviewed_batch.hpp"
 #include "regular_release.hpp"
+#include "frame_ordinary.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -19,6 +20,7 @@ int main(int argc, char **argv) try {
                  "DIR | cancel DIR | verify PACKAGE SHA256 | qualify-record-digests DECISION SHA256 | "
                  "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES | "
                  "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
+                 "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "publish-regular-release DECISION SHA256\n";
     return 0;
   }
@@ -39,6 +41,12 @@ int main(int argc, char **argv) try {
   if (cmd == "qualify-record-digests") {
     check(argc == 4,"Expected an approved ordinary digest decision and its digest");
     std::cout << dump(qualify_ordinary_digest_batch(fs::canonical(argv[2]),argv[3]));
+    return 0;
+  }
+  if (cmd == "qualify-frame-ordinary") {
+    check(argc == 4 || (argc == 5 && std::string_view(argv[4]) == "--preflight"),
+          "Expected a reviewed frame decision and its digest");
+    std::cout << dump(qualify_frame_ordinary(fs::canonical(argv[2]),argv[3],argc == 5));
     return 0;
   }
   if (cmd == "publish-regular-release") {
