@@ -8,6 +8,7 @@
 #include "picker_inventory.hpp"
 #include "qualified_bindings.hpp"
 #include "reviewed_batch.hpp"
+#include "run_relation_review.hpp"
 #include "utc_family.hpp"
 #include <algorithm>
 #include <iostream>
@@ -754,6 +755,17 @@ int main(int argc, char **argv) try {
         fs::canonical(argv[4]),argv[5],verify_numeric_demand));
     return 0;
   }
+  if (action == "--review-current-run-relation" || action == "--verify-current-run-relation") {
+    const bool verify_review = action == "--verify-current-run-relation";
+    check(argc == (verify_review ? 6 : 4),"Expected HANDOFF SHA256 [REVIEW SHA256]");
+    const auto review = dump(review_current_run_relation(fs::canonical(argv[2]),argv[3],verify_numeric_demand));
+    if (verify_review) {
+      const auto recorded = bytes(fs::canonical(argv[4]));
+      check(sha(recorded) == argv[5] && recorded == review,"Current run relation receipt differs from verified observations");
+    }
+    std::cout << review;
+    return 0;
+  }
   if (action == "--stage-reviewed-family-return") {
     check(argc == 6, "Expected PARENT FAMILY_STAGE DIRECTION SHA256");
     const auto out = stage_reviewed_family_return(fs::canonical(argv[2]),fs::canonical(argv[3]),
@@ -989,6 +1001,7 @@ int main(int argc, char **argv) try {
       "--stage-reviewed-local-batch PARENT QUALIFICATION SELECTION SHA256, "
       "--verify-reviewed-local-batch PACKAGE SHA256 PARENT QUALIFICATION SELECTION SHA256, "
       "--stage-reviewed-sibling-catalog PLAN SHA256, --verify-reviewed-sibling-catalog PACKAGE SHA256 PLAN SHA256, "
+      "--review-current-run-relation HANDOFF SHA256, --verify-current-run-relation HANDOFF SHA256 REVIEW SHA256, "
       "--stage-reviewed-family-return PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--verify-reviewed-family-return PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--stage-numeric-additive PARENT SHA256 TRIAL SHA256, "

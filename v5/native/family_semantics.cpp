@@ -164,7 +164,7 @@ void extend_family_vocabulary(J &vocabulary, const J &facts) {
     insert_term(vocabulary["units"],position_unit,position_definition);
 }
 
-J family_semantic_ports(const J &contract, const J &raw, const J &facts) {
+J family_semantic_ports(const J &contract, const J &raw, const J &facts, const std::string &citation) {
   check(facts["input_restriction"]["discharge_required"] == false,
         "Refinement lacks a supported ordinary input-discharge path");
   auto result = array();
@@ -178,7 +178,7 @@ J family_semantic_ports(const J &contract, const J &raw, const J &facts) {
     row["detail"] = facts["observation_scope"];
     // The ordinary reader accepts direct evidence files and named fragments.
     // The fragment itself carries the nested witness digests for producer replay.
-    row["evidence"] = array({std::string(reviewed_family_semantics) + "#" + id});
+    row["evidence"] = array({citation.empty() ? std::string(reviewed_family_semantics) + "#" + id : citation});
     result.append(row);
   }
   return result;
