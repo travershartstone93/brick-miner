@@ -22,6 +22,8 @@ constexpr auto approval_member = "evidence/reviewed-local-approval.json";
 constexpr auto definitions = "bundle/providers/contracts.json";
 constexpr auto queue_return_version = "unllm.reviewed-family-queue-return/1";
 constexpr auto export_authorities_version = "unllm.reviewed-family-export-authorities/1";
+constexpr auto conditional_version = "unllm.conditional-family-bindings/1";
+constexpr auto conditional_records = "conditional-bindings.json";
 using Rows = std::vector<Strings>;
 
 Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
@@ -33,6 +35,8 @@ struct Batch {
   J semantic_review;
   std::string selection_pin, registry_pin;
   Files overlay;
+  J conditional_members;
+  Files conditional_overlay;
 };
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
@@ -288,10 +292,97 @@ struct FamilyReturnProof {
   J scored;
   std::string receipt_pin, authority_pin, return_name;
   bool semantic;
+  bool conditional = false;
 };
 
+void record_conditional_member(Batch &batch, const Path &trial, const J &member,
+                               const J &contract, const J &facts, const J &raw,
+                               const J &component, const J &card, const J &approved_source,
+                               const J &result, const std::string &prefix) {
+  const auto identity = file_binding_identity(raw,trial / "bundle");
+  const auto &source = result["source"], &decl = result["declaration"];
+  const auto &key = identity["key"], &interface = contract["interface"];
+  const auto &original = contract["source"], &restriction = facts["input_restriction"];
+  const auto id = key["binding_id"].asString(), logical = identity["logical_id"].asString();
+  const auto header = original["header"].asString();
+  check(identity == member["binding"] && member["contract_sha256"] == sha(dump(contract)) &&
+        raw["effect"] == id && raw["args"] == array() && raw["call"] == interface["callable"] &&
+        key["from"] == "strings" && key["to"] == "strings" && interface["parameters"] == object() &&
+        interface["structural_input"] == key["from"] && interface["structural_output"] == key["to"] &&
+        contract["claims"]["postconditions"]["status"] == "observed" &&
+        component["id"] == key["component_id"] && card["id"] == key["component_id"] &&
+        component["operation"] == id && component["header"] == raw["header"] &&
+        component["source"] == header && component["packages"].isArray() &&
+        identity["header_sha256"] == original["implementation_sha256"] &&
+        digest(project_file(trial,prefix + "/adapter.hpp")) == identity["header_sha256"].asString(),
+        "Restricted contract or component differs from the measured callable");
+  check(restriction["domain"] == "ascii_byte_records" && restriction["discharge_required"] == true &&
+        restriction["invalid_input_behavior"] == "unobserved_in_the_frozen_case_set",
+        "Unsupported conditional input proof");
+  check(source["runtime_state"] == "matched" && source["id"] == original["id"] &&
+        source["sha256"] == original["archive_sha256"] && source["version"] == original["revision"],
+        "Missing restricted source identity");
+  for (const auto &name : approved_source.getMemberNames())
+    check(source[name] == approved_source[name],"Restricted source grant differs: " + name);
+  check(!approved_source.isNull() && original["source_registry_sha256"] ==
+        batch.trial["files"]["evidence/family-batch/grant.json"] &&
+        source["member_sha256"][decl["member"].asString()] == decl["header_sha256"],
+        "Restricted declaration or source registry differs");
+  const auto direct = load(project_file(trial,prefix + "/standalone.json"));
+  const auto ordinary = load(project_file(trial,prefix + "/integration.json"))["arms"]["staged"];
+  const auto tested = load(project_file(trial,prefix + "/tested-programs.json"));
+  check(tested["program_sha256"]["direct"] == direct["binary_sha256"] &&
+        tested["program_sha256"]["staged/program"] == ordinary["binary_sha256"] &&
+        tested["checked_outputs"]["standalone.json"] == facts["witness_sha256"]["standalone.json"] &&
+        tested["checked_outputs"]["integration.json"] == facts["witness_sha256"]["integration.json"],
+        "Restricted program identity crossed the measured observations");
+  const auto declaration_path = decl["member"].asString();
+  for (const auto &build : {direct["build"],ordinary["build"]}) {
+    check(build["compiler_sha256"].isString() &&
+          build["system_headers"]["/" + declaration_path] == decl["header_sha256"],
+          "Restricted declaration is outside the measured build");
+    for (const auto &runtime : source["runtime"]) {
+      const auto path = runtime.asString(), pin = source["member_sha256"][path].asString();
+      const auto &libraries = build["resolved_libraries"];
+      check(!pin.empty() && std::any_of(libraries.begin(),libraries.end(),[&](const J &library) {
+        return library["path"] == "/" + path && library["sha256"] == pin;
+      }),"Restricted runtime is outside the measured build: " + path);
+    }
+  }
+  const auto archive = "conditional/" + logical + "/";
+  const auto contract_path = archive + "contract.json";
+  batch.conditional_overlay.emplace(contract_path,dump(contract));
+  batch.conditional_overlay.emplace(archive + header,bytes(project_file(trial,"bundle/" + header)));
+  auto witnesses = object();
+  for (const auto &name : facts["witness_sha256"].getMemberNames())
+    witnesses[prefix + "/" + name] = facts["witness_sha256"][name];
+  auto closure = object();
+  for (const auto &path : batch.trial["files"].getMemberNames())
+    if (path.starts_with(prefix + "/") && !witnesses.isMember(path)) {
+      const auto detached = archive + path.substr(prefix.size()+1);
+      batch.conditional_overlay.emplace(detached,bytes(project_file(trial,path)));
+      closure[detached] = batch.trial["files"][path];
+    }
+  batch.conditional_members.append(object({{"disposition","requires_argument_proof"},{"key",key},
+      {"logical_id",logical},{"binding",raw},{"binding_sha256",identity["binding_sha256"]},
+      {"implementation",object({{"path",archive + header},{"sha256",identity["header_sha256"]}})},
+      {"contract",contract_path},{"producer_contract_sha256",member["contract_sha256"]},
+      {"component",component},{"card",card},{"source",source},{"declaration",decl},{"closure",closure},
+      {"abi",object({{"call",identity["call"]},{"argument_count",1},{"input_port",key["from"]},
+          {"output_port",key["to"]},{"parameter_cpp_type","const std::vector<std::string>&"},
+          {"return_cpp_type","std::vector<std::string>"},{"compiler_sha256",direct["build"]["compiler_sha256"]},
+          {"direct_build_sha256",sha(dump(direct["build"]))},{"ordinary_build_sha256",sha(dump(ordinary["build"]))},
+          {"program_sha256",tested["program_sha256"]}})},
+      {"input",facts["input"]},{"output",facts["output"]},{"output_role_definition",facts["output_role_definition"]},
+      {"observation_scope",facts["observation_scope"]},{"restriction",restriction},{"witnesses",witnesses},
+      {"required_argument_proof",object({{"argument_index",0},{"input_port",key["from"]},
+          {"predicate",restriction["domain"]},{"scope","every_byte_of_every_record"},
+          {"failure","reject_before_consumer"}})},
+      {"additional_limits","The ASCII predicate proves only byte range. Length and allocation bounds, framing, destination effects and any narrower domain need separate evidence."}}));
+}
+
 Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyReturnProof &approval) {
-  const auto &[scored,receipt_pin,pin,return_name,semantic] = approval;
+  const auto &[scored,receipt_pin,pin,return_name,semantic,conditional] = approval;
   const auto parent_pin = scored["parent_sha256"].asString();
   const auto trial_pin = scored["stage"]["manifest_sha256"].asString();
   const auto proof = verify_scoped_family_stage(trial,trial_pin,parent_pin);
@@ -358,6 +449,11 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyR
       if (semantic)
         batch.semantic_review[id] = object({{"disposition","pending_input_refinement"},
             {"key",key},{"producer_contract_sha256",member["contract_sha256"]},{"facts",facts}});
+      if (conditional)
+        record_conditional_member(batch,trial,member,c,facts,by_id(trial_raw["providers"],"id",id),
+                                  by_id(trial_components,"id",key["component_id"]),
+                                  by_id(trial_cards,"id",key["component_id"]),
+                                  by_id(frozen["packages"],"id",c["source"]["id"]),result,prefix);
       continue;
     }
     check(form == "two-iterator-position" && key["from"] == "strings" && key["to"] == "integers" &&
@@ -718,8 +814,10 @@ std::string authority_input(const Path &file) {
 
 J export_policy(const std::string &input) {
   const auto policy = parse(input);
-  check(policy["schema"] == export_authorities_version && policy.size() == 2 &&
-        policy["scopes"].isObject(),"Invalid reviewed family export authority registry");
+  const bool conditional = policy.isMember("conditional_scopes");
+  check(policy["schema"] == export_authorities_version && policy.size() == (conditional ? 3u : 2u) &&
+        policy["scopes"].isObject() && (!conditional || policy["conditional_scopes"].isObject()),
+        "Invalid reviewed family export authority registry");
   return policy;
 }
 
@@ -873,6 +971,136 @@ J queue_return_handoff(const Path &dir, const Path &published, const Path &paren
       {"production_activation",false}});
 }
 
+Files conditional_evidence(const Path &dir, const J &pins) {
+  Files found;
+  check(pins.isObject() && pins.size() == 3,"Invalid conditional export authority");
+  require_readonly(dir);
+  for (const auto *name : {"conditional-direction.txt","predecessor-handoff.json","consumer-example.json"}) {
+    const auto input = authority_input(dir / name);
+    require_readonly(dir / name);
+    check(pins[name] == sha(input),"Conditional authority pin differs: " + std::string(name));
+    found.emplace(name,input);
+  }
+  return found;
+}
+
+void check_conditional_example(const J &example, const J &prior, const Batch &batch) {
+  const auto &guard = example["guard"], &pending = example["pending"];
+  check(example["schema"] == "unllm.record-domain-edge-review/1" &&
+        example["catalog_sha256"] == prior["manifest_sha256"] &&
+        example["producer_receipt_sha256"] == prior["receipt_sha256"] && pending.isArray() &&
+        batch.conditional_members.size() == batch.approval["pending"].size() &&
+        pending.size() == batch.conditional_members.size() && !pending.empty(),
+        "Consumer proof example differs from the reviewed conditional cohort");
+  for (const auto &row : batch.conditional_members) {
+    const auto record = by_id(pending,"logical_id",row["logical_id"]);
+    const auto &requirement = row["required_argument_proof"], &argument = record["argument_domain"];
+    check(record["key"] == row["key"] && record["binding"] == row["binding"] &&
+          record["binding_sha256"] == row["binding_sha256"] &&
+          record["producer_contract_sha256"] == row["producer_contract_sha256"] &&
+          record["restriction"] == row["restriction"] && record["witnesses"] == row["witnesses"] &&
+          record["binding_admission"]["admitted"] == false && record["binding_admission"]["executed"] == false &&
+          argument["argument_index"] == requirement["argument_index"] &&
+          argument["input_port"] == requirement["input_port"] &&
+          guard["predicate"] == requirement["predicate"] && guard["scope"] == requirement["scope"] &&
+          guard["failure"] == requirement["failure"],"Consumer example crossed a callable, contract or argument requirement");
+  }
+}
+
+J conditional_return(const Path &published, const Path &parent, const Path &evidence,
+                     const J &pins, const std::string &policy_input, const J &origin,
+                     const std::string &completion, Batch &batch) {
+  require_readonly(export_authorities());
+  const auto inputs = conditional_evidence(evidence,pins);
+  const auto prior = parse(inputs.at("predecessor-handoff.json"));
+  const auto &prior_origin = prior["origin"];
+  const Path prior_package = prior["package"].asString(), prior_receipt = prior["receipt"].asString();
+  auto stable_origin = origin;
+  for (const auto *field : {"scored_receipt","scored_package","parent","authority","operator_registry"})
+    stable_origin.removeMember(field);
+  for (const auto &field : stable_origin.getMemberNames())
+    check(prior_origin[field] == stable_origin[field],"Conditional predecessor crossed completion: " + field);
+  check(prior["status"] == "verified" && prior["schema"] == queue_return_version &&
+        prior_receipt == prior_package.parent_path() / "receipt.json" &&
+        digest(prior_receipt) == prior["receipt_sha256"].asString() && prior["production_activation"] == false,
+        "Conditional predecessor handoff or review receipt differs");
+  const auto verified = readback(parent,prior_package,prior["manifest_sha256"].asString(),batch);
+  const auto stored = load(prior_receipt);
+  for (const auto &field : verified.getMemberNames())
+    check(dump(verified[field]) == dump(stored[field]),"Conditional predecessor receipt differs: " + field);
+  check_conditional_example(parse(inputs.at("consumer-example.json")),prior,batch);
+
+  J manifest = load(prior_package / "manifest.json");
+  const J inherited = manifest["files"];
+  check(!manifest["interfaces"].isMember("conditional_bindings"),"Conditional predecessor already has an opt-in view");
+  for (const auto &member : batch.conditional_members)
+    for (const auto &path : member["witnesses"].getMemberNames())
+      check(inherited[path] == member["witnesses"][path],"Conditional witness differs from the predecessor");
+  const auto view = object({{"schema",conditional_version},{"document",conditional_records},
+      {"predecessor_manifest_sha256",prior["manifest_sha256"]},{"predecessor_receipt_sha256",prior["receipt_sha256"]},
+      {"completion_sha256",origin["scored_receipt_sha256"]},{"qualification_sha256",origin["qualification_sha256"]},
+      {"authority_sha256",pins["conditional-direction.txt"]},{"operator_scope_sha256",origin["operator_scope_sha256"]},
+      {"ordinary_lookup","excluded"}});
+  auto document = view;
+  document["members"] = batch.conditional_members;
+  document["consumer_interface_example"] = object({{"sha256",pins["consumer-example.json"]},
+      {"scope","interface_example_only"},{"discharges_call_requirements",false}});
+  check(batch.conditional_overlay.emplace(conditional_records,dump(document)).second,
+        "Repeated conditional bindings projection");
+  manifest["interfaces"]["conditional_bindings"] = view;
+  for (const auto &[path,data] : batch.conditional_overlay) {
+    check(!inherited.isMember(path),"Conditional return would replace an inherited file: " + path);
+    manifest["files"][path] = sha(data);
+  }
+  const auto manifest_pin = sha(dump(manifest)), document_pin = sha(dump(document));
+  const auto receipt = object({{"schema","unllm.conditional-family-return-receipt/1"},{"status","verified"},
+      {"manifest_sha256",manifest_pin},{"conditional_bindings_sha256",document_pin},{"lineage",view},
+      {"predecessor_handoff_sha256",pins["predecessor-handoff.json"]},
+      {"inherited_files",inherited.size()},{"conditional_members",batch.conditional_members.size()},
+      {"ordinary_members",verified["members"]},{"acquisition_attempts_this_return",0},
+      {"provider_executions_this_return",0},{"new_qualifications_this_return",0},{"production_activation",false}});
+  const auto handoff = object({{"schema","unllm.conditional-family-queue-return/1"},{"status","verified"},
+      {"package",(published / "package").string()},{"manifest_sha256",manifest_pin},
+      {"receipt",(published / "receipt.json").string()},{"receipt_sha256",sha(dump(receipt))},
+      {"conditional_bindings",(published / "package" / conditional_records).string()},
+      {"conditional_bindings_sha256",document_pin},{"origin",origin}});
+  const auto verify_output = [&](const Path &dir) {
+    auto actual = tree_hashes(dir / "package");
+    actual.removeMember("manifest.json");
+    check(actual == manifest["files"] && bytes(dir / "package/manifest.json") == dump(manifest),
+          "Conditional package differs from the derived callable, contract, proof requirement or inherited files");
+    check(authority_input(dir / "receipt.json") == dump(receipt) &&
+          authority_input(dir / "handoff.json") == dump(handoff) &&
+          authority_input(dir / "completion.json") == completion,
+          "Conditional handoff, receipt or completion differs from the derived review");
+  };
+  if (fs::exists(published)) {
+    verify_output(published);
+    return handoff;
+  }
+  check_queue_space(published.parent_path(),load(v5_root() / "sources.json")["queue_policy"]["limits"]);
+  auto pending = published;
+  pending += ".partial";
+  check(!fs::is_symlink(pending),"Unsafe pending conditional return directory");
+  if (fs::exists(pending))
+    fs::rename(pending,fresh_run("v5-interrupted-conditional-return") / "unfinished");
+  check(fs::create_directory(pending),"Cannot reserve conditional return directory");
+  fs::copy(prior_package,pending / "package",fs::copy_options::recursive);
+  for (const auto &[path,data] : batch.conditional_overlay)
+    save(pending / "package" / path,data);
+  write(pending / "package/manifest.json",manifest);
+  write(pending / "receipt.json",receipt);
+  write(pending / "handoff.json",handoff);
+  save(pending / "completion.json",completion);
+  verify_output(pending);
+  check(authority_input(export_authorities()) == policy_input && conditional_evidence(evidence,pins) == inputs,
+        "Conditional authority changed before publication");
+  run({"sync","-f",pending});
+  fs::rename(pending,published);
+  run({"sync","-f",published.parent_path()});
+  return handoff;
+}
+
 Batch legacy_batch(const Path &parent, const std::string &parent_pin,
                    const Path &trial, const std::string &trial_pin, NumericStageVerifier &verify_numeric) {
   const auto registry = load(registry_file());
@@ -952,6 +1180,10 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish, boo
   }
   const auto &pins = grant["evidence"], &frozen = batch["freeze"];
   const auto scope_pin = scope_digest(freeze_pin,grant);
+  const auto &conditional_pins = policy["conditional_scopes"][scope_pin];
+  const bool conditional = !conditional_pins.isNull();
+  check(conditional ? replay : !fs::exists(evidence / "conditional-direction.txt"),
+        "Conditional family export requires a trusted terminal replay scope");
   const auto input = export_evidence(evidence,pins,migrated,replay);
   const auto &release = input.at("release.txt");
   const Path trial = work / "family-stage/package", parent = evidence / "parent";
@@ -972,7 +1204,7 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish, boo
 
   const auto custody = migrated ? J() : coordinator_custody(work,batch,coordinator);
   auto published = work;
-  published += "-reviewed-return";
+  published += conditional ? "-conditional-reviewed-return" : "-reviewed-return";
   check(!fs::is_symlink(published),"Unsafe reviewed return directory");
   // A completed historical queue previously required its exact outcome pins
   // even to report the awaiting state. Keep that compatibility check.
@@ -991,8 +1223,8 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish, boo
     return object({{"status","awaiting_reviewed_export"}});
   const auto completion_bytes = migrated ? input.at("completion.json") : dump(scored);
   const auto completion_pin = sha(completion_bytes);
-  const auto prepared = prepare_family_return(parent,trial,{scored,completion_pin,
-      pins["export-decision.txt"].asString(),grant["return_name"].asString(),true});
+  auto prepared = prepare_family_return(parent,trial,{scored,completion_pin,
+      pins["export-decision.txt"].asString(),grant["return_name"].asString(),true,conditional});
   auto origin = object({{"scored_receipt",((migrated ? evidence : published) / "completion.json").string()},
       {"scored_receipt_sha256",completion_pin},
       {"scored_package",trial.string()},{"qualification_sha256",scored["stage"]["manifest_sha256"]},
@@ -1003,6 +1235,8 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish, boo
       {"operator_scope_sha256",scope_pin},{"decision_kind",grant["decision_kind"]}});
   if (!migrated)
     origin["coordinator_custody"] = custody;
+  if (conditional)
+    return conditional_return(published,parent,evidence,conditional_pins,policy_input,origin,completion_bytes,prepared);
   if (fs::exists(published)) {
     if (!migrated)
       check(authority_input(published / "completion.json") == completion_bytes,
