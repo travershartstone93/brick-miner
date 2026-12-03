@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <QTemporaryDir>
 
 namespace v5 {
 namespace {
@@ -24,16 +25,18 @@ Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
 
 struct Batch {
   J baseline, trial, selection, approval, identities, connectors;
+  J exact_document;
   std::string selection_pin, registry_pin;
   Files overlay;
 };
 
-bool rebuilt(const std::string &path) {
+bool rebuilt(const std::string &path, bool qualified_delta) {
   return path == "contracts.sqlite" || path == "coverage.json" || path == "cross-check.json" ||
          path == qualified_compatibility_coverage ||
          path == "bundle/SHA256SUMS" || path == "bundle/verification.json" ||
          path.starts_with("packs/brickcontracts/") || path.starts_with("facts/") ||
-         path.starts_with("deduced/") || category_discovery_member(path);
+         path.starts_with("deduced/") || category_discovery_member(path) ||
+         (qualified_delta && (path.starts_with("packs/qualified-bindings/") || path.starts_with("binding-facts/")));
 }
 
 void require_views(const Path &package, const J &manifest) {
@@ -217,6 +220,186 @@ Batch prepare(const Path &parent, const Path &trial, const std::string &selectio
   return batch;
 }
 
+J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, const J &member,
+                        const J &contract, const J &source_entry, const std::string &prefix) {
+  auto exact = member["binding"];
+  const auto logical = exact["logical_id"].asString();
+  const auto target = scratch / logical;
+  auto normalized = contract;
+  const auto registry = object({{"schema","unllm.source-registry/1"},{"sources",array({source_entry})}});
+  write(target / "sources.json",registry);
+  normalized["source"]["source_registry_sha256"] = digest(target / "sources.json");
+  write(target / "contract.json",normalized);
+  validate(normalized,load(trial / "contract.schema.json"));
+  exact["contract_sha256"] = digest(target / "contract.json");
+  exact["qualification"] = normalized["qualification"]["level"];
+  const auto header = normalized["source"]["header"].asString();
+  save(target / "original" / header,bytes(project_file(trial,"bundle/" + header)));
+
+  // Retain the original receipts and their claim paths. The detached wrapper
+  // uses the same bytes at the three conventional verifier locations.
+  for (const auto &name : batch.trial["files"].getMemberNames())
+    if (name.starts_with(prefix + "/"))
+      save(target / name,bytes(project_file(trial,name)));
+  for (const auto *name : {"standalone.json","integration.json"})
+    save(target / name,bytes(target / prefix / name));
+  save(target / "spec.json",bytes(target / prefix / "cases.json"));
+  const auto standalone = load(target / "standalone.json");
+  const auto integration = load(target / "integration.json");
+  const auto &arms = integration["arms"];
+  const auto tested = load(target / prefix / "tested-programs.json");
+  check(tested["checked_outputs"]["standalone.json"] == digest(target / "standalone.json") &&
+        tested["checked_outputs"]["integration.json"] == digest(target / "integration.json") &&
+        tested["program_sha256"]["direct"] == standalone["binary_sha256"] &&
+        tested["program_sha256"]["staged/program"] == arms["staged"]["binary_sha256"] &&
+        arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
+        standalone["observations"].size() == load(target / "spec.json").size() &&
+        standalone["observations"].size() == arms["staged"]["observations"].size(),
+        "Saved direct or ordinary qualification was not established through the scored worker");
+  write(target / "environment.json",object({{"standalone",standalone["build"]},
+      {"emitted",arms["staged"]["build"]},{"returned_manifest_sha256",batch.approval["qualification_sha256"]}}));
+  write(target / "tested-programs.json",object({{"verdict","passed"},
+      {"programs_sha256",tested["program_sha256"]},{"standalone_sha256",digest(target / "standalone.json")},
+      {"integration_sha256",digest(target / "integration.json")},{"spec_sha256",digest(target / "spec.json")},
+      {"environment_sha256",digest(target / "environment.json")}}));
+  write(target / "payload.json",object({{"schema","unllm.staged-binding-qualifications/1"},
+      {"catalog_sha256",batch.approval["parent_sha256"]},{"contract_file","contract.json"},
+      {"qualified_logical_id",logical},{"bindings",array({exact})}}));
+  project_binding_records(target);
+  const auto members = tree_hashes(target);
+  write(target / "manifest.json",object({{"schema","unllm.binding-qualification-stage/1"},
+      {"catalog_sha256",batch.approval["parent_sha256"]},{"active_manifest_sha256",batch.baseline["baseline_sha256"]},
+      {"binding_id",logical},{"files",members},{"source_stage_sha256",batch.approval["qualification_sha256"]},
+      {"scope","Reviewed structural exact binding from sealed family observations"}}));
+  const auto archive = "evidence/retained-bindings/" + logical + "/";
+  for (const auto &[name,data] : read_tree(target))
+    check(batch.overlay.emplace(archive + name,data).second,"Repeated exact archive: " + logical);
+  return object({{"binding",exact},{"contract",archive + "contract.json"},{"source_registry",archive + "sources.json"},
+      {"manifest",archive + "manifest.json"},{"manifest_sha256",digest(target / "manifest.json")}});
+}
+
+Batch prepare_family_return(const Path &parent, const Path &trial, const Path &direction, const std::string &pin) {
+  constexpr auto parent_pin = "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff";
+  constexpr auto trial_pin = "fe86649021348a639545c5963377d1ce830e0d53bffc90bb2d567d15ac21f66d";
+  constexpr auto receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
+  constexpr auto authority_pin = "daccb3fecb0e7f2366abc5db08ce0834f6ed52b836c8c085544cb3f2190bd209";
+  const auto published = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/miner-qualified-return-direction.txt";
+  check(direction == published && pin == authority_pin && digest(direction) == pin,
+        "Reviewed family return authority differs");
+  const auto proof = verify(trial,trial_pin);
+  verify(parent,parent_pin);
+  const auto receipt_file = trial.parent_path().parent_path().parent_path() / "scored-receipt.json";
+  const auto scored = load(receipt_file);
+  check(digest(receipt_file) == receipt_pin && scored["stage"]["package"] == trial.string() &&
+        scored["stage"]["manifest_sha256"] == trial_pin &&
+        scored["stage"]["verified_capabilities"] == proof && scored["parent_sha256"] == parent_pin,
+        "Returned family stage differs from the sealed scored receipt");
+  Batch batch;
+  batch.baseline = load(parent / "manifest.json");
+  batch.trial = load(trial / "manifest.json");
+  require_views(parent,batch.baseline);
+  const auto review = load(trial / "evidence/family-batch/qualification.json");
+  const auto frozen = load(trial / "evidence/family-batch/grant.json");
+  check(review["members"] == scored["stage"]["members"] && review["parent_sha256"] == parent_pin,
+        "Family stage members differ from the exhaustion receipt");
+  batch.selection = object({{"schema",selection_version},{"batch","first-scored-family-return"},{"members",object()}});
+  batch.approval = object({{"verifier",family_stage_interface},{"authority_sha256",pin},
+      {"scored_receipt_sha256",receipt_pin},{"parent_sha256",parent_pin},{"qualification_sha256",trial_pin},
+      {"scope","Structural exact-effect admission of tested broad-domain providers only. Semantic lookup needs independently supported role, unit and domain facts."},
+      {"members",object()},{"pending",object()}});
+  batch.identities = array();
+  batch.connectors = object();
+  batch.exact_document = load(parent / qualified_records);
+  auto registry = load(parent / qualified_registry);
+  const auto old_raw = load(parent / definitions);
+  const auto trial_raw = load(trial / definitions);
+  const auto trial_contracts = load(trial / "contracts.json");
+  const auto source_ports = load(trial / "semantic-ports.json");
+  auto cards = load(parent / "bundle/catalog.json"), components = load(parent / "bundle/components.json"), ops = old_raw;
+  const auto trial_cards = load(trial / "bundle/catalog.json"), trial_components = load(trial / "bundle/components.json");
+  const auto scratch_path = runs / "v5-family-exact-evidence-XXXXXX";
+  check_corpus(scratch_path);
+  QTemporaryDir scratch(QString::fromStdString(scratch_path.string()));
+  check(scratch.isValid(),"Expected a private exact qualification scratch directory");
+  for (const auto &member : review["members"]) {
+    const auto id = member["capability"].asString(), prefix = "evidence/family-batch/" + id;
+    const auto &key = member["binding"]["key"];
+    const auto c = by_id(trial_contracts,"capability_id",id);
+    const auto result = load(project_file(trial,prefix + "/result.json"));
+    const auto &form = result["declaration"]["form"];
+    if (form == "bytearray-transform") {
+      check(c["claims"]["preconditions"]["status"] == "declared" &&
+            c["claims"]["preconditions"]["detail"] == "Uses ASCII bytes within each record.",
+            "Unsupported form of restricted record precondition");
+      batch.approval["pending"][id] = object({{"status","unsupported_exact_input_domain"},
+          {"binding",key},{"contract_sha256",member["contract_sha256"]},
+          {"detail","Adapter requires ASCII byte records. The exact-row consumer checks structural ports and observed properties without discharging an ASCII input refinement."}});
+      continue;
+    }
+    check(form == "two-iterator-position" && key["from"] == "strings" && key["to"] == "integers" &&
+          c["claims"]["preconditions"]["detail"] == "Uses a finite ordered sequence of stored byte strings.",
+          "No reviewed broad-domain exact-binding profile for the returned declaration");
+    const auto raw = by_id(trial_raw["providers"],"id",id);
+    const auto component = key["component_id"];
+    check(raw["effect"] == id && raw["args"] == array() && raw["brick"] == component &&
+          file_binding_identity(raw,trial / "bundle") == member["binding"] &&
+          member["contract_sha256"] == sha(dump(c)) &&
+          c["interface"]["parameters"] == object() && c["claims"]["postconditions"]["status"] == "observed",
+          "Family return contract, claim or raw binding differs");
+    for (const auto direction : {"input","output"}) {
+      const auto row = [&](const J &port) {
+        return port["provider"] == component && port["binding"] == id && port["direction"] == direction &&
+            port["contract_hash"] == member["contract_sha256"] && port["role_status"] == "unknown" &&
+            port["unit_status"] == "unknown" && port["cardinality_status"] == "unknown";
+      };
+      check(std::count_if(source_ports.begin(),source_ports.end(),row) == 1,
+            "Expected unknown semantic fields on the exact-effect-only route");
+    }
+    const auto &original = c["source"];
+    const auto authorized = by_id(frozen["packages"],"id",original["id"]);
+    check(authorized["sha256"] == original["archive_sha256"] && authorized["version"] == original["revision"] &&
+          original["source_registry_sha256"] == batch.trial["files"]["evidence/family-batch/grant.json"],
+          "Scored source identity differs from the frozen grant");
+    const auto source = object({{"id",authorized["id"]},{"sha256",authorized["sha256"]},
+        {"revision",authorized["version"]},{"approved_source",authorized},{"authority_sha256",pin}});
+    const auto prior = by_id(registry["sources"],"id",source["id"]);
+    if (prior.isNull())
+      registry["sources"].append(source);
+    else
+      check(prior == source,"The exact return would revise an inherited source approval");
+    const auto entry = sealed_family_archive(scratch.path().toStdString(),batch,trial,member,c,source,prefix);
+    const auto &identity = entry["binding"];
+    batch.exact_document["records"].append(entry);
+    batch.identities.append(identity);
+    batch.selection["members"][id] = identity["contract_sha256"];
+    batch.approval["members"][id] = object({{"binding",identity},{"qualification_manifest_sha256",entry["manifest_sha256"]},
+        {"producer_contract_sha256",member["contract_sha256"]},{"semantic_route","exact-effect only; general role and unit selection pending"}});
+    append_row(ops["providers"],raw,"id");
+    check(ops["outcomes"][id].isNull(),"Returned effect would revise an inherited outcome");
+    ops["outcomes"][id] = trial_raw["outcomes"][id];
+    append_row(cards,by_id(trial_cards,"id",component),"id");
+    append_row(components,by_id(trial_components,"id",component),"id");
+    const auto header = "bundle/" + c["source"]["header"].asString();
+    check(!batch.baseline["files"].isMember(header),"Returned archive would replace an inherited header");
+    batch.overlay[header] = bytes(project_file(trial,header));
+  }
+  check(!batch.identities.empty() && batch.identities.size() + batch.approval["pending"].size() == proof.size(),
+        "Reviewed family return did not account for the complete scored membership");
+  auto reviews = load(parent / "bundle/reviews.json");
+  reviews["catalog"] = cards;
+  const auto registry_file = "evidence/reviewed-local-family-registry.json";
+  auto review_registry = object({{"schema","unllm.reviewed-local-batches/1"},
+      {"batches",object({{"first-scored-family-return",batch.approval}})}});
+  batch.registry_pin = sha(dump(review_registry));
+  batch.selection_pin = sha(dump(batch.selection));
+  for (const auto &[name,value] : std::map<std::string,J>{{"bundle/catalog.json",cards},{"bundle/components.json",components},
+      {definitions,ops},{"bundle/reviews.json",reviews},{qualified_registry,registry},
+      {qualified_records,batch.exact_document},{registry_file,review_registry},
+      {selection_member,batch.selection},{approval_member,batch.approval}})
+    batch.overlay[name] = dump(value);
+  return batch;
+}
+
 J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool historical,
                     bool historical_coverage = false) {
   auto manifest = batch.baseline;
@@ -274,12 +457,22 @@ J excluded(const Path &package, Database &db) {
 
 J memberships(const Path &parent, const Path &package, const Batch &batch) {
   Database before(parent / "contracts.sqlite", true), after(package / "contracts.sqlite", true);
-  Rows expected;
-  for (const auto &row : batch.identities)
-    expected.push_back({row["effect"].asString(), row["key"]["component_id"].asString(), row["contract_sha256"].asString()});
+  const auto exact_only = !batch.exact_document.isNull();
+  Rows expected, expected_exact;
+  for (const auto &row : batch.identities) {
+    const auto &key = row["key"];
+    if (exact_only)
+      expected_exact.push_back({row["logical_id"].asString(),key["component_id"].asString(),key["binding_id"].asString(),
+          key["from"].asString(),key["to"].asString(),row["binding_sha256"].asString(),row["effect"].asString(),
+          row["call"].asString(),row["header"].asString(),row["header_sha256"].asString(),
+          row["contract_sha256"].asString(),row["qualification"].asString()});
+    else
+      expected.push_back({row["effect"].asString(),key["component_id"].asString(),row["contract_sha256"].asString()});
+  }
   std::sort(expected.begin(), expected.end());
+  std::sort(expected_exact.begin(),expected_exact.end());
   check(additive_rows(before, after, "SELECT capability,provider,contract_hash FROM provider") == expected &&
-            additive_rows(before, after, "SELECT * FROM binding").empty() &&
+            additive_rows(before, after, "SELECT * FROM binding") == expected_exact &&
             additive_rows(before, after, "SELECT * FROM category_class_identity").empty() &&
             additive_rows(before, after, "SELECT * FROM category_class_membership").empty(),
         "Unexpected reviewed binding or class delta");
@@ -288,7 +481,7 @@ J memberships(const Path &parent, const Path &package, const Batch &batch) {
       "FROM category_membership m JOIN binding_category b USING(view,logical_id)");
   J changes = array();
   for (const auto &row : additions) {
-    check(row[1] == "compatibility" && batch.selection["members"][row[2]] == row[5],
+    check(row[1] == (exact_only ? "opt-in" : "compatibility") && batch.selection["members"][row[2]] == row[5],
           "Membership exposes an unselected binding");
     changes.append(object({{"category", row[0]}, {"view", row[1]}, {"binding", row[2]},
         {"logical_id", row[3]}, {"binding_sha256", row[4]}, {"contract_sha256", row[5]}}));
@@ -331,8 +524,9 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     batch.overlay.erase(approval_member);
   }
   const auto &inherited = batch.baseline["files"];
+  const bool rebuilt_exact = !batch.exact_document.isNull();
   for (const auto &path : inherited.getMemberNames())
-    if (!batch.overlay.contains(path) && !rebuilt(path))
+    if (!batch.overlay.contains(path) && !rebuilt(path,rebuilt_exact))
       check(files[path] == inherited[path], "Changed inherited package member: " + path);
   for (const auto &[path, data] : batch.overlay)
     if (path == definitions)
@@ -340,7 +534,8 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     else
       check(files[path] == sha(data), "Reviewed batch member differs: " + path);
   for (const auto &path : files.getMemberNames())
-    check(inherited.isMember(path) || batch.overlay.contains(path) || rebuilt(path), "Unrelated package member: " + path);
+    check(inherited.isMember(path) || batch.overlay.contains(path) || rebuilt(path,rebuilt_exact),
+          "Unrelated package member: " + path);
   run({"sha256sum", "--quiet", "--strict", "--check", "SHA256SUMS"}, {.cwd = package / "bundle"});
 
   const auto entries = load(package / qualified_records)["records"];
@@ -361,9 +556,15 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
         {"qualification_trial_sha256", batch.approval["qualification_sha256"]},
         {"demand", verify_numeric_demand(package, pin)}, {"memberships", membership_proof}});
   }
-  return object({{"schema", version}, {"manifest_sha256", pin}, {"selection_sha256", batch.selection_pin},
+  auto receipt = object({{"schema", version}, {"manifest_sha256", pin}, {"selection_sha256", batch.selection_pin},
       {"parent_sha256", batch.approval["parent_sha256"]}, {"qualification_sha256", batch.approval["qualification_sha256"]},
       {"members", batch.identities}, {"memberships", membership_proof}});
+  if (rebuilt_exact) {
+    receipt["authority_sha256"] = batch.approval["authority_sha256"];
+    receipt["pending"] = batch.approval["pending"];
+    receipt["admission_scope"] = batch.approval["scope"];
+  }
+  return receipt;
 }
 
 std::string selection_input(const Path &file, const std::string &pin) {
@@ -386,7 +587,16 @@ Path stage(const Path &parent, const Batch &batch, bool historical = false) {
     const auto bundle_pin = seal(bundle);
     for (const auto *path : {"SHA256SUMS", "verification.json"})
       save(package / "bundle" / path, bundle.at(path));
-    rebuild_additive_projections(package, work / "tantivy-query");
+    if (batch.exact_document.isNull())
+      rebuild_additive_projections(package,work / "tantivy-query");
+    else {
+      rebuild_review_projections(package,work / "tantivy-query");
+      const auto discovery = category_discovery_interface(), exact = qualified_binding_interface();
+      for (const auto &view : {discovery,exact})
+        for (const auto *field : {"lexical_pack","facts","rules"})
+          fs::remove_all(package / view[field].asString());
+      build_qualified_projections(package,work,batch.exact_document);
+    }
 
     auto manifest = expected_manifest(batch, bundle_pin, historical);
     fs::remove(package / "manifest.json");
@@ -438,6 +648,16 @@ J verify_reviewed_local_batch(const Path &package, const std::string &pin,
                               const Path &parent, const Path &trial,
                               const Path &selection, const std::string &selection_pin) {
   return readback(parent, package, pin, prepare(parent, trial, selection_input(selection, selection_pin)));
+}
+
+Path stage_reviewed_family_return(const Path &parent, const Path &trial,
+                                 const Path &direction, const std::string &direction_pin) {
+  return stage(parent,prepare_family_return(parent,trial,direction,direction_pin));
+}
+
+J verify_reviewed_family_return(const Path &package, const std::string &pin, const Path &parent,
+                               const Path &trial, const Path &direction, const std::string &direction_pin) {
+  return readback(parent,package,pin,prepare_family_return(parent,trial,direction,direction_pin));
 }
 
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,

@@ -743,6 +743,19 @@ int main(int argc, char **argv) try {
         fs::canonical(argv[4]), fs::canonical(argv[5]), fs::canonical(argv[6]), argv[7]));
     return 0;
   }
+  if (action == "--stage-reviewed-family-return") {
+    check(argc == 6, "Expected PARENT FAMILY_STAGE DIRECTION SHA256");
+    const auto out = stage_reviewed_family_return(fs::canonical(argv[2]),fs::canonical(argv[3]),
+                                                  fs::canonical(argv[4]),argv[5]);
+    std::cout << out.string() << '\n' << digest(out / "manifest.json") << '\n';
+    return 0;
+  }
+  if (action == "--verify-reviewed-family-return") {
+    check(argc == 8, "Expected PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256");
+    std::cout << dump(verify_reviewed_family_return(fs::canonical(argv[2]),argv[3],fs::canonical(argv[4]),
+                    fs::canonical(argv[5]),fs::canonical(argv[6]),argv[7]));
+    return 0;
+  }
   if (action == "--stage-numeric-additive") {
     check(argc == 6, "Expected PARENT SHA256 TRIAL SHA256");
     const auto out = stage_numeric_additive(fs::canonical(argv[2]), argv[3],
@@ -964,6 +977,8 @@ int main(int argc, char **argv) try {
       "--verify-numeric-demand PACKAGE SHA256, "
       "--stage-reviewed-local-batch PARENT QUALIFICATION SELECTION SHA256, "
       "--verify-reviewed-local-batch PACKAGE SHA256 PARENT QUALIFICATION SELECTION SHA256, "
+      "--stage-reviewed-family-return PARENT FAMILY_STAGE DIRECTION SHA256, "
+      "--verify-reviewed-family-return PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--stage-numeric-additive PARENT SHA256 TRIAL SHA256, "
       "--verify-numeric-additive PACKAGE SHA256 PARENT SHA256 TRIAL SHA256, "
       "--review-file-value-admission PACKAGE SHA256 REGULAR INVENTORY SHA256 --source-registry FILE SHA256 INPUT SHA256 "
