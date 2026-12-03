@@ -4,6 +4,7 @@
 #include "database.hpp"
 #include "digest_nomination.hpp"
 #include "family_batch.hpp"
+#include "sqlite_projection.hpp"
 #include "gap_admission.hpp"
 #include "measurement_discovery.hpp"
 #include "migration_reports.hpp"
@@ -642,8 +643,6 @@ J check_prepared_projection(const J &demand, const J &registry, const Path &file
                          "disk_mib_per_run","reserve_mib"})
     check(budget[cap].isUInt() && budget[cap].asUInt() > 0 && budget[cap].asUInt() <= caps[cap].asUInt(),
           "Typed projection proposal exceeds the queue resource cap");
-  check(family_profile(object({{"form","sqlite-typed-row-projection"}})).isNull(),
-        "A typed row profile now exists and needs an explicit exact prepared-job readback");
   return object({{"packet",file_reference(file,pin)},{"library_sha256",files["libsqlite_typed_projection_trial.so"]},
       {"callable","unllm_row_trial_v1::read_projection"},{"abi_sha256",interface_pin},
       {"source_sha256",files["sqlite-typed-projection.cpp"]},{"runtime_sha256",files["runtime/lib/libsqlite3.so.0"]},
@@ -1360,11 +1359,12 @@ J preflight_relational_gap_batch(const J &registry, const Path &batch, const std
       {"mining_authorized",false},{"staged",false},{"activated",false}});
   if (!prepared.empty()) {
     report["prepared_candidate"] = check_prepared_projection(demand,registry,prepared,prepared_pin);
-    report["status"] = "blocked_on_ordinary_typed_qualification";
+    report["status"] = "prepared_projection_requires_family_preflight";
+    report["qualification_profile"] = family_profile(object({{"form",sqlite_projection_form}}));
+    report["eligible_profiles"] = 1;
     report["demand"]["acquisition_route"] = "prepared_sqlite_api_adapter";
-    report["demand"]["first_blocker"] = object({{"id","typed_projection_qualification_job_unavailable"},
-        {"reason","The ordinary SQLite worker profiles do not bind a prepared typed-row reader to standalone, ordinary-emission and exact-removal checks."},
-        {"required","Connect the prepared trial ABI to a bounded qualification worker and Main's reviewed typed emitter route."}});
+    report["demand"]["first_blocker"] = object({{"id","prepared_family_proposal_required"},
+        {"required","Check the standalone driver and Main ordinary emission proof with unattended --family-batch --preflight."}});
   }
   return report;
 }

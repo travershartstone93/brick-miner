@@ -1,4 +1,5 @@
 #include "family_batch.hpp"
+#include "sqlite_projection.hpp"
 #include "bundle.hpp"
 #include "migration_reports.hpp"
 #include <algorithm>
@@ -680,6 +681,9 @@ void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &sourc
 
 J family_profile(const J &declaration) {
   const auto form = declaration["form"].asString(), doc = declaration["upstream"].asString();
+  if (form == sqlite_projection_form)
+    return object({{"id",sqlite_projection_profile},{"mode","prepared-read-only-trial"},
+        {"jobs",array({typed_rows_job,typed_emission_job})},{"publication",false}});
   if (form == sqlite_lifecycle_form) {
     auto prepared = profile("sqlite_statement_development_trace",
         "Observe one scoped read-statement transition and the untouched cursor in an in-memory database.",

@@ -1,4 +1,5 @@
 #include "family_batch.hpp"
+#include "sqlite_projection.hpp"
 #include "upstream_documentation.hpp"
 #include <QTemporaryDir>
 #include <algorithm>
@@ -455,6 +456,10 @@ J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
 }
 
 void verify_family_batch(const J &batch) {
+  if (batch["dispatch_schema"] == sqlite_projection_dispatch) {
+    verify_sqlite_projection(batch);
+    return;
+  }
   if (batch["dispatch_schema"] == sqlite_dispatch_schema) {
     verify_sqlite_dispatch(batch);
     return;
@@ -496,6 +501,9 @@ void verify_family_batch(const J &batch) {
 }
 
 std::vector<Job> family_batch_jobs(const J &batch) {
+  if (batch["dispatch_schema"] == sqlite_projection_dispatch)
+    return {{typed_rows_job,sqlite_projection_form,"api","demand-driven",0,{}},
+            {typed_emission_job,sqlite_projection_form,"api","demand-driven",0,{typed_rows_job}}};
   std::vector<Job> jobs;
   Strings requires_;
   for (const auto &name : batch["candidates"].getMemberNames()) {

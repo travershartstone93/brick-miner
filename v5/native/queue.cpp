@@ -3,6 +3,7 @@
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
 #include "family_batch.hpp"
+#include "sqlite_projection.hpp"
 #include "gap_batch.hpp"
 #include "reviewed_batch.hpp"
 #include "utc_family.hpp"
@@ -221,7 +222,7 @@ J frozen_batch(Database &db, const Path &work) {
 }
 
 void verify_dispatch_reservation(const Path &work, const J &batch) {
-  if (batch["dispatch_schema"] != sqlite_dispatch_schema)
+  if (batch["dispatch_schema"] != sqlite_dispatch_schema && batch["dispatch_schema"] != sqlite_projection_dispatch)
     return;
   const auto scope_id = (batch["development_controls"].asBool() ? "v5-family-dev-" : "v5-family-") +
       batch["proposal_sha256"].asString();
@@ -509,7 +510,9 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
     const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     check(!fs::exists(work) && started <= now && now-started < report["limits"]["wall_seconds"].asInt64(),
           "Documented family scope has no remaining preparation budget");
-    const auto batch = plan_sqlite_dispatch(report,parent,frozen,authority,identity,started);
+    const auto batch = report["dispatch_schema"] == sqlite_projection_dispatch
+        ? plan_sqlite_projection(report,parent,frozen,identity,started)
+        : plan_sqlite_dispatch(report,parent,frozen,authority,identity,started);
     QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
     check(temp.isValid(),"Cannot reserve documented family queue");
     initialize_queue(temp.path().toStdString(),batch);
@@ -638,7 +641,7 @@ void initialize_queue(const Path &work, const J &batch) {
            s.get(ok ? "approval_reference" : "reason", "requires source review")
                .asString()});
     }
-    if (batch["schema"] == family_batch_schema) {
+    if (batch["schema"] == family_batch_schema && batch["dispatch_schema"] != sqlite_projection_dispatch) {
       const auto export_pin = prospective_family_export_pin(batch);
       if (!export_pin.empty())
         db.insert("INSERT INTO config VALUES('reviewed_export_scope_sha256',?)", {export_pin});
@@ -682,7 +685,7 @@ void advance(const Path &work, unsigned max_steps) {
   const auto limits = family_queue_limits(batch,registry["queue_policy"]["limits"]);
   const bool family = batch["schema"] == family_batch_schema;
   const auto export_completed = [&] {
-    if (!family)
+    if (!family || batch["dispatch_schema"] == sqlite_projection_dispatch)
       return false;
     const bool terminal = db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty();
     const auto completion = reviewed_family_completion(work,batch,false,terminal);
@@ -818,7 +821,8 @@ J queue_status(const Path &work) {
   const auto batch = frozen_batch(db, work);
   verify_dispatch_reservation(work,batch);
   J completion;
-  if (batch["schema"] == family_batch_schema && status["cancelled"] == false) {
+  if (batch["schema"] == family_batch_schema && batch["dispatch_schema"] != sqlite_projection_dispatch &&
+      status["cancelled"] == false) {
     const bool terminal = db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty();
     completion = reviewed_family_completion(work,batch,false,terminal);
   }

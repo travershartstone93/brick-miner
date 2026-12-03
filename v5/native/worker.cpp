@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "family_batch.hpp"
+#include "sqlite_projection.hpp"
 #include "exploratory.hpp"
 #include <QProcess>
 #include <algorithm>
@@ -219,7 +220,9 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
   const auto replay = exploratory_replay(batch_config);
   const auto &approval = replay["approval"];
   if (batch_config["schema"] == family_batch_schema) {
-    if (name == "family-stage")
+    if (batch_config["dispatch_schema"] == sqlite_projection_dispatch)
+      qualify_sqlite_projection(batch_config,name,work,out);
+    else if (name == "family-stage")
       stage_family_batch(batch_config,work,out);
     else {
       check(batch_config["candidates"].isMember(name),"Unscheduled family worker");
@@ -416,7 +419,11 @@ Result launch(const Job &job, const Path &work, const Path &out,
   if (batch["schema"] == family_batch_schema) {
     ro(work / "batch.json");
     ro(batch["parent"].asString());
-    ro(runs / family_detached_review);
+    if (batch["dispatch_schema"] == sqlite_projection_dispatch)
+      for (const auto &file : sqlite_projection_mounts(batch,work))
+        ro(file);
+    else
+      ro(runs / family_detached_review);
     for (const auto &f : batch["freeze"]["packages"])
       if (job.source == f["id"].asString()) {
         const auto archive = f["archive"].asString();

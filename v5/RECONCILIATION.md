@@ -3329,3 +3329,9 @@ The dry run stopped at the shared typed-row ABI. A candidate needs to preserve i
 The prepared API adapter implements Main’s pinned trial declaration. The compile-only packet binds GCC 15 C++17 inputs, the SQLite 3.53.3-1 header and library, the public example and the independent oracle commitment. The repeated build was byte-identical. The trial accepts stable rollback-format database files and named, bounded stored-table projections. No candidate ran.
 
 The ordinary gap preflight verified the compiled candidate and draft two-job budget. The first blocker moved to the prepared typed-row qualification route. The SQLite worker has no profile that binds this call to standalone, ordinary emission and exact removal checks. No launch-ready proposal was emitted. [Candidate, preflight and replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-prepared-typed-projection-emw96774/REPLAY.md)
+
+### SQLite typed projection qualification preflight
+
+The ordinary family queue now defines separate standalone and ordinary-emission jobs for the prepared projection. The sealed driver rebuilt byte-identically, and preflight verified its ELF import and both original catalog proofs. Three readbacks matched. The stale driver pin and crossed Main proof refused, and the ordinary launch entry stopped before reservation. The original gap-only readback matched its archived receipt.
+
+Main's pinned ordinary compile and exact-removal bundle is the remaining input for an approval-ready proposal. The evaluator's independent case plan and operator decision are required for a subsequent launch. No reader or emitted program ran. No jobs were scheduled or reserved, and no capability was qualified or staged. [Preflight, bundle interface and replay](/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-typed-qualification-IbeY9pw9/REPLAY.md)
