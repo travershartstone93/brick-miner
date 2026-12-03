@@ -2497,7 +2497,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   const auto &selected=summary["selected"];
   if (fs::exists(destination / "handoff.json")) {
     const auto old=load(destination / "handoff.json");
-    check(old["summary"] == summary && old["production_activation"] == false,"Bulk terminal report changed on replay");
+    check(dump(old["summary"]) == dump(summary) && old["production_activation"] == false,"Bulk terminal report changed on replay");
     const auto catalog=old["catalog"];
     (void)verify(catalog["path"].asString(),catalog["sha256"].asString());
     return old;
