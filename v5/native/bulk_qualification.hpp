@@ -18,6 +18,9 @@ J review_bulk_eligibility(const Path &catalog,const std::string &pin,const Path 
 J native_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 std::string native_candidate_header(const J &candidate,const J &runtime,bool validation = false);
 J native_mismatches(const J &test,const J &observed);
+inline constexpr auto stdlib_bulk_profile = "stdlib-conformance-batch";
+J stdlib_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
+std::string stdlib_candidate_header(const J &candidate,bool validation = false);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);

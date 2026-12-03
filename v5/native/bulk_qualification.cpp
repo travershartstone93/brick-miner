@@ -340,9 +340,9 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
   return observed;
 }
 
-J inspect_complex_payload(const Path &executable,const J &runtimes) {
+J inspect_native_payload(const Path &executable,const J &runtimes,bool stdlib) {
   const auto elf=run({"/usr/bin/readelf","-h",executable},{.seconds=10,.max_output_bytes=8192});
-  check(elf.find("ELF64")!=elf.npos && elf.find("X86-64")!=elf.npos,"Complex payload uses a different ELF ABI");
+  check(elf.find("ELF64")!=elf.npos && elf.find("X86-64")!=elf.npos,"Native payload uses a different ELF ABI");
   auto resolve=sandbox(executable);
   resolve.pop_back();
   append(resolve,{"/usr/lib/ld-linux-x86-64.so.2","--list","/probe"});
@@ -352,14 +352,17 @@ J inspect_complex_payload(const Path &executable,const J &runtimes) {
   for (std::string line;std::getline(lines,line);) {
     std::istringstream entry(line);
     std::string name,arrow,path;
-    if (!(entry>>name>>arrow>>path) || arrow!="=>" || (name!="libc.so.6" && name!="libm.so.6"))
+    if (!(entry>>name>>arrow>>path) || arrow!="=>")
+      continue;
+    if (name!="libc.so.6" && name!="libm.so.6" &&
+        !(stdlib && (name=="libstdc++.so.6" || name=="libgcc_s.so.1")))
       continue;
     const auto &pinned=runtimes[name];
     check(fs::canonical(path)==Path(pinned["path"].asString()) && pinned["sha256"]==digest(path),
-          "Complex payload resolved a different native runtime");
+          "Native payload resolved a different signed runtime");
     result[name]=pinned;
   }
-  check(result.size()==2,"Complex payload did not resolve both signed runtimes");
+  check(result.size()==(stdlib ? 4 : 2),"Native payload did not resolve the signed runtime closure");
   return result;
 }
 
@@ -386,11 +389,12 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
   const auto executable=compile_only_output.empty() ? probe_program(out / "ordinary-program") : compile_only_output;
   build_emission(plans[0u],run_dir,executable,compiler);
   const bool complex=candidate["profile"]["method"]=="complex";
-  const auto payload=complex ? inspect_complex_payload(executable,runtimes) : J{};
+  const bool stdlib=candidate["profile"]["id"]==stdlib_bulk_profile;
+  const auto payload=complex || stdlib ? inspect_native_payload(executable,runtimes,stdlib) : J{};
   const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false);
   auto receipt=object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
-  if (complex)
+  if (complex || stdlib)
     receipt["linked_payload"]=payload;
   return receipt;
 }
@@ -413,7 +417,8 @@ Path numeric_probe(const J &candidate,const std::string &header,const Path &out,
 J numeric_observations(const J &candidate,const std::string &header,const Path &out,const J &runtimes) {
   const auto executable = numeric_probe(candidate,header,out);
   const bool complex=candidate["profile"]["method"]=="complex";
-  const auto payload=complex ? inspect_complex_payload(executable,runtimes) : J{};
+  const bool stdlib=candidate["profile"]["id"]==stdlib_bulk_profile;
+  const auto payload=complex || stdlib ? inspect_native_payload(executable,runtimes,stdlib) : J{};
   write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
   const auto &cases = candidate["cases"];
   const auto observed = exercise_cases(executable,cases,out / "direct-cases",true);
@@ -424,7 +429,7 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
                            {"diagnostic",row["diagnostic"]}}));
   auto receipt=object({{"exit",0},{"program_sha256",digest(executable)},{"candidate_executed",true},
       {"behavior_sha256",sha(dump(behavior))},{"cases",cases},{"observations",observed}});
-  if (complex)
+  if (complex || stdlib)
     receipt["linked_payload"]=payload;
   return receipt;
 }
@@ -440,9 +445,11 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
   const bool native = spec.isMember("reference_handoff") && spec.isMember("test_evidence_only");
+  const bool stdlib = spec["profile_families"]==array({"stdlib_algorithm","stdlib_byte_sequence"});
   const bool mpfr = spec["profile_families"] == array({"bounded_mpfr_rounded_result"});
   if (native || mpfr || spec.isMember("preparation")) {
-    auto report = native ? native_dispatch_preflight(run,discovery,discovery_pin) :
+    auto report = stdlib ? stdlib_dispatch_preflight(run,discovery,discovery_pin) :
+                  native ? native_dispatch_preflight(run,discovery,discovery_pin) :
                   mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
     const auto pattern = runs / "v5-bulk-emission-control-XXXXXX";
     check_corpus(pattern);
@@ -451,7 +458,8 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
     const Path work = scratch.path().toStdString();
     const auto candidate = *report["candidates"].begin();
     const auto &runtime = report["runtime"];
-    const auto header = native ? native_candidate_header(candidate,runtime[candidate["runtime_id"].asString()]) :
+    const auto header = stdlib ? stdlib_candidate_header(candidate) :
+                        native ? native_candidate_header(candidate,runtime[candidate["runtime_id"].asString()]) :
                         mpfr ? mpfr_candidate_header(candidate,runtime["mpfr"],runtime["gmp"]) :
                               gmp_candidate_header(candidate,runtime["gmp"]);
     if (mpfr) {
@@ -470,9 +478,9 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
     const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program",runtime);
     report[native ? "native_scope" : "numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
         {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
-    if (candidate["profile"]["method"]=="complex") {
+    if (stdlib || candidate["profile"]["method"]=="complex") {
       auto &link=report["native_scope"]["compile_only"];
-      link["direct_payload"]=inspect_complex_payload(probe,runtime);
+      link["direct_payload"]=inspect_native_payload(probe,runtime,stdlib);
       link["ordinary_payload"]=ordinary["linked_payload"];
     }
     return report;
@@ -592,11 +600,13 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
   const bool mpfr = candidate["profile"]["id"] == "mpfr-rounded";
   const bool native = candidate["profile"]["id"] == "native-abi-batch";
-  const bool numeric = native || mpfr || candidate["profile"]["id"] == "gmp-integer";
+  const bool stdlib = candidate["profile"]["id"] == stdlib_bulk_profile;
+  const bool numeric = native || stdlib || mpfr || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
-    check(batch["freeze"][native ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
-    header = native ? native_candidate_header(candidate,runtime) :
+    check(batch["freeze"][native || stdlib ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
+    header = stdlib ? stdlib_candidate_header(candidate) :
+             native ? native_candidate_header(candidate,runtime) :
              mpfr ? mpfr_candidate_header(candidate,runtime,runtimes["gmp"]) :
                     gmp_candidate_header(candidate,runtime);
     check(candidate["adapter_sha256"] == sha(header),"Numeric adapter bytes crossed the execution freeze");
@@ -638,7 +648,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
     dispositions[disposition]=dispositions[disposition].asUInt()+1;
     executed+=result["candidate_executed"].asBool();
     const auto &profile = result["candidate"]["profile"];
-    if (profile["id"]=="native-abi-batch") {
+    if (profile["id"]=="native-abi-batch" || profile["id"]==stdlib_bulk_profile) {
       auto &family=native_funnel[profile["method"].asString()];
       family[disposition]=family[disposition].asUInt()+1;
       family["attempts"]=family["attempts"].asUInt()+job["attempts"].asUInt();

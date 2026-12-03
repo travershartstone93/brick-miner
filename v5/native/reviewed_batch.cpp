@@ -2469,12 +2469,22 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
     claim(field,"unknown","No separately established claim in the bounded profile.",array());
   const bool unicode=candidate["profile"]["id"] == "unicode-binary";
   const bool mpfr=candidate["profile"]["id"] == "mpfr-rounded";
-  const bool native=candidate["profile"]["id"] == "native-abi-batch";
+  const bool stdlib=candidate["profile"]["id"] == stdlib_bulk_profile;
+  const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
   const auto category=numeric || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native_description=candidate["declaration"]["profile"];
+  std::string stdlib_observations;
+  if (stdlib) {
+    std::set<std::string> parts;
+    for (const auto &row : candidate["native_cases"])
+      for (const auto &value : row["expected"])
+        parts.insert(value["path"].asString()+" ("+value["kind"].asString()+")");
+    stdlib_observations=join(Strings(parts.begin(),parts.end()),", ");
+    check(!stdlib_observations.empty(),"STL contract lacks independent observable roles");
+  }
   const auto numeric_input = [&] {
     if (mpfr) {
       Strings roles;
@@ -2497,12 +2507,16 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         join(strings(native_description["result_roles"]),", ") + "." +
         (rounding.empty() ? std::string{} : " The rounding rule is " + rounding + ".");
   };
-  claim("preconditions","declared",native ? "A bounded JSON array of invocation arguments. "+candidate["profile"]["scope"].asString() :
+  claim("preconditions","declared",stdlib ? "At most 64 invocation records with ordered arguments, up to three owned array slots of 64 cells, "
+        "checked iterator extents, defined reads, operation-specific prerequisites and fixed callback semantics. "
+        "Byte-string arguments use exact hexadecimal octets. "+candidate["profile"]["scope"].asString() :
+        native ? "A bounded JSON array of invocation arguments. "+candidate["profile"]["scope"].asString() :
         numeric ? numeric_input() :
         unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",native ? "Each ordered result matched its independent signed reference under the declared comparator." :
+  claim("refinements","observed",stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
+        native ? "Each ordered result matched its independent signed reference under the declared comparator." :
         numeric ? numeric_output() :
         unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
         "Returns the independently calculated unsigned 32-bit checksum as JSON integer.",array({"standalone.json","integration.json"}));
@@ -2524,8 +2538,10 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
           {"license",source["licenses"]},{"qualification",array({level})}})},
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
-          {"semantic_input",native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
-          {"semantic_output",native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
+          {"semantic_input",stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
+              native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
+          {"semantic_output",stdlib ? "Ordered JSON projections including "+stdlib_observations :
+              native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
       {"claims",claims},{"source",object({{"id",source["package"]},{"revision",source["version"]},
           {"archive_sha256",source["archive"]["sha256"]},{"implementation_sha256",identity["header_sha256"]},
           {"header",file},{"source_registry_sha256",digest(proof / "sources.json")}})},
@@ -2582,6 +2598,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       {"parent",object({{"path",parent.string()},{"sha256",parent_pin}})},{"queue",work.string()},
       {"terminal_sqlite_sha256",digest(work / "queue.sqlite")},{"members",array()},{"production_activation",false}});
   const bool native_run=queue["freeze"].isMember("native_scope");
+  const bool stdlib_run=queue["freeze"]["native_scope"]["native_type"]=="stdlib";
   J donor_license;
   if (native_run) {
     const auto preflight=work.parent_path()/"preflight.json";
@@ -2592,8 +2609,10 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto path="evidence/bulk-qualification/"+batch.selection_pin+"/native-crosswalk.json";
     batch.overlay[path]=dump(walk);
     batch.bulk_import["native_crosswalk"]=object({{"path",path},{"sha256",scope["crosswalk_sha256"]}});
-    const auto reference=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024));
-    donor_license=reference["inputs"]["donor_license"];
+    if (stdlib_run)
+      donor_license=scope["donor_license"];
+    else
+      donor_license=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024))["inputs"]["donor_license"];
     check(donor_license["sha256"]==sha(donor_license["text"].asString()),"Native test donor license changed");
   }
   const auto scratch=fresh_run("v5-bulk-export");
@@ -2643,18 +2662,28 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       notices.insert(decl["manual"]["member"].asString());
     if (pkg == "mpfr")
       notices.insert(candidate["manual_member"].asString());
-    if (native_run)
+    if (native_run && !stdlib_run)
       notices.insert(candidate["manual"]["member"].asString());
-    for (const auto &row : source["notice_members"])
-      notices.insert(row.asString());
+    if (!stdlib_run)
+      for (const auto &row : source["notice_members"])
+        notices.insert(row.asString());
     const auto rights=packaged_evidence_members(source["archive"]["path"].asString(),notices);
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
-    if (pkg == "libunistring" || pkg == "gmp" || pkg == "mpfr" || native_run)
+    if (stdlib_run) {
+      const auto &notices=queue["freeze"]["native_scope"]["runtime_exception_notices"];
+      for (const auto &id : notices.getMemberNames()) {
+        const auto &notice=notices[id];
+        check(notice["sha256"]==sha(notice["text"].asString()),"Frozen GNU exception text changed");
+        save(proof / "licenses" / (id+"-RUNTIME.LIBRARY.EXCEPTION"),notice["text"].asString());
+      }
+      save(proof / "licenses" / "GPL-3.0-or-later",bytes("/usr/share/licenses/spdx/GPL-3.0-or-later.txt"));
+      save(proof / "licenses" / "GFDL-1.3-or-later",bytes("/usr/share/licenses/spdx/GFDL-1.3-or-later.txt"));
+    } else if (pkg == "libunistring" || pkg == "gmp" || pkg == "mpfr" || native_run)
       for (const auto &license : strings(source["licenses"]))
         save(proof / "licenses" / license,bytes(Path("/usr/share/licenses/spdx") / (license+".txt")));
     if (native_run)
-      save(proof / "licenses/go-BSD-3-Clause",donor_license["text"].asString());
+      save(proof / "licenses" / (stdlib_run ? "llvm-libcxx-LICENSE.TXT" : "go-BSD-3-Clause"),donor_license["text"].asString());
     save(proof / "original" / header,headers.at(id));
     for (const auto *name : {"standalone.json","integration.json","goal.json"})
       save(proof / name,bytes(member / name));
