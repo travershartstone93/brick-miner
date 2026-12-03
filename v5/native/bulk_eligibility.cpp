@@ -22,6 +22,60 @@ J catalog_ref(const Path &path,const std::string &pin) {
   return object({{"path",path.string()},{"sha256",pin}});
 }
 
+J native_passive_readback(const Path &package,const J &manifest,const J &review,const J &batch,
+                         const J &verdicts) {
+  const auto &scope=batch["freeze"]["native_scope"], &walk_pin=review["native_crosswalk"];
+  const auto member=walk_pin["path"].asString();
+  const auto path=project_file(package,member);
+  check(walk_pin["sha256"]==manifest["files"][member] && walk_pin["sha256"]==digest(path) &&
+        walk_pin["sha256"]==scope["crosswalk_sha256"],"Native audit crossed the frozen crosswalk");
+  const auto walk=load(path);
+  const auto reference=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024));
+  const auto &passive=reference["candidates"], &jobs=batch["candidates"];
+  check(walk.isObject() && passive.isObject() && walk.size()==passive.size() &&
+        passive.size()==reference["counts"]["candidate_ids"].asUInt(),
+        "Native crosswalk has an incomplete independent denominator");
+  auto dispositions=object(), counts=object(), families=object(), measured=object();
+  std::set<std::string> verified_jobs;
+  for (const auto &passive_id : passive.getMemberNames()) {
+    const auto &row=passive[passive_id], &link=walk[passive_id];
+    auto state=link["status"].asString();
+    const auto family=link["family"].asString();
+    check(row["candidate_id"]==passive_id && link["declaration_sha256"]==passive_id && !state.empty(),
+          "Unjoined native passive declaration");
+    if (state=="enrolled") {
+      const auto name=link["job"].asString(), id=link["measured_candidate_id"].asString();
+      const auto &entry=jobs[name], &decl=entry["declaration"], &profile=entry["profile"];
+      const auto &runtime=batch["freeze"]["runtime"][entry["runtime_id"].asString()];
+      const auto identity=array({"unllm.native-bulk-candidate/1",passive_id,row["signature"],
+                                 runtime["sha256"],entry["profile_id"]});
+      auto original=decl;
+      original.removeMember("passive_candidate_id");
+      original.removeMember("archive_sha256");
+      original["candidate_id"]=passive_id;
+      check(profile["id"]=="native-abi-batch" && profile["method"]==family && profile["meaning"]==link["behavior"] &&
+            decl["passive_candidate_id"]==passive_id && decl["candidate_id"]==id &&
+            decl["archive_sha256"]==entry["source"]["archive"]["sha256"] && dump(original)==dump(row) &&
+            link["implementation_sha256"]==runtime["sha256"] && sha(dump(identity,false))==id &&
+            verdicts.isMember(id) && verified_jobs.insert(name).second,"Native runtime or result crossed a passive ID");
+      state=verdicts[id].asString();
+      measured[passive_id]=object({{"job",name},{"candidate_id",id},{"implementation_sha256",runtime["sha256"]},
+                                   {"operation",entry["operation"]},{"verdict",state}});
+    }
+    dispositions[passive_id]=state;
+    counts[state]=counts[state].asUInt()+1;
+    if (!family.empty()) {
+      auto &n=families[family][state];
+      n=n.asUInt()+1;
+    }
+  }
+  check(verified_jobs.size()==jobs.size() && verified_jobs.size()==verdicts.size(),
+        "Native measurement census differs from its terminal queue");
+  return object({{"reference",scope["reference_manifest"]},{"crosswalk",walk_pin},
+      {"candidate_ids",passive.size()},{"counts",counts},{"families",families},
+      {"measured",measured},{"disposition_by_passive_candidate",dispositions}});
+}
+
 J reviewed_cohort(const Path &package,const J &manifest) {
   const auto member = cohort_record(manifest);
   const auto file = project_file(package,member);
@@ -98,15 +152,20 @@ J reviewed_cohort(const Path &package,const J &manifest) {
         references[id] = status.starts_with("reference_") ? status : "reference_"+status;
     }
   }
-  return object({{"grant_sha256",review["batch"]},{"terminal_sqlite_sha256",terminal["sqlite_sha256"]},
+  auto cohort=object({{"grant_sha256",review["batch"]},{"terminal_sqlite_sha256",terminal["sqlite_sha256"]},
       {"attempted",dispositions.size()},{"ordinary_qualified",qualified},{"admitted",picked.size()},
       {"equivalent_variants",aliases},{"qualified_without_admission",qualified_without_admission},
       {"verdicts",dispositions},{"reference_dispositions",references},{"parent",review["parent"]}});
+  if (batch["freeze"].isMember("native_scope")) {
+    cohort["native_passive"]=native_passive_readback(package,manifest,review,batch,dispositions);
+    cohort.removeMember("verdicts");
+  }
+  return cohort;
 }
 } // namespace
 
 J review_bulk_eligibility(const Path &catalog,const std::string &pin,const Path &inventory,const std::string &inventory_pin) {
-  auto reference = catalog_ref(catalog,pin), cohorts = array(), statuses = object();
+  auto reference = catalog_ref(catalog,pin), cohorts = array(), statuses = object(), passive = array();
   std::set<std::string> visited;
   for (unsigned depth=0;depth<32;++depth) {
     const Path package = reference["path"].asString();
@@ -124,6 +183,12 @@ J review_bulk_eligibility(const Path &catalog,const std::string &pin,const Path 
     auto compact = cohort;
     compact.removeMember("verdicts");
     compact.removeMember("reference_dispositions");
+    if (cohort.isMember("native_passive")) {
+      auto report=compact["native_passive"];
+      compact.removeMember("native_passive");
+      report["carrier"]=reference;
+      passive.append(report);
+    }
     compact["carrier"] = reference;
     cohorts.append(compact);
     if (!manifest["interfaces"].isMember(bulk_successor_view))
@@ -167,9 +232,12 @@ J review_bulk_eligibility(const Path &catalog,const std::string &pin,const Path 
   }
   check(statuses.size() == inventory_data["discovery_counts"]["candidate_identities"].asUInt(),
         "Bulk eligibility census does not match the verified denominator");
-  return object({{"schema","unllm.bulk-eligibility-readback/1"},{"catalog",catalog_ref(catalog,pin)},
+  auto report=object({{"schema","unllm.bulk-eligibility-readback/1"},{"catalog",catalog_ref(catalog,pin)},
       {"inventory",catalog_ref(inventory,inventory_pin)},{"cohorts",cohorts},{"discovery_counts",inventory_data["discovery_counts"]},
       {"counts",totals},{"by_source",by_source},{"discovery_conflicts",conflicts},{"disposition_by_candidate",statuses},
       {"candidate_attempts",0},{"qualified_additions",0},{"production_activation",false}});
+  if (!passive.empty())
+    report["native_passive_cohorts"]=passive;
+  return report;
 }
 } // namespace v5
