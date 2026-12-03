@@ -775,6 +775,12 @@ int main(int argc, char **argv) try {
     std::cout << dump(lookup_reviewed_typed_reader(fs::canonical(argv[2]),argv[3],parse(input)));
     return 0;
   }
+  if (action == "--prepare-digest-qualification") {
+    check(argc == 6,"Expected QUEUE BATCH_SHA256 RUNTIME_MEMBER NOTICE_MEMBER");
+    const auto proposal = prepare_digest_qualification(fs::canonical(argv[2]),argv[3],argv[4],argv[5]);
+    std::cout << proposal.string() << '\n' << digest(proposal) << '\n';
+    return 0;
+  }
   if (action == "--review-current-run-relation" || action == "--verify-current-run-relation") {
     const bool verify_review = action == "--verify-current-run-relation";
     check(argc == (verify_review ? 6 : 4),"Expected HANDOFF SHA256 [REVIEW SHA256]");
@@ -1035,6 +1041,7 @@ int main(int argc, char **argv) try {
       "--stage-reviewed-sibling-catalog PLAN SHA256, --verify-reviewed-sibling-catalog PACKAGE SHA256 PLAN SHA256, "
       "--return-composed-conditional PARENT SHA256 PACKAGE SHA256 DECISION SHA256, "
       "--stage-reviewed-typed-reader DECISION SHA256, --lookup-reviewed-typed-reader PACKAGE SHA256 QUERY SHA256, "
+      "--prepare-digest-qualification QUEUE BATCH_SHA256 RUNTIME_MEMBER NOTICE_MEMBER, "
       "--review-current-run-relation HANDOFF SHA256, --verify-current-run-relation HANDOFF SHA256 REVIEW SHA256, "
       "--stage-reviewed-family-return PARENT FAMILY_STAGE DIRECTION SHA256, "
       "--verify-reviewed-family-return PACKAGE SHA256 PARENT FAMILY_STAGE DIRECTION SHA256, "

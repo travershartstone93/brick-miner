@@ -1,6 +1,7 @@
 #include "pilot.hpp"
 #include "digest_nomination.hpp"
 #include "declaration_rank.hpp"
+#include "exploratory.hpp"
 #include "upstream_documentation.hpp"
 
 #include <algorithm>
@@ -606,6 +607,133 @@ J prepare_documented_digest_batch(const J &registry, const J &exploration, const
       {"candidate_attempts",0},{"qualified",0},{"staged",0},{"new_distinct_capabilities",0}});
   check(frozen.isNull() || dump(frozen) == dump(result),"Frozen documented digest batch differs from its evidence");
   return result;
+}
+
+Path prepare_digest_qualification(const Path &queue, const std::string &batch_pin,
+                                  const std::string &runtime_member, const std::string &notice_member) {
+  check_corpus(queue);
+  static const std::regex runtime_name(R"(usr/lib/lib[A-Za-z0-9_-]+\.so\.[0-9][.0-9]*)");
+  static const std::regex notice_name(R"(usr/share/licenses/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)");
+  check(std::regex_match(runtime_member,runtime_name) && std::regex_match(notice_member,notice_name),
+        "Expected a versioned library and packaged notice");
+  const auto registry = load(v5_root() / "sources.json");
+  const auto batch = parse(pinned(queue / "batch.json",batch_pin));
+  const auto &nomination = batch["nomination"], &frozen = nomination["documented_digest_batch"];
+  const Path baseline = nomination["comparison_package"].asString();
+  const auto &pin = nomination["comparison_manifest_sha256"];
+  const auto exploration = exploratory_batch(registry,baseline,pin.asString(),nomination["exploratory"],{},batch);
+  check(frozen.isObject() && frozen["plans"].isArray() && !frozen["plans"].empty(),
+        "Queue has no documented digest references");
+  const auto evidence = prepare_documented_digest_batch(registry,exploration,frozen);
+  const auto source = evidence["plans"][0u]["source"];
+  check(std::all_of(evidence["plans"].begin(),evidence["plans"].end(),[&](const J &plan) { return plan["source"] == source; }),
+        "Prepare one signed runtime closure at a time");
+  const auto runtime_name_only = Path(runtime_member).filename().string();
+  const auto module = std::find_if(exploration["sources"].begin(),exploration["sources"].end(),
+      [&](const J &entry) { return entry["source"] == source; });
+  check(module != exploration["sources"].end(),"No verified declaration inventory for the digest runtime");
+  const auto &header_pins = (*module)["coverage"]["header_sha256"];
+  std::set<std::string> wanted{notice_member,".PKGINFO"};
+  for (const auto &header : header_pins.getMemberNames())
+    wanted.insert(header);
+  const auto archive = source["package"]["path"].asString();
+  const auto data = packaged_evidence_members(archive,wanted);
+  const auto runtime = run({"/usr/bin/bsdtar","-xOf",archive,runtime_member},
+                           {.seconds=20,.max_output_bytes=16*1024*1024});
+  check(digest(archive) == source["package"]["sha256"].asString(),"Digest source archive changed before packaging");
+  const auto work = fresh_run("v5-documented-digest-proposal");
+  save(work / "runtime" / runtime_name_only,runtime);
+  save(work / "notice",data.at(notice_member));
+  save(work / "package-info",data.at(".PKGINFO"));
+  for (const auto &header : header_pins.getMemberNames()) {
+    check(header_pins[header] == sha(data.at(header)),"Packaged digest header closure changed");
+    save(work / header,data.at(header));
+  }
+  const auto elf = work / "runtime" / runtime_name_only;
+  const auto dynamic = run({"/usr/bin/readelf","-dW",elf},{.seconds=10,.max_output_bytes=65536});
+  const auto exports = run({"/usr/bin/readelf","--dyn-syms","--wide",elf},{.seconds=10,.max_output_bytes=2*1024*1024});
+  check(dynamic.find("(SONAME)") != dynamic.npos && dynamic.find("[" + runtime_name_only + "]") != dynamic.npos,
+        "Packaged digest library SONAME differs");
+  auto native = object();
+  const std::regex needed(R"(.*\(NEEDED\).*\[([A-Za-z0-9_.+-]+)\].*)");
+  Strings closure{dynamic};
+  for (std::size_t i = 0; i < closure.size(); ++i) {
+    std::istringstream dependencies(closure[i]);
+    for (std::string line; std::getline(dependencies,line);) {
+      std::smatch match;
+      if (!std::regex_match(line,match,needed) || native.isMember(match[1].str()))
+        continue;
+      const auto path = fs::canonical(Path("/usr/lib") / match[1].str());
+      check(path.parent_path() == "/usr/lib" && closure.size() <= 16,
+            "Digest runtime dependency escaped the bounded system closure");
+      native[match[1].str()] = object({{"path",path.string()},{"sha256",digest(path)}});
+      closure.push_back(run({"/usr/bin/readelf","-dW",path},{.seconds=10,.max_output_bytes=65536}));
+    }
+  }
+  static const std::regex symbol_name("[A-Za-z][A-Za-z0-9_]*"), algorithm_name("[a-z0-9]+"),
+                          include_name(R"(usr/include/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.h)");
+  auto candidates = array();
+  for (const auto &plan : evidence["plans"]) {
+    const auto &decl = plan["declaration"], &claim = plan["documented_variant"];
+    const auto name = decl["symbol"].asString(), algorithm = plan["algorithm"].asString(), member = decl["member"].asString();
+    check(std::regex_match(name,symbol_name) && std::regex_match(algorithm,algorithm_name) &&
+          std::regex_match(member,include_name) && claim["buffer_scope"] == "caller_owned_nonnull_output" &&
+          std::regex_search(exports,std::regex(R"(FUNC\s+GLOBAL\s+DEFAULT\s+[0-9]+\s+)" + name + R"((@[^\n]*)?(\n|$))")),
+          "Digest candidate does not bind to an exported standalone callable");
+    const auto width = claim["digest_octets"].asUInt();
+    const auto max_input = plan["cases"][plan["cases"].size()-1u]["bytes"].asUInt();
+    const auto function = "digest_" + algorithm + "_records";
+    const auto include = member.substr(std::string_view("usr/include/").size());
+    const auto code = "#pragma once\n#include <" + include + ">\n#include <algorithm>\n#include <array>\n"
+        "#include <stdexcept>\n#include <string>\n#include <utility>\n#include <vector>\n\n"
+        "namespace brick_miner {\n"
+        "inline std::vector<std::string> " + function + "(const std::vector<std::string>& records) {\n"
+        "  constexpr std::size_t width = " + std::to_string(width) + ";\n"
+        "  constexpr std::size_t max_bytes = " + std::to_string(max_input) + ";\n"
+        "  constexpr char digits[] = \"0123456789abcdef\";\n"
+        "  std::vector<std::string> result;\n"
+        "  for (const auto& record : records) {\n"
+        "    if (record.size() > max_bytes) throw std::runtime_error(\"Digest input exceeds the reviewed span\");\n"
+        "    std::array<unsigned char, width + 16> storage{};\n"
+        "    std::fill(storage.begin() + width, storage.end(), 0xa5);\n"
+        "    if (" + name + "(reinterpret_cast<const unsigned char*>(record.c_str()), record.size(), storage.data()) != storage.data() ||\n"
+        "        !std::all_of(storage.begin() + width, storage.end(), [](unsigned char byte) { return byte == 0xa5; }))\n"
+        "      throw std::runtime_error(\"Digest call violated its caller-owned buffer contract\");\n"
+        "    std::string hexadecimal;\n"
+        "    hexadecimal.reserve(width * 2);\n"
+        "    for (std::size_t i = 0; i < width; ++i) {\n"
+        "      hexadecimal += digits[storage[i] >> 4];\n"
+        "      hexadecimal += digits[storage[i] & 15];\n"
+        "    }\n"
+        "    result.push_back(std::move(hexadecimal));\n"
+        "  }\n"
+        "  return result;\n"
+        "}\n"
+        "}\n";
+    const auto file = function + ".hpp";
+    save(work / file,code);
+    candidates.append(object({{"declaration_sha256",plan["declaration_sha256"]},{"reference_plan_sha256",compact_hash(plan)},
+        {"algorithm",algorithm},{"adapter",file},{"adapter_sha256",sha(code)},{"call","brick_miner::" + function},
+        {"ports",array({"strings","strings"})},{"scope","per-record exact byte spans and lowercase hexadecimal digests"},
+        {"max_bytes_per_record",max_input},{"known_test_cases",plan["cases"].size()}}));
+  }
+  write(work / "references.json",evidence);
+  save(work / "runtime.dynamic.txt",dynamic);
+  const auto files = tree_hashes(work);
+  write(work / "proposal.json",object({{"schema","unllm.proposed-documented-digest-qualification/1"},
+      {"permission_requested","offline_bounded_caller_owned_digest_qualification"},
+      {"baseline",object({{"path",baseline.string()},{"sha256",pin}})},
+      {"discovery_queue",queue.string()},{"discovery_batch_sha256",batch_pin},{"signed_source",source},
+      {"runtime_member",runtime_member},{"license_member",notice_member},{"runtime_dependencies",native},
+      {"toolchain",object({{"compiler_sha256",digest("/usr/bin/g++-15")},
+                           {"loader_sha256",digest("/usr/lib/ld-linux-x86-64.so.2")}})},
+      {"limits",object({{"workers",1},{"max_attempts_per_candidate",1},{"wall_seconds",600},
+          {"cpu_seconds_per_process",60},{"address_space_mib",1024},{"disk_mib",512},{"download_bytes",0}})},
+      {"candidates",candidates},{"files",files},{"candidate_attempts",0},{"qualification_authorized",false},
+      {"first_verification","Compare caller-owned raw-byte outputs and refusal with the independent vectors before ordinary planning and emission."},
+      {"whole_file_adapter_evidence","open"},{"production_activation",false}}));
+  run({"sync","-f",work});
+  return work / "proposal.json";
 }
 
 J discovery_source(const J &registry, const J &id) {

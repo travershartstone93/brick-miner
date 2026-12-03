@@ -10,4 +10,6 @@ miner::J prepare_exploratory_digest_references(const miner::J &registry, const m
                                                const miner::J &frozen = {});
 miner::J prepare_documented_digest_batch(const miner::J &registry, const miner::J &exploration,
                                          const miner::J &frozen = {});
+miner::Path prepare_digest_qualification(const miner::Path &queue, const std::string &batch_pin,
+                                         const std::string &runtime_member, const std::string &notice_member);
 }
