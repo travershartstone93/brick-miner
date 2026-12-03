@@ -3,6 +3,7 @@
 #include "gap_batch.hpp"
 #include "digest_qualification.hpp"
 #include "reviewed_batch.hpp"
+#include "regular_release.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -17,7 +18,8 @@ int main(int argc, char **argv) try {
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256 | qualify-record-digests DECISION SHA256 | "
                  "lookup-record-digest PACKAGE SHA256 ALGORITHM MAX_RECORD_BYTES | "
-                 "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256]\n";
+                 "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
+                 "publish-regular-release DECISION SHA256\n";
     return 0;
   }
   if (cmd == "--worker") {
@@ -37,6 +39,11 @@ int main(int argc, char **argv) try {
   if (cmd == "qualify-record-digests") {
     check(argc == 4,"Expected an approved ordinary digest decision and its digest");
     std::cout << dump(qualify_ordinary_digest_batch(fs::canonical(argv[2]),argv[3]));
+    return 0;
+  }
+  if (cmd == "publish-regular-release") {
+    check(argc == 4,"Expected a reviewed regular release decision and its checksum");
+    std::cout << dump(publish_regular_release_candidate(fs::canonical(argv[2]),argv[3]));
     return 0;
   }
   if (cmd == "lookup-record-digest") {

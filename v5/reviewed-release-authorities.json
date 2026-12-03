@@ -1,0 +1,9 @@
+{
+  "schema": "unllm.reviewed-release-authorities/1",
+  "regular_release_candidates": [
+    "eebee9672a8b0f3adc66330b8d591a8a94913eb2719289e663314d4e07e29764"
+  ],
+  "frame_ordinary_qualification": [
+    "5cbcec9e037779b17b543a14966cef70f5a998d96520d7674754bd89d8000f3d"
+  ]
+}
