@@ -24,6 +24,10 @@
     "760160f7c7c24a469899ff57088b27679e6b9b60c867cd1853f2e2028bf63d5c": {
       "kind": "scored-corpus-batch",
       "decision_sha256": "b1b1b5fb1c7714f838193bda22203489bacc15965180368318ed8c6777136f07"
+    },
+    "4053b88c208ae8a7a510f35a5fbfbb561f46d3a353230b4d0226b8193ea5eef7": {
+      "kind": "scored-corpus-batch",
+      "decision_sha256": "7ea5970beb9645d05a291599b674ac8233e0b56665e229111a31cf1b185057ff"
     }
   },
   "ordinary_digest_decisions": [
