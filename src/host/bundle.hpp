@@ -15,9 +15,9 @@ Files remove_binding(Files bundle, const J &binding);
 J plan(const Path &bundle, const J &spec, const Path &dest);
 J spec_for(const std::string &input, const std::string &output,
            const J &requirement);
-Strings flags(const Strings &packages);
+Strings flags(const Strings &packages, const Path &pkg_config_dir = {});
 void build_emission(const J &provider, const Path &dest, const Path &exe,
-                    const std::string &compiler = "c++");
+                    const std::string &compiler = "c++", const Path &pkg_config_dir = {});
 J evaluate(const Path &exe, const J &cases, const Path &dest);
 std::pair<J, J> publish_project(const Path &base, const Path &work,
                                 const J &provenance, const J &records,

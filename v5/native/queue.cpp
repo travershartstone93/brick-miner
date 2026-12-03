@@ -469,6 +469,8 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
   const auto scope = frozen.parent_path();
   check(scope.parent_path() == runs, "Family freeze must be stored in a reserved experiment directory");
   const auto locked_inputs = validate_family_freeze(parent,pin,frozen,frozen_pin);
+  check(controls || !locked_inputs.isMember("sqlite_lifecycle_control"),
+        "SQLite lifecycle prepared control may not reserve a scored run");
   const auto release_pin = family_release_pin(locked_inputs,frozen_pin,controls);
   Lock lease(runs / ".v5-worker.lock");
   const auto work = scope / (controls ? "development" : "scored");

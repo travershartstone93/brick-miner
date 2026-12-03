@@ -283,6 +283,10 @@ std::string adapter(const J &candidate) {
   const auto id = p["id"].asString(), symbol = candidate["symbol"].asString();
   check(std::regex_match(symbol,std::regex("[a-z][a-zA-Z0-9_]*")) &&
         std::regex_match(id,std::regex("[a-z][a-z0-9_]*")), "Unsafe adapter identity");
+  if (candidate["form"] == sqlite_lifecycle_form)
+    return bytes(v5_root() / "fixtures/sqlite-lifecycle-adapter.hpp") +
+        "\nnamespace brick_miner {\ninline std::vector<std::int64_t> " + id +
+        "(const std::vector<std::string>& input) {\n  return sqlite_lifecycle::observe<&" + symbol + ">(input);\n}\n}\n";
   auto start = std::string("#pragma once\n#include <cstdint>\n#include <vector>\n#include <string>\n");
   if (candidate["form"] == "two-iterator-position")
     return start + "#include <algorithm>\n#include <iterator>\nnamespace brick_miner {\n"
@@ -356,19 +360,32 @@ std::string string_literal(const std::string &value) {
   return "std::string(\"" + escaped + "\"," + std::to_string(value.size()) + ")";
 }
 
-J build_context(const Path &exe, Strings preprocessing, const J &declaration, const J &source) {
+Strings family_sandbox(const Path &exe, const Path &writable, const Path &runtime) {
+  auto argv = sandbox(exe,writable);
+  if (!runtime.empty())
+    argv.insert(argv.end()-1,{"--ro-bind",(runtime / "lib").string(),"/opt/brick-sqlite"});
+  return argv;
+}
+
+J build_context(const Path &exe, Strings preprocessing, const J &declaration, const J &source,
+                const Path &private_runtime = {}) {
   const auto dependencies = run(preprocessing,{.seconds=20,.max_output_bytes=1024*1024});
-  const auto member = "/" + declaration["member"].asString();
+  const auto member = private_runtime.empty() ? "/" + declaration["member"].asString() :
+      (private_runtime / "include/sqlite3.h").string();
   check(dependencies.find(member) != dependencies.npos &&
         digest(member) == declaration["header_sha256"].asString(),
         "Compiled program did not use the signed family declaration header");
   auto headers = object();
   std::istringstream contents(dependencies);
   for (std::string token; contents >> token;)
-    if (token.starts_with("/usr/") && fs::is_regular_file(token))
+    if ((token.starts_with("/usr/") || token == member) && fs::is_regular_file(token))
       headers[token] = digest(token);
-  const auto loader = run({"/lib64/ld-linux-x86-64.so.2","--list",exe},
-                          {.seconds=8,.probe_limits=true,.max_output_bytes=65536});
+  const Path loader_path = "/lib64/ld-linux-x86-64.so.2";
+  Strings loader_cmd{loader_path};
+  if (!private_runtime.empty())
+    append(loader_cmd,{"--library-path",private_runtime / "lib"});
+  append(loader_cmd,{"--list",exe});
+  const auto loader = run(loader_cmd,{.seconds=8,.probe_limits=true,.max_output_bytes=65536});
   std::istringstream rows(loader);
   const std::regex library(R"(^\s*(\S+)\s+=>\s+(/\S+)\s+\(.*$)");
   auto runtime = object();
@@ -378,23 +395,44 @@ J build_context(const Path &exe, Strings preprocessing, const J &declaration, co
     if (!std::regex_match(row,match,library))
       continue;
     const auto path = fs::canonical(match[2].str());
-    check(path.string().starts_with("/usr/lib/"),"Qualification runtime is outside pinned system packages");
+    check(path.string().starts_with("/usr/lib/") ||
+          (!private_runtime.empty() && path.parent_path() == private_runtime / "lib"),
+          "Qualification runtime is outside pinned system packages");
     runtime[match[1].str()] = object({{"path",path.string()},{"sha256",digest(path)}});
   }
   for (const auto &p : source["runtime"]) {
-    const auto path = "/" + p.asString();
+    const auto path = private_runtime.empty() ? "/" + p.asString() :
+        (private_runtime / "lib" / source["isolated_runtime"]["soname"].asString()).string();
     bool found = false;
     for (const auto &record : runtime)
       found = found || (record["path"] == path &&
                         record["sha256"] == source["member_sha256"][p.asString()]);
     check(found,"Program resolved a different family runtime");
   }
-  return object({{"system_headers",headers},{"resolved_libraries",runtime},
+  auto result = object({{"system_headers",headers},{"resolved_libraries",runtime},
                  {"compiler_sha256",digest("/usr/bin/g++-15")}});
+  if (!private_runtime.empty()) {
+    const auto soname = source["isolated_runtime"]["soname"].asString();
+    const auto alternate = run({loader_path,"--list",exe},{.seconds=8,.probe_limits=true,.max_output_bytes=65536});
+    std::istringstream alternate_rows(alternate);
+    Path host_library;
+    for (std::string line; std::getline(alternate_rows,line);) {
+      std::smatch match;
+      if (std::regex_match(line,match,library) && match[1].str() == soname)
+        host_library = fs::canonical(match[2].str());
+    }
+    check(!host_library.empty() && digest(host_library) != runtime[soname]["sha256"].asString(),
+          "Host substitution control did not produce a different SQLite runtime");
+    result["loader_sha256"] = digest(loader_path);
+    result["host_substitution"] = object({{"verdict","rejected-different-runtime-digest"},
+        {"path",host_library.string()},{"sha256",digest(host_library)}});
+  }
+  return result;
 }
 
 J run_direct(const Path &out, const J &p, const J &cases, const Strings &pkg,
-             const J &declaration, const J &upstream, bool compare = true) {
+             const J &declaration, const J &upstream, bool compare = true,
+             const Path &runtime = {}) {
   const auto id = p["id"].asString();
   std::string source = R"cpp(#include "adapter.hpp"
 #include <iostream>
@@ -421,7 +459,12 @@ int main() {
         print_value(v);
       }
       std::cout << "]\n";
-    } catch (const std::invalid_argument&) { std::cout << "null\n"; }
+)cpp";
+  if (!runtime.empty())
+    source += R"cpp(    } catch (const brick_miner::sqlite_lifecycle::UnsupportedCallState& refusal) {
+      std::cout << "{\"state\":\"unsupported\",\"invocations\":" << refusal.invocations << "}\n";
+)cpp";
+  source += R"cpp(    } catch (const std::invalid_argument&) { std::cout << "null\n"; }
   };
 )cpp";
   for (const auto &c : cases) {
@@ -434,12 +477,12 @@ int main() {
   save(out / "client.cpp",source);
   const auto exe = probe_program(out / "direct");
   Strings argv{"g++-15","-std=c++20","-O1","-fPIC",out / "client.cpp","-o",exe};
-  append(argv,flags(pkg));
+  append(argv,flags(pkg,runtime));
   run(argv,{.seconds=80,.max_output_bytes=256*1024});
   Strings preprocess{"g++-15","-std=c++20","-fPIC","-M",out / "client.cpp"};
-  append(preprocess,flags(pkg));
-  auto context = build_context(exe,preprocess,declaration,upstream);
-  const auto observed = run(sandbox(exe),{.seconds=8,.probe_limits=true,.max_output_bytes=128*1024});
+  append(preprocess,flags(pkg,runtime));
+  auto context = build_context(exe,preprocess,declaration,upstream,runtime);
+  const auto observed = run(family_sandbox(exe,{},runtime),{.seconds=8,.probe_limits=true,.max_output_bytes=128*1024});
   auto results = array();
   std::istringstream lines(observed);
   std::string line;
@@ -460,7 +503,7 @@ int main() {
 
 J ordinary(const Path &out, const Path &parent, const J &p, const J &cases,
            const J &task, const std::string &header, const J &origin,
-           const J &declaration, const J &upstream) {
+           const J &declaration, const J &upstream, const Path &runtime = {}) {
   const auto id = p["id"].asString();
   const auto spec = spec_for("text/plain","application/json",
       object({{"outcome",id},{"parameters",object()},{"uncovered",array()}}));
@@ -499,14 +542,14 @@ J ordinary(const Path &out, const Path &parent, const J &p, const J &cases,
     check(chain == array({"read_lines",id,p["output"] == "integers" ? "write_numbers" : "write_texts"}),
           "Ordinary path did not use the expected readers and writer");
     const auto exe = probe_program(trial / "program");
-    build_emission(plans[0u],trial,exe,"g++-15");
+    build_emission(plans[0u],trial,exe,"g++-15",runtime);
     Strings preprocess{"g++-15","-std=c++17","-fPIC","-M","-I",trial / "bricks",trial / "main.cpp"};
     std::set<std::string> packages;
     for (const auto &helper : load(trial / "components/helpers.json"))
       for (const auto &pkg : helper["packages"])
         packages.insert(pkg.asString());
-    append(preprocess,flags({packages.begin(),packages.end()}));
-    result[label]["build"] = build_context(exe,preprocess,declaration,upstream);
+    append(preprocess,flags({packages.begin(),packages.end()},runtime));
+    result[label]["build"] = build_context(exe,preprocess,declaration,upstream,runtime);
     auto observations = array();
     for (Json::ArrayIndex i=0; i<cases.size(); ++i) {
       const auto dir = trial / ("case-" + std::to_string(i));
@@ -514,7 +557,7 @@ J ordinary(const Path &out, const Path &parent, const J &p, const J &cases,
       save(dir / "input",decoded(c["input"].asString()));
       if (c["reject"].asBool())
         save(dir / "output","sentinel");
-      auto args = sandbox(exe,dir);
+      auto args = family_sandbox(exe,dir,runtime);
       append(args,{"input","output"});
       auto proc = execute(args,{.seconds=8,.probe_limits=true});
       if (c["reject"].asBool()) {
@@ -533,10 +576,84 @@ J ordinary(const Path &out, const Path &parent, const J &p, const J &cases,
   }
   return object({{"row",row},{"arms",result}});
 }
+
+J sqlite_trace(const J &reference, const J &prediction) {
+  const auto &initial = reference["initial"];
+  auto expected = array({1,initial["a_bound"],initial["b_bound"]});
+  for (const auto *field : {"a_remaining","b_remaining"}) {
+    const auto &rows = prediction[field];
+    expected.append(rows.size());
+    for (const auto &row : rows)
+      expected.append(row);
+  }
+  return expected;
+}
+
+void qualify_sqlite_lifecycle(const J &batch, const J &candidate, const J &source,
+                              const J &material, const Path &out) {
+  check(batch["development_controls"] == true && batch["freeze"].isMember("sqlite_lifecycle_control") &&
+        candidate["symbol"] == "sqlite3_reset" && candidate["profile"]["preparation_control"] == true,
+        "SQLite lifecycle execution is limited to the prepared development control");
+  const auto runtime = bind_sqlite_family_runtime(source,material,out);
+  const auto &p = candidate["profile"];
+  const auto header = adapter(candidate), id = p["id"].asString();
+  const auto reference = sqlite_lifecycle_reference(load(v5_root() / "fixtures/sqlite-records.json"));
+  Strings rows;
+  for (const auto &value : reference["rows"])
+    rows.push_back(value.asString());
+  const auto forward = string_array(rows);
+  std::reverse(rows.begin(),rows.end());
+  const auto reversed = string_array(rows);
+  auto exhausted = array();
+  for (const auto &value : reference["rows"])
+    if (value.asInt64() < reference["initial"]["a_bound"].asInt64())
+      exhausted.append(value.asString());
+  const auto refused = object({{"state","unsupported"},{"invocations",0}});
+  const auto neutral = array({probe(forward,{}),probe(reversed,{}),probe(exhausted,{},true)});
+  save(out / "adapter.hpp",header);
+  write(out / "reference.json",reference);
+  const auto observations = run_direct(out,p,neutral,{"sqlite3"},candidate,source,false,runtime);
+  write(out / "standalone.json",observations);
+  const auto &actual = observations["observations"];
+  auto predictions = object(), matched = array();
+  const auto &models = reference["predictions"];
+  for (const auto &name : models.getMemberNames()) {
+    const auto trace = sqlite_trace(reference,models[name]);
+    predictions[name] = trace;
+    if (dump(trace) == dump(actual[0u]) && dump(trace) == dump(actual[1u]))
+      matched.append(name);
+  }
+  write(out / "inference.json",object({{"model",reference["model"]},{"predictions",predictions},
+      {"observed",actual},{"matching",matched},{"reference_sha256",digest(out / "reference.json")}}));
+  check(matched == array({"rewind_preserve_binding"}) && dump(actual[2u]) == dump(refused),
+        "Prepared SQLite control did not distinguish bound rewind and pre-invocation state refusal");
+  const auto expected = predictions[matched[0u].asString()];
+  const auto cases = array({probe(forward,expected),probe(reversed,expected),probe(exhausted,{},true)});
+  write(out / "cases.json",cases);
+  const auto task = object({{"id",id},{"meaning",p["description"]},{"from","strings"},{"to",p["output"]},
+      {"packages",array({"sqlite3"})},{"args",object()}});
+  const auto origin = object({{"source_id",source["id"]},{"archive_sha256",source["sha256"]},
+      {"revision",source["version"]},{"declaration_sha256",compact_hash(candidate)},
+      {"implementation_sha256",sha(header)}});
+  write(out / "provenance.json",origin);
+  write(out / "integration.json",ordinary(out,Path(batch["parent"].asString()) / "bundle",p,cases,task,
+                                           header,origin,candidate,source,runtime));
+  write(out / "result.json",object({{"disposition","prepared-control-passed"},{"profile",p},{"source",source},
+      {"ordinary_case_count",cases.size()},{"direct_case_count",neutral.size()},{"state_refusal",refused},
+      {"new_distinct_capabilities",0},{"qualification_credit",0}}));
+}
 } // namespace
 
 J family_profile(const J &declaration) {
   const auto form = declaration["form"].asString(), doc = declaration["upstream"].asString();
+  if (form == sqlite_lifecycle_form) {
+    auto prepared = profile("sqlite_statement_development_trace",
+        "Observe one scoped read-statement transition and the untouched cursor in an in-memory database.",
+        "ordered-bound-integer-statement/1","integers","files_storage");
+    prepared["mode"] = "sqlite-statement-observation";
+    prepared["preparation_control"] = true;
+    return prepared;
+  }
   if (form == "bytearray-transform" || form == "two-iterator-position")
     return object({{"mode","blind-observation"},{"id","family_observation"},
         {"output",form == "bytearray-transform" ? "strings" : "integers"}});
@@ -570,7 +687,9 @@ void qualify_family_declaration(const J &batch, const std::string &name, const P
   const auto found = std::find_if(inventory.begin(),inventory.end(),[&](const J &item) {
     return item["source"]["id"] == family_id;
   });
-  check(found != inventory.end() && (*found)["source"]["runtime_state"] == "matched" &&
+  const bool sqlite_control = form == sqlite_lifecycle_form && batch["development_controls"] == true &&
+                              batch["freeze"].isMember("sqlite_lifecycle_control");
+  check(found != inventory.end() && ((*found)["source"]["runtime_state"] == "matched" || sqlite_control) &&
         std::count((*found)["declarations"].begin(),(*found)["declarations"].end(),candidate) == 1 &&
         p == family_profile(candidate) && !p.isNull(),"Invalid family candidate in worker");
   const auto &source = (*found)["source"];
@@ -591,6 +710,10 @@ void qualify_family_declaration(const J &batch, const std::string &name, const P
         (candidate["upstream"].asString().empty() ||
          content.rfind(candidate["upstream"].asString(),at) != content.npos),
         "Declaration or documentation crossed its pinned archive");
+  if (sqlite_control) {
+    qualify_sqlite_lifecycle(batch,candidate,source,material,out);
+    return;
+  }
   const auto pkg = family_id == "qtcore" ? Strings{"Qt6Core"} : Strings{};
   auto code = adapter(candidate);
   J cases;

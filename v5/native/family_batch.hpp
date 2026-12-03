@@ -6,9 +6,10 @@ inline constexpr auto family_batch_schema = "unllm.scoped-family-batch/1";
 inline constexpr auto family_proposal_schema = "unllm.proposed-family-batch/1";
 inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
 inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
+inline constexpr auto sqlite_lifecycle_form = "sqlite-owned-read-statement-transition";
 
 J freeze_family_batch(const Path &parent, const std::string &pin, const Path &approval,
-                      const std::string &revision);
+                      const std::string &revision, const Path &sqlite_control_direction = {});
 J validate_family_freeze(const Path &parent, const std::string &pin, const Path &frozen,
                          const std::string &frozen_pin);
 J family_release_pin(const J &frozen, const std::string &frozen_pin, bool controls);
@@ -31,6 +32,8 @@ void rebuild_additive_projections(const Path &package, const Path &reader);
 J family_member_bytes(const J &family, const Path &out = {});
 void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);
 J family_profile(const J &declaration);
+J sqlite_lifecycle_reference(const J &fixture);
+Path bind_sqlite_family_runtime(const J &source, const J &material, const Path &work);
 void verify_family_observation(const J &receipt, const J &profile);
 void verify_family_adapter(const J &result, const std::string &implementation);
 J family_reference_controls();

@@ -14,7 +14,9 @@ J pinned_input(const Path &file, const J &pin) {
   return parse(input);
 }
 
-J lifecycle_reference(const J &fixture) {
+} // namespace
+
+J sqlite_lifecycle_reference(const J &fixture) {
   // Model the declared query with integers and indices only. The already
   // reviewed fixture supplies signed values, duplicate keys and row order.
   std::vector<Json::Int64> records;
@@ -70,9 +72,56 @@ J lifecycle_reference(const J &fixture) {
       {"scope","Reference traces only. Exact admissible states, observable errors and ownership must be established before invoking a declaration."}});
 }
 
+namespace {
 bool mentions_lifecycle(const J &name) {
   static const std::regex label(R"((statement|cursor).*(rewind|reset|binding)|(rewind|reset|binding).*(statement|cursor))");
   return std::regex_search(name.asString(),label);
+}
+
+J verify_sqlite_development(const J &selection, const J &runtime, const std::string &parent_pin) {
+  check(selection.isObject() && selection.size() == 2 && selection["run"].isString() &&
+        selection["checkpoint_sha256"].isString(),"Invalid prepared SQLite development receipt reference");
+  const Path work = selection["run"].asString();
+  check_corpus(work);
+  check(work.filename() == "development" && fs::canonical(work) == work,
+        "Expected the isolated development queue");
+  const auto status = queue_status(work);
+  const auto batch = load(work / "batch.json");
+  check(batch["development_controls"] == true && batch["parent_sha256"] == parent_pin &&
+        batch["freeze"].isMember("sqlite_lifecycle_control") && status["cancelled"] == false &&
+        status["jobs"].size() == 1 && status["outcomes"]["new_distinct_capabilities"] == 0,
+        "SQLite control receipt crossed the prepared-only queue");
+  const auto &job = status["jobs"][0u];
+  check(job["name"] == "family-sqlite-1" && job["state"] == "done" &&
+        job["receipt_sha256"] == selection["checkpoint_sha256"],
+        "SQLite prepared control checkpoint differs");
+  const auto path = work / job["name"].asString();
+  const auto checkpoint = pinned_input(path / "checkpoint.json",selection["checkpoint_sha256"]);
+  auto hashes = tree_hashes(path);
+  hashes.removeMember("checkpoint.json");
+  check(sha(dump(hashes)) == checkpoint["tree_sha256"].asString(),
+        "Prepared SQLite lifecycle checkpoint payload changed");
+  const auto result = load(path / "result.json"), direct = load(path / "standalone.json");
+  const auto integration = load(path / "integration.json"), tests = load(path / "tested-programs.json");
+  const auto &arms = integration["arms"];
+  const auto inferred = load(path / "inference.json");
+  const auto &soname = runtime["soname"].asString();
+  const auto &direct_link = direct["build"]["resolved_libraries"][soname];
+  const auto &ordinary_link = arms["staged"]["build"]["resolved_libraries"][soname];
+  check(result["disposition"] == "prepared-control-passed" && result["profile"]["preparation_control"] == true &&
+        result["qualification_credit"] == 0 && result["new_distinct_capabilities"] == 0 &&
+        result["state_refusal"] == object({{"state","unsupported"},{"invocations",0}}) &&
+        inferred["matching"] == array({"rewind_preserve_binding"}) &&
+        arms["baseline"]["plans"] == 0 && arms["removed"]["plans"] == 0 && arms["staged"]["plans"] == 1 &&
+        arms["staged"]["observations"].size() == 3 &&
+        direct_link["sha256"] == runtime["exact_runtime_sha256"] &&
+        ordinary_link["sha256"] == runtime["exact_runtime_sha256"] &&
+        tests["checked_outputs"]["standalone.json"] == hashes["standalone.json"] &&
+        tests["checked_outputs"]["integration.json"] == hashes["integration.json"],
+        "SQLite prepared control does not carry the ordinary and archived-runtime verdicts");
+  return object({{"checkpoint_sha256",selection["checkpoint_sha256"]},{"run",selection["run"]},
+      {"direct_receipt_sha256",hashes["standalone.json"]},{"ordinary_receipt_sha256",hashes["integration.json"]},
+      {"qualification_credit",0}});
 }
 } // namespace
 
@@ -80,7 +129,8 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
                          const std::string &proposal_pin) {
   check_corpus(proposal);
   const auto spec = pinned_input(proposal,proposal_pin);
-  check(spec["schema"] == family_proposal_schema && spec.size() == 9 && spec["intent"] == "proposal-only" &&
+  check(spec["schema"] == family_proposal_schema && spec.size() == (spec.isMember("prepared_control") ? 10u : 9u) &&
+        spec["intent"] == "proposal-only" &&
         spec["parent_sha256"] == pin && spec["family"] == "sqlite" &&
         spec["reference_model"] == "ordered-bound-integer-statement/1" &&
         spec["novelty_policy"] == "unique-lifecycle-trace-plus-live-detached-and-ordinary-removal/1",
@@ -132,7 +182,7 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   const auto fixture = pinned_input(dir / "reference-input.json",inputs["reference-input.json"]);
   check(inputs["reference-input.json"] == digest(v5_root() / "fixtures/sqlite-records.json"),
         "Expected the checked-in prior SQLite oracle material");
-  const auto reference = lifecycle_reference(fixture);
+  const auto reference = sqlite_lifecycle_reference(fixture);
   const auto detached = pinned_input(dir / "detached-inventory.json",inputs["detached-inventory.json"]);
   check(inputs["detached-inventory.json"] == digest(runs / family_detached_review),
         "Expected the existing scoped detached inventory");
@@ -157,12 +207,18 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   check(!fs::exists(target) && !fs::exists(reservation),"Prospective destination already exists");
   const auto required = (limits["disk_mib_per_run"].asUInt64()+limits["reserve_mib"].asUInt64())*1048576;
   check(fs::space(runs).available >= required,"Insufficient corpus capacity for this proposed scope");
-  const auto profile = family_profile(object({{"form","sqlite-handle-int"}}));
-  check(profile.isNull(),"SQLite worker changed; reassess the proposal with the current route");
+  const auto profile = family_profile(object({{"form",sqlite_lifecycle_form}}));
+  const auto control = spec.isMember("prepared_control") ?
+      verify_sqlite_development(spec["prepared_control"],runtime,pin) : J();
+  const auto blocker = profile.isNull() ? "missing ordinary SQLite statement-lifecycle qualification profile" :
+      control.isNull() ? "missing verified ordinary SQLite prepared-control receipt" :
+      "scored SQLite lifecycle discovery and dispatch require a separately approved documented-call scope";
   return object({{"schema","unllm.family-batch-preflight/1"},{"scope_id",scope_id},{"proposal_sha256",proposal_pin},
-      {"authorization","requires_independent_operator_approval"},{"first_blocker","missing ordinary SQLite statement-lifecycle qualification profile"},
+      {"authorization","requires_independent_operator_approval"},{"first_blocker",blocker},
       {"can_launch",false},{"reserved",false},{"candidate_attempts",0},{"candidate_implementations_examined",0},{"qualified",0},
       {"production_activation",false},{"worker",worker},{"parent_sha256",pin},{"limits",limits},
+      {"readiness",object({{"profile_present",!profile.isNull()},{"prepared_control",control},
+          {"scored_candidate_dispatch_supported",false},{"scored_authority_present",false}})},
       {"proposed_locations",object({{"root",target.string()},{"queue",(target / "scored").string()},
           {"reservation",reservation.string()},{"readiness",(target / "BASELINE.READY").string()}})},
       {"history",*prior_family},{"source",source},{"archived_runtime",runtime},{"reference",reference},

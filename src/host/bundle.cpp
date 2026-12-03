@@ -164,15 +164,18 @@ J plan(const Path &bundle, const J &spec, const Path &dest) {
                         main_repo / "build/native/unllm_logic_worker"}}});
   return load(dest / "components/emission.json");
 }
-Strings flags(const Strings &packages) {
+Strings flags(const Strings &packages, const Path &pkg_config_dir) {
   if (packages.empty())
     return {};
   Strings cmd = {"pkg-config", "--cflags", "--libs"};
   append(cmd, packages);
-  return command_args(object({{"command", run(cmd)}}));
+  RunOptions options;
+  if (!pkg_config_dir.empty())
+    options.environment["PKG_CONFIG_PATH"] = pkg_config_dir.string();
+  return command_args(object({{"command", run(cmd,options)}}));
 }
 void build_emission(const J &provider, const Path &dest, const Path &exe,
-                    const std::string &compiler) {
+                    const std::string &compiler, const Path &pkg_config_dir) {
   save(dest / "component.hpp", provider["source"].asString());
   save(dest / "main.cpp",
        "#include \"component.hpp\"\nint main(int argc,char** argv) {\n    if "
@@ -184,7 +187,7 @@ void build_emission(const J &provider, const Path &dest, const Path &exe,
       packages.insert(p.asString());
   Strings argv = {compiler,        "-std=c++17",      "-fPIC", "-O1", "-I",
                   dest / "bricks", dest / "main.cpp", "-o",    exe};
-  append(argv, flags({packages.begin(), packages.end()}));
+  append(argv, flags({packages.begin(), packages.end()},pkg_config_dir));
   run(argv);
 }
 J evaluate(const Path &exe, const J &cases, const Path &dest) {

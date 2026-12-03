@@ -9,7 +9,7 @@ int main(int argc, char **argv) try {
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
                  "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
-                 "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION | "
+                 "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION [--sqlite-lifecycle-control DIRECTION] | "
                  "pickup DIR | resume DIR [--steps N] | status "
                  "DIR | cancel DIR | verify PACKAGE SHA256\n";
     return 0;
@@ -29,8 +29,10 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (cmd == "freeze-family-batch") {
-    check(argc == 6, "Expected family parent, manifest, approval and source revision");
-    std::cout << dump(freeze_family_batch(fs::canonical(argv[2]),argv[3],argv[4],argv[5]));
+    check(argc == 6 || (argc == 8 && std::string_view(argv[6]) == "--sqlite-lifecycle-control"),
+          "Expected family parent, manifest, approval and source revision");
+    const auto direction = argc == 8 ? fs::canonical(argv[7]) : Path();
+    std::cout << dump(freeze_family_batch(fs::canonical(argv[2]),argv[3],argv[4],argv[5],direction));
     return 0;
   }
   if (cmd == "status" || cmd == "cancel") {

@@ -25,6 +25,14 @@ constexpr auto gcc_libraries_sig = "831d8fb259fb9d6fcb843c8978c7c58f10b91c55a2cf
 constexpr auto cxx_include = "usr/lib/gcc/x86_64-pc-linux-gnu/15.3.0/include/c++/";
 Path family_public() { return volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public"; }
 
+J sqlite_control_authority(const Path &direction) {
+  const auto expected = volume / "unllm/experiments/v5-semantic-selection-o2fzr5ok/public/sqlite-profile-direction.txt";
+  constexpr auto pin = "5823199b177f080ab088577b057fbfc4a00a1822b7a86746e4429ec2ee9ac18e";
+  check(direction == expected && fs::is_regular_file(direction) && !fs::is_symlink(direction) &&
+        digest(direction) == pin,"SQLite prepared control authority differs");
+  return object({{"direction",direction.string()},{"sha256",pin},{"scope","prepared-development-control-only"}});
+}
+
 struct Package {
   const char *id, *version, *archive, *hash, *signature, *signer, *license;
   Strings headers, runtime, notices;
@@ -88,6 +96,10 @@ J read_frozen(const Path &parent, const std::string &pin, const Path &file, cons
   check(fs::is_regular_file(file) && !fs::is_symlink(file) && fs::file_size(file) <= 1024*1024 &&
         digest(file) == hash, "Family freeze pin differs");
   const auto frozen = load(file);
+  if (frozen.isMember("sqlite_lifecycle_control"))
+    check(frozen["sqlite_lifecycle_control"] ==
+          sqlite_control_authority(frozen["sqlite_lifecycle_control"]["direction"].asString()),
+          "SQLite prepared control authority changed");
   approved_header(parent,pin, frozen["approval"].asString());
   check(frozen["schema"] == family_batch_schema && frozen["scope_sha256"] == scope_pin &&
         frozen["approval_sha256"] == approval_pin && frozen["parent"] == parent.string() &&
@@ -165,21 +177,23 @@ J archived_sqlite_runtime(const J &source, const Path &scratch) {
       {"independent_profile","unavailable_for_scanned_stateful_signatures"}});
 }
 
-J discover(const J &source, const J &material, bool controls) {
+J discover(const J &source, const J &material, bool controls, bool sqlite_control = false) {
   J result = array();
   const auto id = source["id"].asString();
   const std::regex range(R"(inline bool\s+([a-z][a-z0-9_]*)\s*\((_\w+) __first,\s*\2 __last\))");
   const std::regex position(R"(inline (_\w+)\s+([a-z][a-z0-9_]*)\s*\(\1 __first,\s*\1 __last\))");
   const std::regex calendar(R"(\n +int ([a-z][a-zA-Z0-9_]*)\(\) const;)");
   const std::regex database(R"(SQLITE_API +int +(sqlite3_[a-z_0-9]+)\((sqlite3(?:_stmt)?\s*\*[^;]*)\);)");
+  const std::regex prepared(R"(SQLITE_API +int +(sqlite3_reset)\(sqlite3_stmt \*pStmt\);)");
   const std::regex text(R"(QByteArray ([a-z][a-zA-Z0-9_]*)\(\) const(?: &)?(?: noexcept)?;)");
   for (const auto &member : source["headers"]) {
     const auto name = member.asString(), data = material[name].asString();
-    const auto *rule = id == "libstdcxx" && name.ends_with("/stl_algo.h") ? &range :
+    const auto *rule = sqlite_control ? (id == "sqlite" ? &prepared : nullptr) :
+        id == "libstdcxx" && name.ends_with("/stl_algo.h") ? &range :
         id == "qtcore" && name.ends_with("/qdatetime.h") ? &calendar :
         id == "qtcore" && name.ends_with("/qbytearray.h") ? &text :
         id == "sqlite" ? &database : nullptr;
-    if (!rule || (controls && rule != &range && rule != &calendar))
+    if (!rule || (controls && rule != &range && rule != &calendar && rule != &prepared))
       continue;
     auto start = 0ul, size = data.size();
     if (rule == &calendar) {
@@ -209,6 +223,12 @@ J discover(const J &source, const J &material, bool controls) {
           comment != data.npos && at - comment <= 1800 &&
           data.find("*/",comment) < at)
         doc = data.substr(comment, data.find("*/",comment) + 2 - comment);
+      if (rule == &prepared) {
+        const auto begin = data.rfind("** CAPI3REF: Reset A Prepared Statement Object",at);
+        check(begin != data.npos && at-begin < 4000 && data.find("** METHOD: sqlite3_stmt",begin) < at,
+              "Prepared read-statement transition lacks its signed API documentation");
+        doc = data.substr(begin,at-begin);
+      }
       auto row = object({{"family",id},{"form",form},{"symbol",match[symbol].str()},
           {"member",name},{"header_sha256",sha(data)},{"signature",match.str().substr(newline)},
           {"column",Json::UInt64(column)},
@@ -221,7 +241,7 @@ J discover(const J &source, const J &material, bool controls) {
       result.append(row);
       }
     };
-    scan(*rule,rule == &range ? "two-iterator-bool" : rule == &calendar ? "gregorian-int-getter" :
+    scan(*rule,rule == &prepared ? sqlite_lifecycle_form : rule == &range ? "two-iterator-bool" : rule == &calendar ? "gregorian-int-getter" :
          rule == &text ? "bytearray-transform" : "sqlite-handle-int",1);
     if (rule == &range && !controls)
       scan(position,"two-iterator-position",2);
@@ -248,8 +268,12 @@ J discovery_plan(const J &frozen, const Path &parent, bool controls) {
   check(catalog_ids.size() == 108 && !detached.empty(), "Family comparison inventory is incomplete");
   auto report = array();
   auto jobs = object();
+  const bool sqlite_control = frozen.isMember("sqlite_lifecycle_control");
+  check(!sqlite_control || controls,"SQLite prepared control cannot schedule a scored candidate");
   // Exact same family-level rules apply even when a package yields no callable with sufficient evidence.
   for (const auto &f : frozen["packages"]) {
+    if (sqlite_control && f["id"] != "sqlite")
+      continue;
     auto source = source_record(f);
     if (source["id"] == "sqlite") {
       check(frozen["sqlite_archived_runtime"]["archive_sha256"] == source["sha256"] &&
@@ -259,10 +283,11 @@ J discovery_plan(const J &frozen, const Path &parent, bool controls) {
             "Frozen SQLite runtime differs from the signed member evidence");
       source["isolated_runtime"] = frozen["sqlite_archived_runtime"];
     }
-    auto candidates = discover(source,family_member_bytes(source),controls);
+    auto candidates = discover(source,family_member_bytes(source),controls,sqlite_control);
     unsigned index = 0;
     for (auto &row : candidates) {
-      if (controls && row["disposition"] == "development_control" && source["runtime_state"] == "matched")
+      if (controls && row["disposition"] == "development_control" &&
+          (source["runtime_state"] == "matched" || sqlite_control))
         row["disposition"] = "scheduled";
       if (row["disposition"] != "scheduled")
         continue;
@@ -280,10 +305,32 @@ J discovery_plan(const J &frozen, const Path &parent, bool controls) {
     }
     report.append(object({{"source",source},{"declarations",candidates},{"scheduled",index}}));
   }
+  check(!sqlite_control || jobs.size() == 1,"Expected only the single prepared SQLite control");
   return object({{"families",report},{"jobs",jobs},{"catalog_raw_count",catalog_ids.size()},
       {"detached_identity_count",detached.size()},{"detached_sha256",detached_pin}});
 }
 } // namespace
+
+Path bind_sqlite_family_runtime(const J &source, const J &material, const Path &work) {
+  const auto dest = work / "archived-sqlite";
+  check(fs::create_directory(dest),"Could not reserve archived SQLite runtime");
+  const auto runtime = archived_sqlite_runtime(source,dest);
+  check(dump(runtime) == dump(source["isolated_runtime"]),
+        "Archived SQLite library or dependency closure changed");
+  const std::string header_member = "usr/include/sqlite3.h";
+  const auto header = material[header_member].asString();
+  check(runtime["exact_header_sha256"] == sha(header),"Archived SQLite header changed");
+  const auto soname = runtime["soname"].asString();
+  fs::create_directory(dest / "lib");
+  fs::rename(dest / Path(runtime["member"].asString()).filename(),dest / "lib" / soname);
+  save(dest / "include/sqlite3.h",header);
+  save(dest / "sqlite3.pc",
+       "Name: Archived SQLite\nDescription: Pinned development runtime\nVersion: 3.53.3\n"
+       "Cflags: -I${pcfiledir}/include\n"
+       "Libs: ${pcfiledir}/lib/libsqlite3.so.0 -Wl,-rpath,/opt/brick-sqlite\n");
+  write(dest / "archive.json",runtime);
+  return dest;
+}
 
 J family_preflight_source(const J &archived_freeze, const std::string &family) {
   const auto registered = approved_packages();
@@ -333,14 +380,14 @@ void check_scoped_declaration(const J &source, const J &material, const J &candi
   auto expected = candidate;
   expected.removeMember("job");
   expected["disposition"] = controls ? "development_control" : "scheduled";
-  const auto derived = discover(source,material,controls);
+  const auto derived = discover(source,material,controls,candidate["form"] == sqlite_lifecycle_form);
   const auto canonical = dump(expected);
   check(std::count_if(derived.begin(),derived.end(),[&](const J &row) { return dump(row) == canonical; }) == 1,
         "Scheduled declaration was not derived from the approved signed member and signature family");
 }
 
 J freeze_family_batch(const Path &parent, const std::string &pin, const Path &approval,
-                      const std::string &revision) {
+                      const std::string &revision, const Path &sqlite_control_direction) {
   approved_header(parent,pin,approval);
   check(std::regex_match(revision,std::regex("[a-f0-9]{40}")), "Expected an immutable worker source revision");
   verify(parent,pin);
@@ -359,13 +406,16 @@ J freeze_family_batch(const Path &parent, const std::string &pin, const Path &ap
         "GCC notice text or dependency signer differs from the archive");
   const auto source = source_record(packages[2u]);
   auto sqlite = archived_sqlite_runtime(source,scratch.path().toStdString());
-  return object({{"schema",family_batch_schema},{"approval",approval.string()},{"approval_sha256",approval_pin},
+  auto result = object({{"schema",family_batch_schema},{"approval",approval.string()},{"approval_sha256",approval_pin},
       {"scope_sha256",scope_pin},{"worker_revision",revision},{"parent",parent.string()},{"parent_sha256",pin},
       {"packages",packages},{"environment",environment_pins()},{"extra_tools",live_tools()},
       {"sqlite_archived_runtime",sqlite},
       {"time_budget_seconds",3600},{"initial_family_seconds",1200},
       {"preparation_ledger_sha256",digest(v5_root() / "FAMILY_PREPARATION.json")},
       {"reference_policy","bounded-typed-observation/2"},{"preflight_correction_sha256",preparation_pin}});
+  if (!sqlite_control_direction.empty())
+    result["sqlite_lifecycle_control"] = sqlite_control_authority(sqlite_control_direction);
+  return result;
 }
 
 J validate_family_freeze(const Path &parent, const std::string &pin, const Path &frozen,
@@ -409,6 +459,11 @@ void verify_family_batch(const J &batch) {
   approved_header(batch["parent"].asString(),batch["parent_sha256"].asString(),frozen["approval"].asString());
   const auto ready = family_public() / "BASELINE.READY";
   const auto controls = batch["development_controls"].asBool();
+  if (frozen.isMember("sqlite_lifecycle_control"))
+    check(controls && batch["candidates"].size() == 1 &&
+          frozen["sqlite_lifecycle_control"] ==
+            sqlite_control_authority(frozen["sqlite_lifecycle_control"]["direction"].asString()),
+          "SQLite control must remain in the isolated development queue");
   check(batch["schema"] == family_batch_schema && frozen["packages"] == approved_packages() &&
         frozen["schema"] == family_batch_schema && frozen["parent"] == batch["parent"] &&
         frozen["parent_sha256"] == batch["parent_sha256"] && frozen["environment"] == environment_pins() &&
@@ -430,6 +485,7 @@ void verify_family_batch(const J &batch) {
     check(std::regex_match(key,std::regex("family-(libstdcxx|qtcore|sqlite)-[1-9][0-9]?")) &&
           row["job"] == key && key.starts_with("family-" + family + "-") &&
           row["disposition"] == "scheduled" && row["profile"] == family_profile(row) &&
+          (row["form"] == sqlite_lifecycle_form) == frozen.isMember("sqlite_lifecycle_control") &&
           (row["profile"]["preparation_control"] == true) == controls,
           "Invalid scheduled family declaration");
   }
