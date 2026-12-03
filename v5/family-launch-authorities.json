@@ -1,6 +1,11 @@
 {
   "schema": "unllm.family-launch-authorities/1",
-  "approvals": {},
+  "approvals": {
+    "884a684fc9d78f7c701daccc857790a9416a5f503b2acb6ef7bd7260b9f29b9d": {
+      "kind": "scored-frame-metadata",
+      "decision_sha256": "b48159619e58c0e8cc4167805f4fd06316556384762bede6dc29bf363ccfa005"
+    }
+  },
   "ordinary_digest_decisions": [
     "b0eaab1cbebc80a06199454ca7755f064b530b516615c4ae135522aa9c6943c7"
   ],
