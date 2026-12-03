@@ -188,7 +188,7 @@ J archived_inventory(const Path &file,const std::string &pin,const J &authority)
   }
   check(input.eof() && headers.size() == 863,"Incomplete signed header readback");
   for (const auto &name : sources.getMemberNames())
-    check(counts[name]["total"] == sources[name]["public_header_count"],"Bulk header count differs from batch approval");
+    check(counts[name]["total"].asUInt() == sources[name]["public_header_count"].asUInt(),"Bulk header count differs from batch approval");
   const auto declarations=read("declarations.jsonl");
   std::ifstream records(declarations);
   auto rows=array();
