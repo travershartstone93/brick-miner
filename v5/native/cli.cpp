@@ -5,6 +5,7 @@
 #include "reviewed_batch.hpp"
 #include "regular_release.hpp"
 #include "frame_ordinary.hpp"
+#include "bulk_discovery.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -13,7 +14,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--preflight [--prepared-projection FILE SHA256]] | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--preflight [--prepared-projection FILE SHA256]] | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256 | --bulk-discovery BATCH SHA256] [--discovery-module ID] [--steps N] | "
                  "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION [--sqlite-lifecycle-control DIRECTION] | "
                  "prepare-sqlite-proposal PACKAGE SHA256 PRIOR SHA256 REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
@@ -86,6 +87,12 @@ int main(int argc, char **argv) try {
   if (cmd == "status" || cmd == "cancel") {
     check(argc == 3, "expected run directory");
     auto p = fs::canonical(argv[2]);
+    if (is_bulk_discovery(p)) {
+      if (cmd == "cancel")
+        cancel_bulk_discovery(p);
+      std::cout << dump(bulk_discovery_status(p));
+      return 0;
+    }
     if (cmd == "cancel")
       cancel_queue(p);
     std::cout << dump(queue_status(p));
@@ -106,8 +113,8 @@ int main(int argc, char **argv) try {
         "unknown command " + cmd);
   int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : cmd == "unattended" ? 6 : 3;
   std::string profile = "path-parts";
-  Path gap_batch, producer_root, family_freeze, prepared_projection;
-  std::string gap_pin, discovery_module, family_pin, prepared_pin;
+  Path gap_batch, producer_root, family_freeze, prepared_projection, bulk_batch;
+  std::string gap_pin, discovery_module, family_pin, prepared_pin, bulk_pin;
   bool family_controls = false;
   bool family_preflight = false;
   bool gap_preflight = false;
@@ -115,6 +122,13 @@ int main(int argc, char **argv) try {
       std::string(argv[offset]) == "--profile") {
     profile = argv[offset + 1];
     offset += 2;
+  }
+  if (cmd == "unattended" && argc >= offset + 3 && std::string_view(argv[offset]) == "--bulk-discovery") {
+    bulk_batch = fs::canonical(argv[offset + 1]);
+    bulk_pin = argv[offset + 2];
+    offset += 3;
+    check(argc == offset || (argc == offset + 2 && std::string_view(argv[offset]) == "--steps"),
+          "Bulk discovery accepts only a page step bound");
   }
   if (cmd == "unattended" && argc >= offset + 3 && std::string_view(argv[offset]) == "--gap-batch") {
     gap_batch = fs::canonical(argv[offset + 1]);
@@ -172,7 +186,10 @@ int main(int argc, char **argv) try {
     initialize_queue(work);
   } else if (cmd == "backfill" || cmd == "unattended") {
     const auto package = fs::canonical(argv[2]);
-    if (!family_freeze.empty()) {
+    if (!bulk_batch.empty()) {
+      work = reserve_bulk_discovery(package,argv[3],fs::canonical(argv[4]),argv[5],bulk_batch,bulk_pin);
+      std::cout << work.string() << std::endl;
+    } else if (!family_freeze.empty()) {
       check(package == fs::canonical(argv[4]) && std::string_view(argv[3]) == argv[5],
             "Scoped family comparison must use its approved parent");
       if (family_preflight) {
@@ -203,6 +220,11 @@ int main(int argc, char **argv) try {
     }
   } else
     work = fs::canonical(argv[2]);
+  if (is_bulk_discovery(work)) {
+    advance_bulk_discovery(work,steps,cmd == "resume");
+    std::cout << dump(bulk_discovery_status(work));
+    return 0;
+  }
   prepare_exploratory_queue(work);
   advance(work, steps);
   auto state = queue_status(work);
