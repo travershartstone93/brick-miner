@@ -11,6 +11,11 @@ J verify_reviewed_local_batch(const Path &package, const std::string &pin,
                               const Path &parent, const Path &trial,
                               const Path &selection, const std::string &selection_pin,
                               NumericStageVerifier &verify_numeric);
+J stage_reviewed_sibling_catalog(const Path &plan, const std::string &pin,
+                                 NumericStageVerifier &verify_numeric);
+J verify_reviewed_sibling_catalog(const Path &package, const std::string &pin,
+                                  const Path &plan, const std::string &plan_pin,
+                                  NumericStageVerifier &verify_numeric);
 Path stage_numeric_additive(const Path &parent, const std::string &parent_pin,
                             const Path &trial, const std::string &trial_pin,
                             NumericStageVerifier &verify_numeric);

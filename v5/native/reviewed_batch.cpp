@@ -24,6 +24,8 @@ constexpr auto queue_return_version = "unllm.reviewed-family-queue-return/1";
 constexpr auto export_authorities_version = "unllm.reviewed-family-export-authorities/1";
 constexpr auto conditional_version = "unllm.conditional-family-bindings/1";
 constexpr auto conditional_records = "conditional-bindings.json";
+constexpr auto composition_version = "unllm.reviewed-sibling-composition/1";
+constexpr auto composition_member = "evidence/reviewed-siblings/composition.json";
 using Rows = std::vector<Strings>;
 
 Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
@@ -37,6 +39,7 @@ struct Batch {
   Files overlay;
   J conditional_members;
   Files conditional_overlay;
+  J composition, guarded_receipt;
 };
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
@@ -698,6 +701,33 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
   verify_qualified_categories(package, load(parent / qualified_parent), entries,
                               category, category_discovery_interface());
   auto membership_proof = memberships(parent, package, batch);
+  if (!batch.composition.isNull()) {
+    const auto contingent = load(package / conditional_records);
+    const auto &restricted = contingent["members"];
+    const auto ordinary = load(package / definitions)["providers"];
+    const auto sql = db.query("SELECT binding_id FROM binding_category ORDER BY binding_id");
+    auto conditional_ids = array();
+    for (const auto &member : restricted) {
+      const auto &key = member["key"];
+      const auto id = key["binding_id"].asString();
+      check(member["disposition"] == "requires_argument_proof" &&
+                member["required_argument_proof"] == object({{"argument_index",0},{"input_port",key["from"]},
+                    {"predicate","ascii_byte_records"},{"scope","every_byte_of_every_record"},
+                    {"failure","reject_before_consumer"}}) &&
+                by_id(ordinary,"id",id).isNull() && by_id(ordinary,"brick",key["component_id"]).isNull() &&
+                std::find(sql.begin(),sql.end(),Strings{id}) == sql.end(),
+            "Conditional sibling became ordinary or changed its argument proof: " + id);
+      conditional_ids.append(id);
+    }
+    auto result = batch.guarded_receipt;
+    result["manifest_sha256"] = pin;
+    result["composition"] = batch.composition;
+    result["composition_sha256"] = files[composition_member];
+    result["numeric_members"] = batch.identities;
+    result["numeric_memberships"] = membership_proof;
+    result["conditional_binding_ids"] = conditional_ids;
+    return result;
+  }
   if (historical) {
     membership_proof["new_uncounted_connector"] = membership_proof["new_uncounted_connectors"];
     membership_proof.removeMember("new_uncounted_connectors");
@@ -1101,6 +1131,102 @@ J conditional_return(const Path &published, const Path &parent, const Path &evid
   return handoff;
 }
 
+struct SiblingCatalog {
+  Path guarded_package;
+  J guarded_handoff;
+  Batch batch;
+};
+
+SiblingCatalog prepare_sibling_catalog(const Path &plan, const std::string &pin,
+                                       NumericStageVerifier &verify_numeric) {
+  check_corpus(plan);
+  const auto spec = parse(selection_input(plan,pin));
+  check(spec["schema"] == "unllm.reviewed-sibling-inputs/1" && spec.size() == 4 &&
+        spec["parent"].size() == 2 && spec["numeric"].size() == 3 && spec["guarded"].size() == 2,
+        "Invalid reviewed sibling inputs");
+  const auto &numeric = spec["numeric"], &guarded = spec["guarded"];
+  const Path parent = spec["parent"]["path"].asString(), input = numeric["package"]["path"].asString(),
+             trial = numeric["qualification"].asString(), selection = numeric["selection"]["path"].asString(),
+             checkpoint = guarded["checkpoint"].asString();
+  for (const auto &path : {parent,input,trial,checkpoint})
+    check_corpus(path);
+  const auto original_parent_pin = spec["parent"]["sha256"].asString();
+
+  auto batch = prepare_numeric(parent,trial,selection_input(selection,numeric["selection"]["sha256"].asString()),
+                               verify_numeric);
+  check(batch.approval["parent_sha256"] == original_parent_pin,"Numeric grant crossed the shared original parent");
+  const auto numeric_readback = readback(parent,input,numeric["package"]["sha256"].asString(),batch);
+
+  auto returned = checkpoint;
+  returned += "-conditional-reviewed-return";
+  require_readonly(returned);
+  const auto guarded_bytes = selection_input(returned / "handoff.json",guarded["handoff_sha256"].asString());
+  const auto guarded_handoff = parse(guarded_bytes);
+  check(guarded_handoff["schema"] == "unllm.conditional-family-queue-return/1" &&
+        guarded_handoff["origin"]["parent_sha256"] == original_parent_pin,
+        "Guarded grant crossed the shared original parent");
+  check(dump(reviewed_family_completion(checkpoint,load(checkpoint / "batch.json"),false,true)) == dump(guarded_handoff),
+        "Guarded sibling diverged from its verified coordinator return");
+  const auto guarded_package = returned / "package", guarded_receipt_path = returned / "receipt.json";
+  const auto guarded_receipt = selection_input(guarded_receipt_path,guarded_handoff["receipt_sha256"].asString());
+  batch.guarded_receipt = parse(guarded_receipt);
+
+  // The two original verifiers have already applied their own parent and grant.
+  // Use the guarded sibling as the physical seed, retaining the numeric selector's canonical paths.
+  const auto numeric_members = batch.identities;
+  batch.baseline = load(guarded_package / "manifest.json");
+  batch.overlay.clear();
+  batch.identities = array();
+  batch.connectors = object();
+  select_overlay(batch,guarded_package,trial,numeric_members);
+  check(batch.identities == numeric_members,"Sibling composition revised an approved numeric binding");
+  batch.overlay[selection_member] = bytes(project_file(input,selection_member));
+  batch.overlay[approval_member] = bytes(project_file(input,approval_member));
+
+  auto provenance = object();
+  const auto retain = [&](const std::string &name, const std::string &content) {
+    const auto path = "evidence/reviewed-siblings/" + name;
+    check(!batch.baseline["files"].isMember(path) && batch.overlay.emplace(path,content).second,
+          "Sibling composition would replace prior review evidence: " + path);
+    provenance[path] = sha(content);
+  };
+  retain("inputs.json",bytes(plan));
+  retain("numeric-manifest.json",bytes(input / "manifest.json"));
+  retain("numeric-readback.json",dump(numeric_readback));
+  retain("guarded-manifest.json",bytes(guarded_package / "manifest.json"));
+  retain("guarded-handoff.json",guarded_bytes);
+  retain("guarded-receipt.json",guarded_receipt);
+  retain("guarded-approval.json",bytes(project_file(guarded_package,approval_member)));
+  retain("guarded-selection.json",bytes(project_file(guarded_package,selection_member)));
+  batch.composition = object({{"schema",composition_version},{"inputs_sha256",pin},
+      {"parent_sha256",original_parent_pin},{"numeric_manifest_sha256",numeric["package"]["sha256"]},
+      {"guarded_manifest_sha256",guarded_handoff["manifest_sha256"]},
+      {"guarded_handoff_sha256",guarded["handoff_sha256"]},{"evidence",provenance},
+      {"unconditional_returned_members",numeric_members.size() + batch.guarded_receipt["ordinary_members"].size()},
+      {"conditional_returned_members",batch.guarded_receipt["conditional_members"]},
+      {"new_distinct_capabilities",0},{"production_activation",false}});
+  check(!batch.baseline["files"].isMember(composition_member) &&
+        batch.overlay.emplace(composition_member,dump(batch.composition)).second,
+        "Sibling composition evidence would replace an inherited member");
+  return {guarded_package,guarded_handoff,std::move(batch)};
+}
+
+J sibling_handoff(const Path &package, const J &verified, const SiblingCatalog &catalog) {
+  const auto receipt_path = package.parent_path() / "receipt.json";
+  const auto stored = load(receipt_path);
+  for (const auto &field : verified.getMemberNames())
+    check(dump(verified[field]) == dump(stored[field]),"Composed receipt differs: " + field);
+  auto handoff = catalog.guarded_handoff;
+  handoff["package"] = package.string();
+  handoff["manifest_sha256"] = verified["manifest_sha256"];
+  handoff["receipt"] = receipt_path.string();
+  handoff["receipt_sha256"] = digest(receipt_path);
+  handoff["conditional_bindings"] = (package / conditional_records).string();
+  handoff["composition"] = (package / composition_member).string();
+  handoff["composition_sha256"] = verified["composition_sha256"];
+  return handoff;
+}
+
 Batch legacy_batch(const Path &parent, const std::string &parent_pin,
                    const Path &trial, const std::string &trial_pin, NumericStageVerifier &verify_numeric) {
   const auto registry = load(registry_file());
@@ -1127,6 +1253,27 @@ J verify_reviewed_local_batch(const Path &package, const std::string &pin,
                               const Path &selection, const std::string &selection_pin,
                               NumericStageVerifier &verify_numeric) {
   return readback(parent,package,pin,prepare_numeric(parent,trial,selection_input(selection,selection_pin),verify_numeric));
+}
+
+J stage_reviewed_sibling_catalog(const Path &plan, const std::string &pin,
+                                 NumericStageVerifier &verify_numeric) {
+  const auto combined = prepare_sibling_catalog(plan,pin,verify_numeric);
+  const auto package = stage_in(combined.guarded_package,combined.batch,fresh_run("v5-reviewed-sibling-catalog"));
+  const auto result = readback(combined.guarded_package,package,digest(package / "manifest.json"),combined.batch);
+  const auto handoff = sibling_handoff(package,result,combined);
+  write(package.parent_path() / "handoff.json",handoff);
+  run({"sync","-f",package.parent_path()});
+  return handoff;
+}
+
+J verify_reviewed_sibling_catalog(const Path &package, const std::string &pin,
+                                  const Path &plan, const std::string &plan_pin,
+                                  NumericStageVerifier &verify_numeric) {
+  const auto combined = prepare_sibling_catalog(plan,plan_pin,verify_numeric);
+  const auto result = readback(combined.guarded_package,package,pin,combined.batch);
+  const auto handoff = sibling_handoff(package,result,combined);
+  check(bytes(package.parent_path() / "handoff.json") == dump(handoff),"Stored sibling catalog handoff differs");
+  return handoff;
 }
 
 Path stage_reviewed_family_return(const Path &parent, const Path &trial,
