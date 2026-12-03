@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "digest_qualification.hpp"
+#include "frame_qualification.hpp"
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
@@ -224,7 +225,7 @@ J frozen_batch(Database &db, const Path &work) {
 
 void verify_dispatch_reservation(const Path &work, const J &batch) {
   if (batch["dispatch_schema"] != sqlite_dispatch_schema && batch["dispatch_schema"] != sqlite_projection_dispatch &&
-      batch["dispatch_schema"] != digest_dispatch_schema)
+      !standalone_family_dispatch(batch))
     return;
   const auto scope_id = (batch["development_controls"].asBool() ? "v5-family-dev-" : "v5-family-") +
       batch["proposal_sha256"].asString();
@@ -241,6 +242,10 @@ void verify_dispatch_reservation(const Path &work, const J &batch) {
         identity["parent_sha256"] == batch["parent_sha256"] &&
         identity["grant_sha256"] == batch["freeze"]["dispatch_grant_sha256"] &&
         identity["decision_sha256"] == batch["release_sha256"],"Documented family queue crossed its spent grant");
+  if (batch["dispatch_schema"] == frame_dispatch_schema)
+    check(identity["worker_receipt_sha256"] == digest(frame_worker_receipt_path(batch["proposal_sha256"].asString())) &&
+          identity["worker_receipt_sha256"] == batch["freeze"]["frame_worker_receipt_sha256"],
+          "Frame reservation lost its frozen worker pin");
 }
 
 void verify_discovery(const J &registry, const J &batch) {
@@ -482,22 +487,35 @@ void prepare_exploratory_queue(const Path &work) {
 
 Path reserve_family_batch(const Path &parent, const std::string &pin, const Path &frozen,
                           const std::string &frozen_pin, bool controls) {
-  check_corpus(frozen);
+  const auto relative = frozen.lexically_relative(runs);
+  if (relative.empty() || *relative.begin() == "..")
+    (void)pinned_projection_input(object({{"path",frozen.string()},{"sha256",frozen_pin}}),2 * 1024 * 1024);
   check(digest(frozen) == frozen_pin, "Family freeze pin differs");
   const auto proposal_schema = load(frozen)["schema"];
+  const bool frame_execution = proposal_schema == frame_execution_schema;
+  if (!frame_execution)
+    check_corpus(frozen);
   if (proposal_schema == family_proposal_schema || proposal_schema == digest_proposal_schema ||
-      proposal_schema == frame_metadata_proposal_schema) {
+      proposal_schema == frame_metadata_proposal_schema || frame_execution) {
     const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
     const auto &authority = report["launch_authority"], &paths = report["proposed_locations"];
     check(!controls,"Use the ordinary proposal entry for documented dispatch");
     check(report["can_launch"] == true,"Prospective family launch refused: " + report["first_blocker"].asString());
     const Path scope = paths["root"].asString(), work = paths["queue"].asString();
     const Path reservation = paths["reservation"].asString(), request = scope / "request.json";
-    const auto identity = object({{"parent",parent.string()},{"parent_sha256",pin},
+    auto identity = object({{"parent",parent.string()},{"parent_sha256",pin},
         {"proposal_sha256",frozen_pin},{"grant_sha256",compact_hash(authority)},
         {"decision_sha256",authority["decision_sha256"]}});
-    const auto spent = object({{"queue_root",scope.string()},{"identity",identity}});
     Lock lease(runs / ".v5-worker.lock");
+    if (frame_execution) {
+      const auto record = frame_worker_receipt(frozen,report);
+      const auto receipt = frame_worker_receipt_path(frozen_pin);
+      if (!fs::exists(receipt))
+        write_exploration_checkpoint(receipt,dump(record));
+      check(digest(receipt) == sha(dump(record)),"Frame worker pin changed before reservation");
+      identity["worker_receipt_sha256"] = digest(receipt);
+    }
+    const auto spent = object({{"queue_root",scope.string()},{"identity",identity}});
     if (!fs::exists(reservation)) {
       check(!fs::exists(scope),"Unclaimed documented family run directory");
       write_exploration_checkpoint(reservation,dump(spent));
@@ -522,6 +540,11 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
       batch = plan_sqlite_projection(report,parent,frozen,identity,started);
     else if (dispatch == digest_dispatch_schema)
       batch = plan_digest_qualification(report,parent,frozen,identity,started);
+    else if (dispatch == frame_dispatch_schema) {
+      batch = plan_frame_execution(report,parent,frozen,identity,started);
+      check_queue_space(scope,family_queue_limits(batch,registry_config()["queue_policy"]["limits"]));
+      materialize_frame_inputs(batch,scope);
+    }
     else
       batch = plan_sqlite_dispatch(report,parent,frozen,authority,identity,started);
     QTemporaryDir temp(QString::fromStdString((scope / ".queue-XXXXXXXX").string()));
@@ -844,10 +867,11 @@ J queue_status(const Path &work) {
   if (!batch.isNull())
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0, exploratory_tests = 0, family_qualified = 0, family_staged = 0;
-  unsigned lifecycle_attempts = 0, digest_attempts = 0, digest_standalone = 0;
+  unsigned lifecycle_attempts = 0, digest_attempts = 0, digest_standalone = 0, frame_attempts = 0, frame_standalone = 0;
   J lifecycle_review;
   const bool lifecycle_scoring = batch["freeze"].isMember("sqlite_behavior_baseline");
   const bool digest_scoring = batch["dispatch_schema"] == digest_dispatch_schema;
+  const bool frame_scoring = batch["dispatch_schema"] == frame_dispatch_schema;
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -868,6 +892,8 @@ J queue_status(const Path &work) {
       lifecycle_attempts += job["attempts"].asUInt();
     if (digest_scoring)
       digest_attempts += job["attempts"].asUInt();
+    if (frame_scoring)
+      frame_attempts += job["attempts"].asUInt();
     if (r[0].starts_with("qualify-") && r[4] == "done") {
       job["qualification"] = load(work / r[0] / "result.json");
       const auto &result = job["qualification"];
@@ -903,6 +929,10 @@ J queue_status(const Path &work) {
         check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
         ++digest_standalone;
       }
+      if (frame_scoring) {
+        check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
+        frame_standalone += job["qualification"]["disposition"] == "standalone-verified";
+      }
     }
     status["jobs"].append(job);
     if (r[0] == "stage" && r[4] == "done")
@@ -927,6 +957,13 @@ J queue_status(const Path &work) {
         status["outcomes"]["digest_candidate_attempts"] = digest_attempts;
         status["outcomes"]["digest_standalone_verified"] = digest_standalone;
       }
+      if (frame_scoring) {
+        status["outcomes"]["frame_candidate_attempts"] = frame_attempts;
+        status["outcomes"]["frame_standalone_verified"] = frame_standalone;
+        if (frame_attempts == batch["candidates"].size() &&
+            db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+          status["frame_terminal"] = verified_terminal_family_ledger(work,batch);
+      }
       if (lifecycle_scoring) {
         status["outcomes"]["sqlite_candidate_attempts"] = lifecycle_attempts;
         status["outcomes"]["scored_distinct_additions"] =
@@ -948,7 +985,7 @@ J verified_terminal_family_ledger(const Path &work, const J &batch) {
   const auto attempts = db.query("SELECT job,n,started,finished,outcome,detail FROM attempt ORDER BY started,finished,job,n");
   auto frozen_environment = parse(stored);
   frozen_environment.removeMember("batch_sha256");
-  const bool standalone = batch["dispatch_schema"] == digest_dispatch_schema;
+  const bool standalone = standalone_family_dispatch(batch);
   const auto allowed_seconds = standalone ? batch["limits"]["wall_seconds"] :
       batch["freeze"]["time_budget_seconds"];
   check(setting(db,"schema") == "unllm.acquisition-ledger/1" && setting(db,"cancelled") == "0" &&

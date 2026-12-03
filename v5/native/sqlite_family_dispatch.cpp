@@ -221,7 +221,7 @@ void verify_sqlite_dispatch(const J &batch) {
 J family_queue_limits(const J &batch, const J &defaults) {
   auto limits = defaults;
   if (batch["dispatch_schema"] == sqlite_dispatch_schema || batch["dispatch_schema"] == sqlite_projection_dispatch ||
-      batch["dispatch_schema"] == digest_dispatch_schema)
+      standalone_family_dispatch(batch))
     for (const auto *name : {"wall_seconds_per_step","cpu_seconds_per_process","address_space_mib_per_process",
                              "disk_mib_per_run","max_attempts"})
       limits[name] = batch["limits"][name];

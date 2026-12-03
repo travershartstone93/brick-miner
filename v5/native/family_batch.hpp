@@ -5,6 +5,8 @@ namespace v5 {
 inline constexpr auto family_batch_schema = "unllm.scoped-family-batch/1";
 inline constexpr auto family_proposal_schema = "unllm.proposed-family-batch/1";
 inline constexpr auto frame_metadata_proposal_schema = "unllm.proposed-frame-metadata-qualification/1";
+inline constexpr auto frame_execution_schema = "unllm.proposed-frame-metadata-execution/1";
+inline constexpr auto frame_dispatch_schema = "unllm.frame-metadata-dispatch/1";
 inline constexpr auto family_stage_interface = "unllm.scoped-family-stage/1";
 inline constexpr auto family_detached_review = "v5-active-binding-review-XXP3yIW1/report.json";
 inline constexpr auto sqlite_lifecycle_form = "sqlite-owned-read-statement-transition";
@@ -24,6 +26,9 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
 J preflight_family_batch(const Path &parent, const std::string &pin, const Path &proposal,
                          const std::string &proposal_pin);
 J family_launch_registry();
+bool standalone_family_dispatch(const J &batch);
+J preflight_frame_execution(const Path &parent, const std::string &pin, const Path &proposal,
+                            const std::string &proposal_pin);
 J prepare_sqlite_proposal(const Path &parent, const std::string &pin, const Path &prior,
                           const std::string &prior_pin, const std::string &revision);
 J family_preflight_source(const J &archived_freeze, const std::string &family);

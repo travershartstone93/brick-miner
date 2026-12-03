@@ -128,6 +128,67 @@ J frame_metadata_preflight(const Path &parent, const std::string &pin, const J &
 }
 } // namespace
 
+J preflight_frame_execution(const Path &parent, const std::string &pin, const Path &proposal,
+                            const std::string &proposal_pin) {
+  const auto spec = load(pinned_projection_input(object({{"path",proposal.string()},{"sha256",proposal_pin}})));
+  const auto &review = spec["reviewed_preflight"];
+  const auto earlier = load(pinned_projection_input(review["proposal"]));
+  check(spec["schema"] == frame_execution_schema && spec.size() == 6 &&
+        earlier["schema"] == frame_metadata_proposal_schema &&
+        earlier["baseline"] == spec["baseline"] && earlier["inputs"] == spec["inputs"] &&
+        earlier["limits"] == spec["limits"],"Frame execution crossed the reviewed preflight");
+  auto scope = earlier["scope"];
+  scope["phase"] = "bounded_standalone_qualification";
+  check(scope == spec["scope"],"Frame execution widened the reviewed scope");
+  const auto reproduced = frame_metadata_preflight(parent,pin,earlier,review["proposal"]["sha256"].asString());
+  check(dump(reproduced) == dump(load(pinned_projection_input(review["receipt"]))),
+        "Frozen read-only frame preflight no longer reproduces");
+
+  const auto registry = family_launch_registry();
+  const auto &approval = registry["approvals"][proposal_pin];
+  J grant;
+  if (!approval.isNull()) {
+    const auto path = proposal.parent_path() / "launch-decision.txt";
+    const auto decision = load(pinned_projection_input(object({{"path",path.string()},{"sha256",approval["decision_sha256"]}})));
+    check(approval.size() == 2 && approval["kind"] == "scored-frame-metadata" &&
+          decision["decision"] == "approved" && decision["kind"] == approval["kind"] &&
+          decision["proposal"] == object({{"path",proposal.string()},{"sha256",proposal_pin}}) &&
+          decision["source_package"] == reproduced["source"]["package"] &&
+          decision["upstream_signer"] == reproduced["source"]["signer"] &&
+          decision["library_sha256"] == reproduced["runtime"]["sha256"] &&
+          decision["dependency_pins"] == reproduced["dependency_pins"] &&
+          decision["oracle"] == spec["inputs"]["oracle"] && decision["limits"] == spec["limits"] &&
+          decision["scope"] == scope && decision["production_activation"] == false &&
+          decision["eligible_calls"] == array({"ZSTD_getFrameContentSize","ZSTD_findFrameCompressedSize"}) &&
+          decision["classification_helper"] == "ZSTD_isError",
+          "Frame launch decision crossed the source, oracle or execution budget");
+    grant = approval;
+  }
+  auto candidates = array();
+  for (auto row : reproduced["cited_declarations"]) {
+    if (row["symbol"] == "ZSTD_getFrameContentSize")
+      row["oracle_field"] = "declared_size";
+    else if (row["symbol"] == "ZSTD_findFrameCompressedSize")
+      row["oracle_field"] = "compressed_extent";
+    else {
+      check(row["symbol"] == "ZSTD_isError","Unexpected frame classifier");
+      continue;
+    }
+    candidates.append(row);
+  }
+  check(candidates.size() == 2,"Expected two exact first-frame operations");
+  const auto id = "v5-family-" + proposal_pin;
+  const auto location = runs / id;
+  const auto reservation = runs / ("." + id + "-reservation.json");
+  return object({{"schema","unllm.family-batch-preflight/1"},{"dispatch_schema",frame_dispatch_schema},
+      {"proposal_sha256",proposal_pin},{"parent_sha256",pin},{"launch_authority",grant},
+      {"can_launch",!grant.isNull()},{"first_blocker",grant.isNull() ? "missing exact frame metadata launch grant" : ""},
+      {"limits",spec["limits"]},{"scope",scope},{"candidates",candidates},{"evidence",reproduced},
+      {"inputs",spec["inputs"]},{"reviewed_preflight",review},{"candidate_attempts",0},
+      {"proposed_locations",object({{"root",location.string()},{"queue",(location / "scored").string()},
+          {"reservation",reservation.string()}})},{"reserved",fs::exists(reservation)},{"production_activation",false}});
+}
+
 J sqlite_lifecycle_reference(const J &fixture) {
   // Model the declared query with integers and indices only. The already
   // reviewed fixture supplies signed values, duplicate keys and row order.
@@ -378,8 +439,11 @@ J prepare_sqlite_proposal(const Path &parent, const std::string &pin, const Path
 
 J preflight_family_batch(const Path &parent, const std::string &pin, const Path &proposal,
                          const std::string &proposal_pin) {
-  check_corpus(proposal);
+  (void)pinned_projection_input(object({{"path",proposal.string()},{"sha256",proposal_pin}}),2 * 1024 * 1024);
   const auto spec = pinned_input(proposal,proposal_pin);
+  if (spec["schema"] == frame_execution_schema)
+    return preflight_frame_execution(parent,pin,proposal,proposal_pin);
+  check_corpus(proposal);
   if (spec["schema"] == digest_proposal_schema)
     return preflight_digest_qualification(parent,pin,proposal,proposal_pin);
   if (spec["schema"] == frame_metadata_proposal_schema)

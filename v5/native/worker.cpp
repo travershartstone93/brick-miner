@@ -1,5 +1,6 @@
 #include "queue.hpp"
 #include "digest_qualification.hpp"
+#include "frame_qualification.hpp"
 #include "family_batch.hpp"
 #include "sqlite_projection.hpp"
 #include "exploratory.hpp"
@@ -230,6 +231,8 @@ J worker_step(const std::string &name, const Path &work, const Path &out) {
       try {
         if (batch_config["dispatch_schema"] == digest_dispatch_schema)
           qualify_documented_digest(batch_config,name,work,out);
+        else if (batch_config["dispatch_schema"] == frame_dispatch_schema)
+          qualify_frame_metadata(batch_config,name,work,out);
         else
           qualify_family_declaration(batch_config,name,out);
       } catch (const std::exception &error) {
@@ -383,6 +386,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
       "/proc",
       "--tmpfs",
       "/tmp"};
+  if (batch["dispatch_schema"] == frame_dispatch_schema)
+    append(cmd,{"--setenv","UNLLM_MODEL","off","--setenv","UNLLM_NO_SERVER","1"});
   auto ro = [&](const Path &a) { append(cmd, {"--ro-bind", a, a}); };
   for (const auto &f : std::vector<Path>{
            "/etc/ld.so.cache", root / "v5", root / "src",
@@ -428,6 +433,9 @@ Result launch(const Job &job, const Path &work, const Path &out,
         ro(file);
     else if (batch["dispatch_schema"] == digest_dispatch_schema)
       for (const auto &file : digest_qualification_mounts(batch,work))
+        ro(file);
+    else if (batch["dispatch_schema"] == frame_dispatch_schema)
+      for (const auto &file : frame_qualification_mounts(batch,work))
         ro(file);
     else
       ro(runs / family_detached_review);
