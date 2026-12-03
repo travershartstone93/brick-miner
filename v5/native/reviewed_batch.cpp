@@ -19,24 +19,12 @@ constexpr auto selection_version = "unllm.reviewed-local-selection/1";
 constexpr auto selection_member = "evidence/reviewed-local-selection.json";
 constexpr auto approval_member = "evidence/reviewed-local-approval.json";
 constexpr auto definitions = "bundle/providers/contracts.json";
-constexpr auto scored_receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
-constexpr auto scored_freeze_pin = "89f7c10438d3ec82d65f20026a64c81f2d15f5e5b794b455f6ae68f7cbc2a1d6";
-constexpr auto semantic_direction_pin = "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9";
 constexpr auto queue_return_version = "unllm.reviewed-family-queue-return/1";
+constexpr auto export_authorities_version = "unllm.reviewed-family-export-authorities/1";
 using Rows = std::vector<Strings>;
 
 Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
-Path semantic_direction() {
-  return volume / "unllm/experiments/v5-semantic-selection-o2fzr5ok/public/miner-assignment.txt";
-}
-
-J scored_family_receipt(const Path &file) {
-  check(fs::is_regular_file(file) && !fs::is_symlink(file),
-        "Missing or unsafe sealed family scoring receipt");
-  const auto content = bytes(file);
-  check(sha(content) == scored_receipt_pin,"Sealed family scoring receipt changed");
-  return parse(content);
-}
+Path export_authorities() { return v5_root() / "reviewed-family-exports.json"; }
 
 struct Batch {
   J baseline, trial, selection, approval, identities, connectors;
@@ -295,18 +283,17 @@ J sealed_family_archive(const Path &scratch, Batch &batch, const Path &trial, co
       {"manifest",archive + "manifest.json"},{"manifest_sha256",digest(target / "manifest.json")}});
 }
 
-Batch prepare_family_return(const Path &parent, const Path &trial, const Path &direction,
-                            const std::string &pin, const J &scored) {
-  constexpr auto authority_pin = "daccb3fecb0e7f2366abc5db08ce0834f6ed52b836c8c085544cb3f2190bd209";
-  const auto published = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/miner-qualified-return-direction.txt";
-  const bool semantic = direction == semantic_direction() && pin == semantic_direction_pin;
-  check(fs::is_regular_file(direction) && !fs::is_symlink(direction),
-        "Missing or unsafe reviewed family return authority");
-  check(((direction == published && pin == authority_pin) || semantic) && digest(direction) == pin,
-        "Reviewed family return authority differs");
+struct FamilyReturnProof {
+  J scored;
+  std::string receipt_pin, authority_pin, return_name;
+  bool semantic;
+};
+
+Batch prepare_family_return(const Path &parent, const Path &trial, const FamilyReturnProof &approval) {
+  const auto &[scored,receipt_pin,pin,return_name,semantic] = approval;
   const auto parent_pin = scored["parent_sha256"].asString();
   const auto trial_pin = scored["stage"]["manifest_sha256"].asString();
-  const auto proof = verify(trial,trial_pin);
+  const auto proof = verify_scoped_family_stage(trial,trial_pin,parent_pin);
   verify(parent,parent_pin);
   check(scored["stage"]["verified_capabilities"] == proof,
         "Returned family stage differs from the sealed scored receipt");
@@ -318,9 +305,9 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
   const auto frozen = load(trial / "evidence/family-batch/grant.json");
   check(review["members"] == scored["stage"]["members"] && review["parent_sha256"] == parent_pin,
         "Family stage members differ from the exhaustion receipt");
-  batch.selection = object({{"schema",selection_version},{"batch","first-scored-family-return"},{"members",object()}});
+  batch.selection = object({{"schema",selection_version},{"batch",return_name},{"members",object()}});
   batch.approval = object({{"verifier",family_stage_interface},{"authority_sha256",pin},
-      {"scored_receipt_sha256",scored_receipt_pin},{"parent_sha256",parent_pin},{"qualification_sha256",trial_pin},
+      {"scored_receipt_sha256",receipt_pin},{"parent_sha256",parent_pin},{"qualification_sha256",trial_pin},
       {"scope","Structural exact-effect admission of tested broad-domain providers only. Semantic lookup needs independently supported role, unit and domain facts."},
       {"members",object()},{"pending",object()}});
   batch.identities = array();
@@ -445,7 +432,7 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
   }
   const auto registry_file = "evidence/reviewed-local-family-registry.json";
   auto review_registry = object({{"schema","unllm.reviewed-local-batches/1"},
-      {"batches",object({{"first-scored-family-return",batch.approval}})}});
+      {"batches",object({{return_name,batch.approval}})}});
   batch.registry_pin = sha(dump(review_registry));
   batch.selection_pin = sha(dump(batch.selection));
   for (const auto &[name,value] : std::map<std::string,J>{{"bundle/catalog.json",cards},{"bundle/components.json",components},
@@ -704,9 +691,44 @@ Path stage(const Path &parent, const Batch &batch, NumericStageVerifier *histori
 
 Batch prepare_saved_family_return(const Path &parent, const Path &trial, const Path &direction,
                                   const std::string &pin) {
-  const auto scored = scored_family_receipt(trial.parent_path().parent_path().parent_path() / "scored-receipt.json");
+  constexpr auto receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
+  constexpr auto exact_pin = "daccb3fecb0e7f2366abc5db08ce0834f6ed52b836c8c085544cb3f2190bd209";
+  constexpr auto semantic_pin = "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9";
+  const auto experiments = volume / "unllm/experiments";
+  const auto exact = experiments / "v5-first-family-batch-TyJVs2G6/public/miner-qualified-return-direction.txt";
+  const auto semantic_direction = experiments / "v5-semantic-selection-o2fzr5ok/public/miner-assignment.txt";
+  const bool semantic = direction == semantic_direction && pin == semantic_pin;
+  check(((direction == exact && pin == exact_pin) || semantic) &&
+        fs::is_regular_file(direction) && !fs::is_symlink(direction) && digest(direction) == pin,
+        "Legacy reviewed family return authority differs");
+  const auto scored_file = trial.parent_path().parent_path().parent_path() / "scored-receipt.json";
+  const auto content = bytes(scored_file);
+  check(sha(content) == receipt_pin,"Legacy family scoring receipt changed");
+  const auto scored = parse(content);
   check(scored["stage"]["package"] == trial.string(),"Expected the original sealed family stage");
-  return prepare_family_return(parent,trial,direction,pin,scored);
+  return prepare_family_return(parent,trial,{scored,receipt_pin,pin,"first-scored-family-return",semantic});
+}
+
+std::string authority_input(const Path &file) {
+  check(fs::is_regular_file(file) && !fs::is_symlink(file) && fs::file_size(file) <= 1024 * 1024,
+        "Missing, unsafe or oversized reviewed family evidence: " + file.string());
+  return bytes(file);
+}
+
+Files export_evidence(const Path &dir, const J &pins, bool migrated) {
+  check(fs::is_directory(dir) && !fs::is_symlink(dir),"Missing or unsafe family export evidence directory");
+  Strings expected{"acquisition-approval.txt","acquisition-scope.txt","completion.json",
+                   "export-decision.txt","preflight.txt","ready.txt","release.txt"};
+  if (migrated)
+    expected.emplace_back("migration-direction.txt");
+  check(pins.isObject() && pins.size() == expected.size(),"Invalid operator export evidence fields");
+  Files found;
+  for (const auto &member : expected) {
+    const auto text = authority_input(dir / member);
+    check(pins[member] == sha(text),"Reviewed family evidence pin differs: " + member);
+    found.emplace(member,text);
+  }
+  return found;
 }
 
 J queue_return_handoff(const Path &dir, const Path &published, const Path &parent,
@@ -772,44 +794,69 @@ J verify_reviewed_family_return(const Path &package, const std::string &pin, con
 }
 
 J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
-  // This scoped review grants export of the sealed run, including byte-identical
-  // local replays. It cannot authorize executing an old or different worker.
-  if (batch["schema"] != family_batch_schema || batch["development_controls"] != false ||
-      batch["freeze_sha256"] != scored_freeze_pin)
+  if (batch["schema"] != family_batch_schema || batch["development_controls"] != false)
     return {};
-  const auto scored_file = runs / "v5-family-release-preflight-P6QG4411/scored-receipt.json";
-  const auto scored = scored_family_receipt(scored_file);
-  const Path original = scored["stage"]["package"].asString();
-  const Path trial = work / "family-stage/package", parent = batch["parent"].asString();
+  // This registry is operator-controlled repository configuration. The queue
+  // and neighboring evidence may supply bytes, never authorization.
+  const auto policy_input = authority_input(export_authorities());
+  const auto policy = parse(policy_input);
+  check(policy["schema"] == export_authorities_version && policy.size() == 2 &&
+        policy["scopes"].isObject(),"Invalid reviewed family export authority registry");
+  const auto freeze_pin = batch["freeze_sha256"].asString();
+  const auto &grant = policy["scopes"][freeze_pin];
+  auto evidence = work;
+  evidence += "-export-evidence";
+  if (grant.isNull() && !fs::exists(evidence) && !fs::is_symlink(evidence))
+    return {};
+  const bool migrated = grant["decision_kind"] == "historical-completion-migration";
+  check(grant.isObject() && grant.size() == 5 &&
+        grant["permission"] == "local-reviewed-semantic-export" &&
+        (migrated || grant["decision_kind"] == "prospective-export-grant") &&
+        grant["return_name"].isString() && !grant["return_name"].asString().empty(),
+        "No trusted semantic export grant for the frozen family queue");
+  const auto &pins = grant["evidence"], &frozen = batch["freeze"];
+  const auto input = export_evidence(evidence,pins,migrated);
+  const auto scored = parse(input.at("completion.json"));
+  const auto &release = input.at("release.txt");
+  const Path trial = work / "family-stage/package", parent = evidence / "parent";
+  check(fs::is_directory(parent) && !fs::is_symlink(parent),"Missing or unsafe family export parent");
   const auto sqlite_pin = digest(work / "queue.sqlite");
   const auto result_file = work / "family-stage/result.json";
-  check(fs::is_regular_file(result_file) && !fs::is_symlink(result_file),
-        "Missing or unsafe completed family stage result");
-  const auto result = load(result_file);
-  check(scored["status"] == "exhausted" && scored["freeze_sha256"] == batch["freeze_sha256"] &&
-        scored["release_sha256"] == batch["release_sha256"] &&
-        scored["parent_sha256"] == batch["parent_sha256"] &&
+  const auto result = parse(authority_input(result_file));
+  check(scored["schema"] == (migrated ? "brick-miner.first-scored-family-batch/1" : "unllm.scoped-family-completion/1") &&
+        scored["status"] == "exhausted" && scored["freeze_sha256"] == freeze_pin &&
+        frozen["approval_sha256"] == pins["acquisition-approval.txt"] &&
+        frozen["scope_sha256"] == pins["acquisition-scope.txt"] &&
+        frozen["preflight_correction_sha256"] == pins["preflight.txt"] &&
+        scored["release_sha256"] == pins["release.txt"] && batch["release_sha256"] == pins["release.txt"] &&
+        batch["ready_sha256"] == pins["ready.txt"] &&
+        scored["worker_revision"] == frozen["worker_revision"] && scored["worker_sha256"] == frozen["environment"]["worker"] &&
+        release.find(freeze_pin) != release.npos && release.find(scored["worker_revision"].asString()) != release.npos &&
+        scored["parent_sha256"] == grant["parent_sha256"] && scored["parent_sha256"] == batch["parent_sha256"] &&
+        frozen["parent_sha256"] == grant["parent_sha256"] &&
         scored["queue"]["sqlite_sha256"] == sqlite_pin &&
-        sha(dump(batch["freeze"])) == scored["freeze_sha256"].asString() &&
-        batch["freeze"]["parent"] == batch["parent"] &&
+        sha(dump(frozen)) == freeze_pin && frozen["parent"] == batch["parent"] &&
         result["freeze_sha256"] == scored["freeze_sha256"] &&
         result["parent_sha256"] == scored["parent_sha256"] &&
         result["manifest_sha256"] == scored["stage"]["manifest_sha256"] &&
         result["members"] == scored["stage"]["members"],
-        "Completed family ledger or stage crossed the sealed scoring receipt");
+        "Completed family ledger, release or stage crossed the trusted export grant");
 
   auto published = work;
   published += "-reviewed-return";
   check(!fs::is_symlink(published),"Unsafe reviewed return directory");
   if (!publish && !fs::exists(published))
     return object({{"status","awaiting_reviewed_export"}});
-  const auto direction = semantic_direction();
-  const auto prepared = prepare_family_return(parent,trial,direction,semantic_direction_pin,scored);
-  const auto origin = object({{"scored_receipt",scored_file.string()},{"scored_receipt_sha256",scored_receipt_pin},
-      {"scored_package",original.string()},{"qualification_sha256",scored["stage"]["manifest_sha256"]},
+  const auto prepared = prepare_family_return(parent,trial,{scored,pins["completion.json"].asString(),
+      pins["export-decision.txt"].asString(),grant["return_name"].asString(),true});
+  const auto origin = object({{"scored_receipt",(evidence / "completion.json").string()},
+      {"scored_receipt_sha256",pins["completion.json"]},
+      {"scored_package",trial.string()},{"qualification_sha256",scored["stage"]["manifest_sha256"]},
       {"queue_sqlite_sha256",sqlite_pin},{"freeze_sha256",scored["freeze_sha256"]},
       {"parent",parent.string()},{"parent_sha256",scored["parent_sha256"]},
-      {"authority",direction.string()},{"authority_sha256",semantic_direction_pin}});
+      {"authority",(evidence / "export-decision.txt").string()},{"authority_sha256",pins["export-decision.txt"]},
+      {"operator_registry",export_authorities().string()},
+      {"operator_scope_sha256",sha(dump(object({{freeze_pin,grant}})))},{"decision_kind",grant["decision_kind"]}});
   if (fs::exists(published)) {
     const auto handoff = queue_return_handoff(published,published,parent,prepared,origin);
     check(fs::is_regular_file(published / "handoff.json") && !fs::is_symlink(published / "handoff.json") &&
@@ -834,8 +881,8 @@ J reviewed_family_completion(const Path &work, const J &batch, bool publish) {
   const auto handoff = queue_return_handoff(pending,published,parent,prepared,origin);
   check(!fs::is_symlink(pending / "handoff.json"),"Unsafe pending queue handoff");
   write(pending / "handoff.json",handoff);
-  check(digest(direction) == semantic_direction_pin &&
-        digest(scored_file) == scored_receipt_pin && digest(work / "queue.sqlite") == sqlite_pin,
+  check(authority_input(export_authorities()) == policy_input &&
+        export_evidence(evidence,pins,migrated) == input && digest(work / "queue.sqlite") == sqlite_pin,
         "Reviewed queue return authority or completion changed before publication");
   run({"sync","-f",pending});
   fs::rename(pending,published);

@@ -90,7 +90,8 @@ J leading_rows(J rows, Json::ArrayIndex remove) {
 }
 } // namespace
 
-J verify_family_stage(const Path &package, const J &manifest) {
+J verify_family_stage(const Path &package, const J &manifest,
+                      const std::string &approved_parent_pin) {
   const auto &files = manifest["files"], &view = manifest["interfaces"]["scoped_family_stage"];
   check(manifest["status"] == "local family qualification stage" &&
       view == object({{"version",family_stage_interface},{"parent",parent_member},{"qualification",receipt_member}}),
@@ -99,7 +100,9 @@ J verify_family_stage(const Path &package, const J &manifest) {
   const auto grant = load(package / grant_member);
   const auto parent = load(package / parent_member);
   const auto parent_pin = review["parent_sha256"].asString();
-  check(parent_pin == "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff" &&
+  const auto expected_parent = approved_parent_pin.empty()
+      ? "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff" : approved_parent_pin;
+  check(parent_pin == expected_parent &&
         digest(package / parent_member) == parent_pin && review["schema"] == family_stage_interface &&
         digest(package / grant_member) == review["freeze_sha256"].asString() &&
         grant["parent_sha256"] == parent_pin && grant["schema"] == family_batch_schema &&

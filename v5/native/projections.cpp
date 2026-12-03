@@ -900,6 +900,12 @@ J verify(const Path &package, const std::string &expected) {
   return verify_projection(package,manifest);
 }
 
+J verify_scoped_family_stage(const Path &package, const std::string &pin,
+                             const std::string &approved_parent_pin) {
+  check(!approved_parent_pin.empty(),"Expected an independently pinned family parent");
+  return verify_family_stage(package,verified_manifest(package,pin),approved_parent_pin);
+}
+
 J verify_intake_inventory(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package, expected);
   if (manifest["interfaces"].isMember("scoped_family_stage"))

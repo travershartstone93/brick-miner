@@ -19,7 +19,10 @@ void verify_family_batch(const J &batch);
 std::vector<Job> family_batch_jobs(const J &batch);
 void qualify_family_declaration(const J &batch, const std::string &name, const Path &out);
 void stage_family_batch(const J &batch, const Path &work, const Path &out);
-J verify_family_stage(const Path &package, const J &manifest);
+J verify_family_stage(const Path &package, const J &manifest,
+                      const std::string &approved_parent_pin = {});
+J verify_scoped_family_stage(const Path &package, const std::string &pin,
+                             const std::string &approved_parent_pin);
 void rebuild_additive_projections(const Path &package, const Path &reader);
 J family_member_bytes(const J &family, const Path &out = {});
 void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);

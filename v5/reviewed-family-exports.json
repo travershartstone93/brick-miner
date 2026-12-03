@@ -1,0 +1,21 @@
+{
+  "schema": "unllm.reviewed-family-export-authorities/1",
+  "scopes": {
+    "89f7c10438d3ec82d65f20026a64c81f2d15f5e5b794b455f6ae68f7cbc2a1d6": {
+      "decision_kind": "historical-completion-migration",
+      "permission": "local-reviewed-semantic-export",
+      "return_name": "first-scored-family-return",
+      "parent_sha256": "1822836cbc91f88f4be6f49895747f59e5f65aab900d8fad09689b545b6038ff",
+      "evidence": {
+        "acquisition-approval.txt": "5f0f1326f6ab7398abad78c34c2c3a22fd5fcf2cdd08f1a7d5979fb4f15b104c",
+        "acquisition-scope.txt": "af748ae3d1102cdd8f81b740c1c0cb73332013be780d27c9a1391667e5db47b2",
+        "completion.json": "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def",
+        "export-decision.txt": "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9",
+        "migration-direction.txt": "066c3afc7b284f78dfc0bb2a962f69fe1b7d4b275b931669927d30b260eda064",
+        "preflight.txt": "65791446c5eb038e291cfffaba5527111887910536b04209b4762d7286be90be",
+        "ready.txt": "181bd6fd27de6a30f3e5bfde87f9f332fde6884cf545393622f00521dae71bad",
+        "release.txt": "a2b18b4f88890849626d51cb6ef5a789e7ebe7a4f4885547c8991281d27c81d3"
+      }
+    }
+  }
+}
