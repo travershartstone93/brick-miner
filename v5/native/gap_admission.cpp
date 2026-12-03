@@ -45,14 +45,27 @@ void check_obligation_ids(const J &ids) {
 constexpr auto domain_obligations = "input_domain_obligations";
 constexpr auto framing_obligations = "input_record_framing_obligations";
 constexpr auto separator_obligations = "input_separator_policy_obligations";
+constexpr auto access_obligations = "input_access_obligations";
+constexpr auto replacement_obligations = "output_replacement_policy_obligations";
+constexpr auto operation_obligations = "operation_obligations";
 
 } // namespace
 
+bool relational_file_gap(const J &gap) {
+  const auto &kind = gap["typed_task"]["operation"]["kind"];
+  return kind == "relational_report" || kind == "relational_update";
+}
+
 J admitted_gap_task(const J &g) {
+  const bool relational = relational_file_gap(g);
+  const bool update = g["typed_task"]["operation"]["kind"] == "relational_update";
+  Strings confirmed_fields{domain_obligations, framing_obligations, separator_obligations};
+  if (relational)
+    append(confirmed_fields,{access_obligations,replacement_obligations,operation_obligations});
   fields(g,
          {"schema", "goal_id", "obligation_ids", "typed_task", "gap_id",
           "catalog_sha256", "environment", "diagnosis", "mining_authorized"},
-         {domain_obligations, framing_obligations, separator_obligations});
+         confirmed_fields);
   check(g["schema"] == "unllm.capability-gap/1" &&
             g["mining_authorized"].isBool() && !g["mining_authorized"].asBool(),
         "unsupported or executable gap export");
@@ -61,7 +74,7 @@ J admitted_gap_task(const J &g) {
   check_obligation_ids(ids);
   auto task = g["typed_task"];
   fields(task, {"version", "input", "output", "input_type", "output_type",
-                "parameters"});
+                "parameters"}, relational ? Strings{"operation"} : Strings{});
   check(task["version"] == "unllm.semantic-task/1", "unsupported typed task");
   fields(task["parameters"], {});
   text_field(task["input_type"]);
@@ -71,6 +84,8 @@ J admitted_gap_task(const J &g) {
     Strings optional{"role", "unit", "cardinality", "unit_status"};
     if (dir == "input")
       append(optional, {"domain", "record_framing", "separator_policy"});
+    if (relational)
+      optional.emplace_back(dir == "input" ? "access" : "replacement_policy");
     fields(p, {"port"}, optional);
     for (const auto &name : p.getMemberNames())
       text_field(p[name]);
@@ -80,6 +95,21 @@ J admitted_gap_task(const J &g) {
             "inconsistent requested unit");
   }
   const auto &input = std::as_const(task)["input"];
+  const auto &output = std::as_const(task)["output"];
+  if (relational)
+    check(input["role"] == "relation_rows" && input["cardinality"] == "sequence" &&
+              input["access"] == "read_only" && !input.isMember("unit") && !input.isMember("unit_status") &&
+              !output.isMember("unit") && !output.isMember("unit_status") &&
+              (update ? task["input_type"] == "text/plain" && input["port"] == "strings" &&
+                         input["domain"] == "ascii_text" && input["record_framing"] == "lf_delimited_bytes" &&
+                         input["separator_policy"] == "exclude_from_record" && task["output_type"] == "application/vnd.sqlite3" &&
+                         output["port"] == "database" && output["role"] == "relational_update" &&
+                         !output.isMember("cardinality") && !output.isMember("replacement_policy") :
+                        task["input_type"] == "application/vnd.sqlite3" && input["port"] == "rows" &&
+                         !input.isMember("domain") && task["output_type"] == "text/tab-separated-values" &&
+                         output["port"] == "rows" && output["role"] == "relational_report" &&
+                         output["cardinality"] == "sequence" && output["replacement_policy"] == "replace_file"),
+          "Unsupported relational file input or destination scope");
   if (input.isMember("domain")) {
     const auto &domain = input["domain"];
     if (domain == "strict_json_int64_array")
@@ -88,6 +118,9 @@ J admitted_gap_task(const J &g) {
     else if (domain == "valid_utf8")
       check(task["input_type"] == "text/plain" && input["port"] == "strings",
             "valid UTF-8 premise requires a plain text string input");
+    else if (update && domain == "ascii_text")
+      check(task["input_type"] == "text/plain" && input["port"] == "strings",
+            "ASCII premise requires a plain text string input");
     else
       check(false, "unsupported file input domain");
   }
@@ -100,19 +133,24 @@ J admitted_gap_task(const J &g) {
           "unsupported record framing or separator policy");
   }
   auto admission = object({{"goal_id", g["goal_id"]}, {"obligation_ids", ids}});
-  for (const auto &[key, obligations] :
-       {std::pair{"domain", domain_obligations},
-        std::pair{"record_framing", framing_obligations},
-        std::pair{"separator_policy", separator_obligations}}) {
-    check(input.isMember(key) == g.isMember(obligations),
-          "confirmed input field and obligations must travel together: " + std::string(key));
+  const auto bind = [&](const J &scope, const char *key, const char *obligations) {
+    check(scope.isMember(key) == g.isMember(obligations),
+          "confirmed field and obligations must travel together: " + std::string(key));
     if (!g.isMember(obligations))
-      continue;
+      return;
     const auto &confirmed = g[obligations];
     check_obligation_ids(confirmed);
     check(std::includes(ids.begin(), ids.end(), confirmed.begin(), confirmed.end()),
           "confirmed input obligations are outside admitted obligations: " + std::string(key));
     admission[obligations] = confirmed;
+  };
+  bind(input,"domain",domain_obligations);
+  bind(input,"record_framing",framing_obligations);
+  bind(input,"separator_policy",separator_obligations);
+  if (relational) {
+    bind(input,"access",access_obligations);
+    bind(output,"replacement_policy",replacement_obligations);
+    bind(task,"operation",operation_obligations);
   }
   auto identity = admission;
   identity["typed_task"] = task;
@@ -122,8 +160,23 @@ J admitted_gap_task(const J &g) {
   for (const auto &k : g["environment"].getMemberNames())
     text_field(g["environment"][k]);
   const auto &d = g["diagnosis"];
+  Strings extra;
+  if (relational) {
+    extra = {"required_operation","input_reader_availability",
+             update ? "destination_update_lookup" : "relation_reader_lookup"};
+    if (update)
+      append(extra,{"input_record_claim_evidence","native_row_prefix"});
+    for (const auto &field : extra)
+      check(d.isMember(field),"Relational diagnostic missing " + field);
+    check(d["route"] == "catalog_review" && d["kind"] == "no_qualified_provider" &&
+              d["candidates"].empty() && d["input_reader_availability"].isNull() &&
+              d["required_operation"] == object({{"operation",task["operation"]},{"unit",J()}}) &&
+              g["environment"] == object({{"artifact",update ? "existing-database-update-cli" : "file-to-file-cli"},
+                  {"language","C++17"},{"os","linux"}}),
+          "Relational diagnostic differs from its admitted operation or environment");
+  }
   fields(d, {"kind", "route", "scope", "complete_within_scope", "candidates",
-             "unrecognized"});
+             "unrecognized"},extra);
   text_field(d["kind"]);
   text_field(d["route"]);
   text_list(d["unrecognized"]);

@@ -1,11 +1,13 @@
 #include "gap_batch.hpp"
 #include "adapter_assessment.hpp"
 #include "declaration_rank.hpp"
+#include "database.hpp"
 #include "digest_nomination.hpp"
 #include "gap_admission.hpp"
 #include "measurement_discovery.hpp"
 #include "migration_reports.hpp"
 #include "pilot.hpp"
+#include "qualified_bindings.hpp"
 #include "retained_import.hpp"
 #include <algorithm>
 #include <set>
@@ -137,7 +139,321 @@ J verify_desktop_action(const J &registry, const J &entry, const J &gap, const J
 struct Export {
   J entry, gap, checked, verification, producer_proofs, vocabulary;
   std::string evidence_key;
+  J relational_receipt;
 };
+
+J file_reference(const Path &file, const J &pin) {
+  return object({{"path",file.lexically_relative(experiment_root()).generic_string()},{"sha256",pin}});
+}
+
+J local_json(const Path &path, std::size_t limit = 1024 * 1024) {
+  check(fs::is_regular_file(path) && fs::canonical(path) == path && fs::file_size(path) <= limit,
+        "Missing or redirected relational producer proof: " + path.filename().string());
+  return load(path);
+}
+
+Path catalog_member(const Path &package, const J &manifest, const std::string &name) {
+  const auto path = project_file(package,name);
+  check(manifest["files"][name].isString() && digest(path) == manifest["files"][name].asString(),
+        "Relational evidence differs from its catalog: " + name);
+  return path;
+}
+
+void check_task_admission(J original, const J &task) {
+  check(original["admission"].isObject(),"Relational task lacks confirmed field obligations");
+  auto &admission = original["admission"];
+  for (const auto &field : admission.getMemberNames()) {
+    if (!field.ends_with("obligation_ids") && !field.ends_with("_obligations"))
+      continue;
+    auto &ids = admission[field];
+    check(ids.isArray() && ids.size() <= 64,"Invalid relational task obligation list");
+    Strings order;
+    for (const auto &id : ids) {
+      check(id.isString(),"Invalid relational task obligation identity");
+      order.push_back(id.asString());
+    }
+    std::sort(order.begin(),order.end());
+    ids = string_array(order);
+  }
+  check(original == task,"Relational field obligations or task differ from the producer task");
+}
+
+J exact_edge(Database &database, const std::string &from, const std::string &to) {
+  auto hits = array();
+  for (const auto &row : database.query(
+           "SELECT logical_id,component_id,binding_id FROM binding "
+           "WHERE qualification='ordinary-emission-tested' AND inport=? AND outport=? ORDER BY logical_id LIMIT 65",
+           {from,to}))
+    hits.append(object({{"logical_id",row[0]},{"component_id",row[1]},{"binding_id",row[2]}}));
+  check(hits.size() <= 64,"Relational exact lookup exceeds checked candidate scope");
+  return hits;
+}
+
+void check_update_scope(const J &operation) {
+  // This intake records the existing checked prefix and transaction demand.
+  // Only the observed protocol is supported by this review path.
+  const auto &source = operation["source"], &target = operation["destination"];
+  const auto &columns = source["columns"], &stages = operation["stages"];
+  check(operation.size() == 4 && source.size() == 5 && source["separator"] == "tab" &&
+            source["header"] == "absent" && source["record_termination"] == "lf_each_row" &&
+            source["empty"] == "zero_rows" && columns.isArray() && columns.size() == 2 &&
+            columns[0u]["type"] == "ascii_identifier" && columns[0u]["name"].isString() &&
+            columns[0u]["extra_ascii_bytes"].isString() && columns[0u].size() == 3 &&
+            columns[1u]["type"] == "signed_decimal_int32" && columns[1u]["name"].isString() && columns[1u].size() == 2 &&
+            target.size() == 7 && target["resource"] == "existing_database" && target["table"].isString() &&
+            target["key"]["column"].isString() && target["key"].size() == 4 &&
+            target["key"]["type"] == "text" && target["key"]["primary_key"] == true &&
+            target["key"]["matching"] == "case_sensitive_exact" &&
+            target["quantity"]["column"].isString() && target["quantity"]["column"] != target["key"]["column"] &&
+            target["quantity"]["type"] == "signed_int32" && target["quantity"]["nullable"] == false &&
+            target["quantity"]["domain"] == "nonnegative" && target["quantity"].size() == 4 &&
+            target["change"] == parse(R"({"kind":"add_net_once","arithmetic":"signed_int32","unknown_key":"reject_batch","minimum_final":0,"empty_batch":"accept"})") &&
+            target["transaction"] == parse(R"({"scope":"batch","on_accept":"commit","on_reject":"rollback","preserve":["row_keys","schema","untouched_rows","unrelated_contents"],"invocation":"input_output_paths","accepted_exit":0,"rejected_exit":2})") &&
+            target["using"].size() == 2 && target["using"]["key"] == columns[0u]["name"] &&
+            target["using"]["delta"].isString() && stages == array({object({{"op","group_reduce"},
+                {"key",columns[0u]["name"]},{"value",columns[1u]["name"]},{"reduce","sum"},{"as",target["using"]["delta"]}})}),
+        "Relational update lacks the checked net-row or whole-batch transaction conditions");
+}
+
+void check_projection_scope(const J &source) {
+  const auto &columns = source["columns"];
+  check(source.size() == 4 && source["table"].isString() && source["association"] == "preserve" &&
+            source["duplicates"] == "preserve" && columns.isArray() && columns.size() == 2 &&
+            columns[0u].size() == 4 && columns[0u]["name"].isString() && columns[0u]["type"] == "integer" &&
+            columns[0u]["domain"] == "positive" && columns[0u]["nullable"] == false &&
+            columns[1u].size() == 5 && columns[1u]["name"].isString() && columns[1u]["name"] != columns[0u]["name"] &&
+            columns[1u]["type"] == "text" && columns[1u]["domain"] == "ascii_alphanumeric_plus" &&
+            columns[1u]["extra_ascii_bytes"].isString() && columns[1u]["nullable"] == true,
+        "Relational projection lacks the checked association, duplicate or nullable column conditions");
+}
+
+void check_lf_evidence(const Path &profile_file, const Path &package, const J &manifest,
+                       const J &rows, const J &decision) {
+  const auto profile = local_json(profile_file), &proof = decision["input_record_claim_evidence"];
+  check(profile["schema"] == "unllm.reviewed-file-endpoints/1" && proof["status"] == "fixture_verified",
+        "Relational update requires reviewed LF input evidence");
+  const auto &reader = profile["reader_package"], &approval = profile["reader_authority"];
+  check(reader.isObject() && reader.size() == 2 && approval.isObject() && approval.size() == 2 &&
+            proof["origin_catalog_sha256"] == reader["sha256"],"Relational reader evidence crossed its endpoint profile");
+  const auto evidence_path = [](const J &ref, const char *member) -> Path {
+    const Path path = ref["path"].asString();
+    check(path.is_absolute() && path.lexically_normal() == path &&
+              path.string().starts_with(experiment_root().string() + "/"),"Endpoint proof is outside the experiments root");
+    return member ? path / member : path;
+  };
+  const auto settings = pinned_json(experiment_root(),
+      file_reference(evidence_path(approval,nullptr),approval["sha256"]));
+  const auto registry = pinned_json(experiment_root(),file_reference(
+      evidence_path(object({{"path",settings["registry"]}}),nullptr),settings["registry_sha256"]));
+  const auto archived = evidence_path(reader,"manifest.json");
+  const auto archive = pinned_json(experiment_root(),file_reference(archived,reader["sha256"]));
+  const auto &view = archive["interfaces"]["input_record_claims"];
+  check(registry["schema"] == "unllm.reviewed-local-batches/1" &&
+            view["version"] == "unllm.input-record-claims/1" && view["records"] == "input-record-claims.json" &&
+            view["review"] == "evidence/input-record-claims-review.json" &&
+            settings["build_catalog_sha256"] == reader["sha256"] &&
+            settings["parent_sha256"] == view["parent_sha256"] &&
+            settings["review_sha256"] == proof["review_sha256"],
+        "Relational reader attachment differs from its reviewed origin");
+  const auto archived_pack = archived.parent_path();
+  verify_intake_inventory(archived_pack,reader["sha256"].asString());
+  const auto claims_file = catalog_member(archived_pack,archive,"input-record-claims.json");
+  const auto claims = load(claims_file);
+  const auto &entry = claims["records"][0u];
+  const auto &connector = decision["reviewed_input_connector"];
+  const auto original_rows = load(catalog_member(archived_pack,archive,"bundle/providers/contracts.json"))["providers"];
+  check(claims["schema"] == view["version"] && claims["records"].size() == 1 &&
+            proof["attachment_sha256"] == digest(claims_file) && entry["binding"] == proof["binding"] &&
+            entry["evidence"] == proof["evidence"] && entry["qualification_manifest_sha256"] == proof["qualification_manifest_sha256"] &&
+            proof["record_framing"] == entry["claims"]["record_framing"] &&
+            proof["separator_policy"] == entry["claims"]["separator_policy"] &&
+            proof["record_framing"]["value"] == "lf_delimited_bytes" &&
+            proof["separator_policy"]["value"] == "exclude_from_record" &&
+            connector["id"] == proof["connector"] && connector["from"] == "in:text/plain" &&
+            connector["to"] == "strings" && connector["args"].empty() && connector["effect"].isNull() &&
+            std::count(rows.begin(),rows.end(),connector) == 1 &&
+            std::count(original_rows.begin(),original_rows.end(),connector) == 1 &&
+            compact_hash(connector) == proof["binding"]["binding_sha256"].asString(),
+        "Relational reader claim does not join to the exact LF input binding");
+  const auto evidence = load(catalog_member(archived_pack,archive,"evidence/input-record-claims-review.json"));
+  auto named = file_binding_identity(connector,package / "bundle");
+  const auto logical = named["logical_id"].asString();
+  const auto prefix = "evidence/retained-bindings/" + logical + "/";
+  const auto detached = catalog_member(archived_pack,archive,prefix + "manifest.json");
+  const auto detached_contract = catalog_member(archived_pack,archive,prefix + "contract.json");
+  const auto stage = load(detached);
+  check(named["logical_id"] == proof["binding"]["logical_id"] &&
+            proof["binding"]["contract_sha256"] == digest(detached_contract) &&
+            proof["qualification_manifest_sha256"] == digest(detached) &&
+            proof["review_sha256"] == archive["files"]["evidence/input-record-claims-review.json"] &&
+            stage["catalog_sha256"] == settings["qualification_parent_sha256"] &&
+            evidence["binding"] == proof["binding"] && evidence["claims"] == entry["claims"],
+        "Relational reader contract or claim witness differs");
+  auto implementations = object();
+  for (const auto &name : stage["files"].getMemberNames()) {
+    if (!name.starts_with("original/"))
+      continue;
+    const auto current = "bundle/" + name.substr(std::string_view("original/").size());
+    const auto pin = digest(catalog_member(package,manifest,current));
+    check(pin == stage["files"][name].asString() &&
+              pin == digest(catalog_member(archived_pack,archive,prefix + name)) &&
+              (!current.starts_with("bundle/headers/") ||
+               !fs::exists(package / "bundle/providers" / Path(current).filename())),
+          "Relational reader implementation closure differs");
+    implementations[current] = pin;
+  }
+  check(implementations == proof["implementation_members"] && !implementations.empty(),
+        "Relational reader implementation evidence is incomplete");
+  for (const auto *member : {"spec.json","standalone.json","integration.json"}) {
+    const auto name = prefix + member;
+    const auto witness = catalog_member(archived_pack,archive,name);
+    check(proof["evidence"][name] == digest(witness) && evidence["evidence"][member] == proof["evidence"][name] &&
+              stage["files"][member] == proof["evidence"][name],"Relational LF evidence witness differs");
+  }
+}
+
+J recheck_relational_lookup(const Path &package, const J &manifest, const J &gap, const J &task,
+                           const J &decision, const Path &profile) {
+  constexpr auto raw_member = "bundle/providers/contracts.json";
+  constexpr auto index_member = "contracts.sqlite";
+  const auto &files = manifest["files"];
+  const auto &diagnosis = gap["diagnosis"];
+  const auto &operation = task["operation"];
+  const bool update = operation["kind"] == "relational_update";
+  check(manifest["interfaces"]["qualified_bindings"] == qualified_binding_interface(),
+        "Relational origin lacks the exact qualified binding view");
+  const auto definitions = load(catalog_member(package,manifest,raw_member))["providers"];
+  const auto records = load(catalog_member(package,manifest,qualified_records));
+  const auto database = catalog_member(package,manifest,index_member);
+  check(definitions.isArray() && records["schema"] == manifest["interfaces"]["qualified_bindings"]["version"] &&
+            records["records"].isArray(),"Invalid relational lookup catalog rows");
+  auto bindings = array();
+  for (const auto &entry : records["records"])
+    bindings.append(entry["binding"]);
+  verify_exact_binding_table(database,bindings);
+  Database db(database,true);
+  auto lookup = object({{"catalog_projection_sha256",files[index_member]},
+      {"qualification_records_sha256",files[qualified_records]},{"compatibility_view_sha256",files[raw_member]}});
+  const auto state = "in:application/vnd.sqlite3";
+  const auto output = "out:application/vnd.sqlite3";
+  auto raw = array();
+  auto expected = object({{"package",gap["catalog_sha256"]},{"considered",array()},{"eligible",array()},
+      {"search_complete",true},{"unrecognized",array()},{"status","no_qualified_provider"},
+      {"task_sha256",compact_hash(task)},{"required_operation",diagnosis["required_operation"]}});
+  if (update) {
+    check_update_scope(operation);
+    check(!profile.empty(),"Relational update lacks the endpoint profile from its original job");
+    check_lf_evidence(profile,package,manifest,definitions,decision);
+    auto searches = array();
+    for (const auto &[from,to] : {std::pair{"in:text/plain","strings"},std::pair{"strings","rows"},
+            std::pair{"rows","rows"},std::pair{"rows",output},std::pair{state,"rows"},
+            std::pair{state,output},std::pair{"strings",output}}) {
+      const auto hits = exact_edge(db,from,to);
+      check(std::string_view(to) != output || hits.empty(),"Existing-database lookup has qualified destination hits");
+      searches.append(object({{"from",from},{"to",to},{"qualified_matches",hits}}));
+    }
+    for (const auto &row : definitions)
+      if (row["from"] == state || row["to"] == output)
+        raw.append(object({{"binding",row},{"binding_sha256",compact_hash(row)}}));
+    lookup["from"] = "rows";
+    lookup["state_input"] = state;
+    lookup["to"] = output;
+    lookup["contract"] = operation["destination"];
+    lookup["native_update_available"] = false;
+    lookup["compatibility_inventory"] = raw;
+    lookup["qualified_port_searches"] = searches;
+    expected["catalog_projection_sha256"] = files[index_member];
+    expected["qualified_port_searches"] = searches;
+    expected["input_record_claim_evidence"] = decision["input_record_claim_evidence"];
+    expected["reviewed_input_connector"] = decision["reviewed_input_connector"];
+    expected["native_row_prefix"] = object({{"source",operation["source"]},{"stages",operation["stages"]}});
+    check(diagnosis["input_record_claim_evidence"] == expected["input_record_claim_evidence"] &&
+              diagnosis["native_row_prefix"] == expected["native_row_prefix"] &&
+              diagnosis["destination_update_lookup"] == lookup,
+          "Relational update edge or prefix differs from the admitted operation and pinned inventory");
+    expected["destination_update_lookup"] = lookup;
+  } else {
+    check_projection_scope(operation["source"]);
+    check(profile.empty() && exact_edge(db,state,"rows").empty(),"Relational projection is not a complete exact miss");
+    for (const auto &row : definitions)
+      if (row["from"] == state && row["to"] == "rows")
+        raw.append(object({{"binding",row},{"binding_sha256",compact_hash(row)},{"qualified",false}}));
+    lookup["from"] = state;
+    lookup["to"] = "rows";
+    lookup["access"] = task["input"]["access"];
+    lookup["source"] = operation["source"];
+    lookup["downstream_status"] = "not_reached";
+    lookup["compatibility_matches"] = raw;
+    lookup["qualified_matches"] = array();
+    expected["relation_reader_lookup"] = lookup;
+    check(diagnosis["relation_reader_lookup"] == lookup,
+          "Relational reader edge differs from the admitted projection and pinned inventory");
+  }
+  check(decision == expected,"Relational decision differs from the independent exact lookup");
+  return lookup;
+}
+
+J checked_relational_review(const Path &file, const J &gap, const J &task, const J &entry) {
+  const auto root = experiment_root();
+  const auto job = file.parent_path();
+  const auto directory = job / "verified-gap-batch";
+  check(file == job / "gap.json" && fs::canonical(file) == file &&
+            file.string().starts_with(root.string() + "/"),"Expected the original relational file job");
+  const auto referral_file = directory / "referral.json";
+  const auto referral = local_json(referral_file);
+  const auto original_batch = local_json(directory / "batch.json");
+  const auto &origin = entry["origin"], &proof = entry["checked"];
+  const auto &pin = gap["catalog_sha256"];
+  const auto catalog_file = reference_path(root,origin["manifest"]);
+  const auto package = catalog_file.parent_path();
+  const auto manifest = pinned_json(root,origin["manifest"]);
+  const auto vocabulary = pinned_json(root,origin["vocabulary"]);
+  const auto &typed = referral["task"], &endpoint = referral["endpoint_profile"];
+  check(referral["schema"] == "unllm.file-gap-referral/1" && referral.size() == 10 &&
+            referral["status"] == "pending_consumer_review" && referral["route"] == "catalog_review" &&
+            referral["mining_authorized"] == false && referral["gap_id"] == gap["gap_id"] &&
+            original_batch["schema"] == batch_schema && original_batch.size() == 3 &&
+            original_batch["module"].isString() && original_batch["exports"] == array({entry}) &&
+            referral["batch"] == file_reference(directory / "batch.json",digest(directory / "batch.json")) &&
+            referral["origin"] == origin && origin.size() == 2 &&
+            entry.size() == 4 && entry["gap"] == file_reference(file,digest(file)),
+        "Crossed relational producer job or catalog evidence");
+  check(catalog_file.filename() == "manifest.json" && origin["manifest"]["sha256"] == pin &&
+            manifest["schema"] == "unllm.staged-acquisition/1" &&
+            origin["vocabulary"] == file_reference(package / "semantic-vocabulary.json",manifest["files"]["semantic-vocabulary.json"]) &&
+            vocabulary["id"] == manifest["interfaces"]["semantic_ports"]["version"] && vocabulary["roles"].isObject() &&
+            entry["decision"] == file_reference(job / "decision.json",digest(job / "decision.json")) &&
+            proof == file_reference(directory / "checked.json",digest(directory / "checked.json")) &&
+            typed == file_reference(directory / "task.json",digest(directory / "task.json")) &&
+            (endpoint.isNull() ? !fs::exists(directory / "endpoint-profile.json") :
+              endpoint == file_reference(directory / "endpoint-profile.json",digest(directory / "endpoint-profile.json"))) &&
+            referral["evidence_sha256"] == compact_hash(array({entry["gap"]["sha256"],entry["decision"]["sha256"],
+                proof["sha256"],pin,origin["vocabulary"]["sha256"],typed["sha256"],endpoint["sha256"]})),
+        "Relational referral pins differ from the original job");
+  check_task_admission(pinned_json(root,typed),task);
+  const auto decision = pinned_json(root,entry["decision"]);
+  const auto checked = pinned_json(root,proof);
+  const bool update = task["operation"]["kind"] == "relational_update";
+  check(checked == object({{"application_delivered",false},{"gap_id",gap["gap_id"]},{"goal_id",gap["goal_id"]},
+            {"obligation_ids",gap["obligation_ids"]},{"diagnosis",gap["diagnosis"]},{"observed_status","construction_failure"},
+            {"first_failed_stage",update ? "qualified_destination_lookup" : "qualified_provider_lookup"},
+            {"artifacts",object({{"decision.json",entry["decision"]["sha256"]},{"gap.json",entry["gap"]["sha256"]}})}}),
+        "Relational checked refusal differs from the original gap, decision or obligations");
+  const auto edge = recheck_relational_lookup(package,manifest,gap,task,decision,
+                    endpoint.isNull() ? Path() : reference_path(root,endpoint));
+  auto receipt = acquisition_receipt(gap);
+  receipt["disposition"] = "pending_catalog_review";
+  receipt["review_scope"] = update ? "existing_database_transaction" : "read_only_relation_projection";
+  receipt["reviewed_edge"] = edge;
+  receipt["lookup_task_sha256"] = decision["task_sha256"];
+  receipt["confirmed_admission"] = task["admission"];
+  receipt["gap_sha256"] = entry["gap"]["sha256"];
+  receipt["reviewed_catalog_sha256"] = pin;
+  receipt["producer_evidence"] = object({{"referral_sha256",digest(referral_file)},
+      {"decision_sha256",entry["decision"]["sha256"]},{"checked_sha256",proof["sha256"]},
+      {"origin",origin},{"task",typed},{"endpoint_profile",endpoint}});
+  return receipt;
+}
 
 Export verified_export(const J &registry, const J &entry, bool pickup, bool recorded_v1_provenance) {
   check(entry.isObject() && entry.size() == 4 &&
@@ -157,6 +473,10 @@ Export verified_export(const J &registry, const J &entry, bool pickup, bool reco
             manifest["files"]["semantic-vocabulary.json"] == origin["vocabulary"]["sha256"] &&
             vocabulary["roles"].isObject(),
         "Crossed gap catalog evidence");
+  if (relational_file_gap(gap)) {
+    const auto receipt = checked_relational_review(reference_path(experiments,entry["gap"]),gap,task,entry);
+    return {entry,gap,checked,J(),array(),vocabulary,compact_hash(receipt["producer_evidence"]),receipt};
+  }
   const auto &diagnosis = gap["diagnosis"];
   check(decision["search_complete"] == diagnosis["complete_within_scope"] &&
             decision["considered"] == diagnosis["candidates"] &&
@@ -196,7 +516,7 @@ Export verified_export(const J &registry, const J &entry, bool pickup, bool reco
       equivalence.removeMember("job_report_sha256");
     keys.append(equivalence);
   }
-  return {entry, gap, checked, verification, array(), vocabulary, compact_hash(keys)};
+  return {entry, gap, checked, verification, array(), vocabulary, compact_hash(keys), J()};
 }
 
 enum class SourceSelection { producer, registered_sources };
@@ -390,11 +710,15 @@ Batch checked_batch(const J &registry, const J &reference, bool pickup,
   unsigned eligible = 0;
   for (auto &[key, row] : unique) {
     const auto &route = row.gap["diagnosis"]["route"];
-    const bool allow = route == "catalog_review";
+    const bool relational = !row.relational_receipt.isNull();
+    const bool allow = route == "catalog_review" && !relational;
     eligible += allow;
     auto disposition = object({{"gap_id",key.first},{"catalog_sha256",key.second},
-        {"route",route},{"disposition",allow ? "pending_shortlist" : "returned_to_" + route.asString()},
+        {"route",route},{"disposition",relational ? "pending_catalog_review" :
+            allow ? "pending_shortlist" : "returned_to_" + route.asString()},
         {"evidence",row.entry},{"evidence_sha256",row.evidence_key},{"checked",row.checked}});
+    if (relational)
+      disposition["acquisition_receipt"] = row.relational_receipt;
     if (!row.verification.isNull())
       disposition["desktop_verification"] = row.verification;
     if (pickup)
@@ -460,6 +784,10 @@ J plan_verified_nominations(Batch verified, const J &previous = {},
   auto pending = array(), empty = array(), receipts = array();
   auto row_it = verified.exports.begin();
   for (auto &disposition : verified.summary["exports"]) {
+    if (disposition.isMember("acquisition_receipt")) {
+      receipts.append(disposition["acquisition_receipt"]);
+      continue;
+    }
     if (disposition["route"] != "catalog_review")
       continue;
     const auto &row = *row_it++;
@@ -761,6 +1089,19 @@ J replace_gap_plan(J successor, J fields) {
   return successor;
 }
 } // namespace
+
+J review_relational_file_gap(const Path &file, const std::string &pin, const Path &origin) {
+  const auto gap = pinned_json(experiment_root(),file_reference(file,pin));
+  const auto task = admitted_gap_task(gap);
+  check(relational_file_gap(gap),"Expected a checked relational file gap");
+  const auto original = local_json(file.parent_path() / "verified-gap-batch/batch.json");
+  check(original["exports"].isArray() && original["exports"].size() == 1,
+        "Missing sole export from the original relational file job");
+  const auto &entry = original["exports"][0u];
+  check(entry["origin"]["manifest"] == file_reference(origin / "manifest.json",gap["catalog_sha256"]),
+        "Relational standalone review requires the exact origin catalog");
+  return checked_relational_review(file,gap,task,entry);
+}
 
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,
                        const std::string &discovery_module) {

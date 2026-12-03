@@ -2,6 +2,7 @@
 // diagnostics.
 #include "pilot.hpp"
 #include "gap_admission.hpp"
+#include "gap_batch.hpp"
 #include <algorithm>
 #include <iostream>
 #include <string_view>
@@ -15,6 +16,14 @@ J pinned(const Path &file, const std::string &pin) {
   auto raw = bytes(file);
   check(sha(raw) == pin, "handoff file pin mismatch");
   return parse(raw);
+}
+
+void publish(const J &receipt) {
+  auto dir = fresh_run("v5-gap-review");
+  write(dir / ".receipt", receipt);
+  fs::rename(dir / ".receipt", dir / "receipt.json");
+  std::cout << (dir / "receipt.json").string() << " "
+            << digest(dir / "receipt.json") << '\n';
 }
 
 void check_selected_evidence(const J &ports, const J &task, const J &chosen) {
@@ -113,6 +122,12 @@ int main(int argc, char **argv) try {
   auto origin = fs::canonical(argv[3]), pack = fs::canonical(argv[4]);
   const auto &route = g["diagnosis"]["route"];
   const auto origin_pin = g["catalog_sha256"].asString();
+  if (relational_file_gap(g)) {
+    check(argc == 6 && origin == pack && origin_pin == argv[5],
+          "Relational review requires the original job proof and exact catalog");
+    publish(review_relational_file_gap(fs::canonical(argv[1]),argv[2],origin));
+    return 0;
+  }
   if (batch) {
     check(route == "catalog_review" && origin == pack && origin_pin == argv[5],
           "Reviewed local batch requires the exact catalog-review origin");
@@ -139,11 +154,7 @@ int main(int argc, char **argv) try {
   r["reviewed_catalog_sha256"] = argv[5];
   if (argc == 8)
     r["consumer_decision_sha256"] = argv[7];
-  auto dir = fresh_run("v5-gap-review");
-  write(dir / ".receipt", r);
-  fs::rename(dir / ".receipt", dir / "receipt.json");
-  std::cout << (dir / "receipt.json").string() << " "
-            << digest(dir / "receipt.json") << '\n';
+  publish(r);
   return 0;
 } catch (const std::exception &e) {
   std::cerr << e.what() << '\n';
