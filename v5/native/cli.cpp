@@ -25,6 +25,7 @@ int main(int argc, char **argv) try {
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
                  "export-measured-bulk QUEUE ORIGINAL_WORKER | "
                  "publish-bulk-frame-union PROPOSAL SHA256 | "
+                 "review-bulk-eligibility PACKAGE SHA256 INVENTORY SHA256 | "
                  "prepare-bulk-gmp PACKAGE SHA256 REFERENCE_HANDOFF SHA256 [GIR_HANDOFF SHA256] | "
                  "publish-regular-release DECISION SHA256\n";
     return 0;
@@ -65,6 +66,11 @@ int main(int argc, char **argv) try {
   if (cmd == "publish-bulk-frame-union") {
     check(argc == 4,"Expected the approved bulk-frame union proposal and its checksum");
     std::cout << dump(publish_bulk_frame_union(fs::canonical(argv[2]),argv[3]));
+    return 0;
+  }
+  if (cmd == "review-bulk-eligibility") {
+    check(argc == 6,"Expected pinned catalog and original signed declaration inventory");
+    std::cout << dump(review_bulk_eligibility(fs::canonical(argv[2]),argv[3],fs::canonical(argv[4]),argv[5]));
     return 0;
   }
   if (cmd == "prepare-bulk-gmp") {

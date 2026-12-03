@@ -14,6 +14,7 @@ J gmp_dispatch_preflight(const J &authority,const Path &inventory,const std::str
 std::string gmp_candidate_header(const J &candidate,const J &runtime);
 J mpfr_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 std::string mpfr_candidate_header(const J &candidate,const J &runtime,const J &gmp);
+J review_bulk_eligibility(const Path &catalog,const std::string &pin,const Path &inventory,const std::string &inventory_pin);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
