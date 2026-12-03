@@ -181,7 +181,7 @@ void increment(J &counts, const std::string &name) {
 }
 
 J join_candidate(const J &lead, const std::string &symbol, const std::vector<GirView> *views,
-                 const Members &materials, const std::string &id, J &witnesses) {
+                 const Members &materials, bool unique_archive_basename, const std::string &id, J &witnesses) {
   auto result = object({{"candidate_id",id},{"site_id",lead["site_id"]},{"symbol",symbol},
       {"package",lead["package"]},{"source_archive_sha256",lead["archive_sha256"]},
       {"header",object({{"member",lead["member"]},{"sha256",lead["header_sha256"]},
@@ -195,7 +195,7 @@ J join_candidate(const J &lead, const std::string &symbol, const std::vector<Gir
   result["literal_header_symbol_verified"] = verified_header;
   std::vector<unsigned> matches;
   for (const auto &view : *views) {
-    const auto abi = verified_header ? match_abi(lead,view.annotation) :
+    const auto abi = verified_header ? match_abi(lead,view.annotation,unique_archive_basename) :
         object({{"status","unresolved"},{"reason","header_symbol_not_literal_at_site"}});
     if (abi["status"] == "exact_c_prototype") matches.push_back(result["views"].size());
     result["views"].append(object({{"document",view.document},{"annotation",view.annotation},{"abi",abi}}));
@@ -287,6 +287,9 @@ J build(const Path &handoff, const std::string &handoff_pin, const Path &batch, 
     const auto docs = strings(document_sources[package]);
     const auto materials = extract(source,inputs["keyring"],docs,pins[package]);
     const auto parsed = parse_documents(docs,materials);
+    std::map<Path,unsigned> header_basenames;
+    for (const auto &member : pins[package].getMemberNames())
+      ++header_basenames[Path(member).filename()];
     sources[package]["documents"] = parsed.documents;
     auto &package_counts = per_source[package];
     package_counts["gir_documents"] = parsed.documents.size();
@@ -304,7 +307,8 @@ J build(const Path &handoff, const std::string &handoff_pin, const Path &batch, 
         increment(package_counts,"raw_c_identifier_joins");
         increment(count,"raw_c_identifier_joins");
       }
-      auto row = join_candidate(lead,symbol,found ? &views->second : nullptr,materials,id,witnesses);
+      const bool unique_basename = header_basenames.at(Path(lead["member"].asString()).filename()) == 1;
+      auto row = join_candidate(lead,symbol,found ? &views->second : nullptr,materials,unique_basename,id,witnesses);
       const auto disposition = row["disposition"].asString();
       increment(package_counts["dispositions"],disposition);
       increment(count["candidate_dispositions"],disposition);

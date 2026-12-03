@@ -195,7 +195,7 @@ J facts(pugi::xml_node node, const std::string &member, const std::vector<std::s
       {"doc",doc(node,member,breaks)}});
 }
 
-J match_abi(const J &lead, const J &annotation) {
+J match_abi(const J &lead, const J &annotation, bool unique_archive_basename) {
   auto abi = object({{"status","unknown"},{"header_signature",lead["signature"]},
       {"header_canonical_signature",lead["canonical_signature"]},{"gir_types",array()}});
   if (annotation["introspectable"]["value"] == false)
@@ -213,12 +213,16 @@ J match_abi(const J &lead, const J &annotation) {
     const auto source = annotation["source_position"]["supplier_file"].asString();
     const auto packaged = lead["member"].asString();
     const auto line = annotation["source_position"]["supplier_line"].asString();
-    if (source.empty() || !(packaged == source || packaged.ends_with("/"+source)) ||
-        (!line.empty() && line != lead["line"].asString())) {
+    const bool same_line = line == lead["line"].asString();
+    const bool direct = !source.empty() && (packaged == source || packaged.ends_with("/"+source));
+    const bool relocated = unique_archive_basename && same_line && !source.empty() &&
+        Path(source).filename() == Path(packaged).filename();
+    if ((!direct && !relocated) || (!line.empty() && !same_line)) {
       abi["status"] = "contradiction";
       abi["reason"] = "gir_source_position_differs";
       return abi;
     }
+    abi["source_position_join"] = direct ? "same_relative_header" : "unique_packaged_basename_at_same_line";
   }
   Strings projected{type_words(annotation["return"]["c_type"].asString())};
   for (const auto &parameter : annotation["parameters"])

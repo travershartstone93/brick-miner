@@ -47,9 +47,15 @@ int main() try {
         annotation["return"]["array"]["termination"]["status"] == "parser_default",
         "C array and input defaults differ");
   auto lead = object({{"signature","char **(const char *, int)"},{"member","usr/include/fixture.h"},{"line",8}});
-  check(match_abi(lead,annotation)["status"] == "exact_c_prototype","Exact ABI should join");
+  check(match_abi(lead,annotation,false)["status"] == "exact_c_prototype","Exact ABI should join");
+  auto relocated = annotation;
+  relocated["source_position"]["supplier_file"] = "src/fixture.h";
+  check(match_abi(lead,relocated,true)["source_position_join"] == "unique_packaged_basename_at_same_line" &&
+        match_abi(lead,relocated,false)["status"] == "contradiction","Ambiguous relocated header accepted");
+  relocated["source_position"]["supplier_line"] = "9";
+  check(match_abi(lead,relocated,true)["status"] == "contradiction","Relocation suppressed a different declaration line");
   lead["signature"] = "long **(const char *, int)";
-  check(match_abi(lead,annotation)["reason"] == "c_type_spelling_differs","Crossed return type accepted");
+  check(match_abi(lead,annotation,false)["reason"] == "c_type_spelling_differs","Crossed return type accepted");
   auto examples = extract_witnesses(annotation,"fixture_one");
   check(examples.size() == 1 && examples[0]["arguments"] == array({"a",-1}) &&
         examples[0]["expected_return"] == array({"a",""}),"Documented literal values differ");
@@ -62,11 +68,11 @@ int main() try {
         out["array"]["termination"]["value"] == false,"Output or receiver-relative length evidence differs");
   const auto read_lead = object({{"signature","int (Fixture *, char **, size_t *, GError **)"},
       {"member","usr/include/fixture.h"},{"line",22}});
-  check(match_abi(read_lead,read)["status"] == "exact_c_prototype","Hidden error output changed C ABI");
+  check(match_abi(read_lead,read,false)["status"] == "exact_c_prototype","Hidden error output changed C ABI");
   const auto conflict = facts(nodes[2],"Fixture.gir",{});
   check(conflict["parameters"][0]["nullable"]["status"] == "contradiction" &&
         conflict["parameters"][0]["array"]["length_index"]["status"] == "contradiction" &&
-        match_abi(lead,conflict)["status"] == "contradiction","Contradictory roles admitted");
+        match_abi(lead,conflict,false)["status"] == "contradiction","Contradictory roles admitted");
   std::cout << "Passed GIR role, default, ABI, indexed length, contradiction and literal witness controls.\n";
   return 0;
 } catch (const std::exception &e) {
