@@ -87,9 +87,10 @@ J verify_sqlite_development(const J &selection, const J &runtime, const std::str
         "Expected the isolated development queue");
   const auto status = queue_status(work);
   const auto batch = load(work / "batch.json");
+  const auto &growth = status["outcomes"]["new_distinct_capabilities"];
   check(batch["development_controls"] == true && batch["parent_sha256"] == parent_pin &&
         batch["freeze"].isMember("sqlite_lifecycle_control") && status["cancelled"] == false &&
-        status["jobs"].size() == 1 && status["outcomes"]["new_distinct_capabilities"] == 0,
+        status["jobs"].size() == 1 && growth.isUInt() && growth.asUInt() == 0,
         "SQLite control receipt crossed the prepared-only queue");
   const auto &job = status["jobs"][0u];
   check(job["name"] == "family-sqlite-1" && job["state"] == "done" &&
