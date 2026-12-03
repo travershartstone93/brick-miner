@@ -5,6 +5,9 @@ namespace v5 {
 inline constexpr auto bulk_dispatch = "unllm.bulk-qualification-dispatch/1";
 inline constexpr auto bulk_view = "bulk_qualification";
 inline constexpr auto bulk_record = "evidence/bulk-qualification/return.json";
+inline constexpr auto bulk_union_view = "bulk_frame_union";
+J publish_bulk_frame_union(const Path &proposal,const std::string &pin);
+J verify_bulk_frame_union(const Path &package,const J &manifest);
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
 Path reserve_bulk_qualification(const Path &approval, const std::string &pin, const Path &discovery,
                                 const std::string &discovery_pin);

@@ -24,6 +24,7 @@ int main(int argc, char **argv) try {
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
                  "export-measured-bulk QUEUE ORIGINAL_WORKER | "
+                 "publish-bulk-frame-union PROPOSAL SHA256 | "
                  "publish-regular-release DECISION SHA256\n";
     return 0;
   }
@@ -58,6 +59,11 @@ int main(int argc, char **argv) try {
   if (cmd == "export-measured-bulk") {
     check(argc == 4,"Expected a completed bulk queue and its original worker");
     std::cout << dump(export_measured_bulk(fs::canonical(argv[2]),fs::canonical(argv[3])));
+    return 0;
+  }
+  if (cmd == "publish-bulk-frame-union") {
+    check(argc == 4,"Expected the approved bulk-frame union proposal and its checksum");
+    std::cout << dump(publish_bulk_frame_union(fs::canonical(argv[2]),argv[3]));
     return 0;
   }
   if (cmd == "qualify-record-digests") {

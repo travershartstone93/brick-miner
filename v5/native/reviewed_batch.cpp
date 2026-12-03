@@ -80,9 +80,10 @@ struct Batch {
   Files conditional_overlay;
   J composition, guarded_receipt;
   J current_import, verified_parent_return;
-  J cumulative_import, frame_import, bulk_import;
+  J cumulative_import, frame_import, bulk_import, bulk_union;
 };
 constexpr auto cumulative_record = "evidence/cumulative-digest-import/decision.json";
+constexpr auto bulk_union_record = "evidence/bulk-frame-union/review.json";
 
 bool rebuilt(const std::string &path, bool qualified_delta) {
   return path == "contracts.sqlite" || path == "coverage.json" || path == "cross-check.json" ||
@@ -629,6 +630,9 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
         {"request_sha256",batch.selection_pin},{"record",current_import_record}});
+  } else if (!batch.bulk_union.isNull()) {
+    views[bulk_union_view] = object({{"version","unllm.bulk-frame-union/1"},{"record",bulk_union_record},
+        {"proposal_sha256",batch.selection_pin},{"base_sha256",batch.approval["parent_sha256"]}});
   } else if (!batch.bulk_import.isNull()) {
     views[bulk_view] = object({{"version","unllm.bulk-qualification-catalog/1"},{"record",bulk_record},
         {"parent_sha256",batch.approval["parent_sha256"]},{"batch_sha256",batch.selection_pin}});
@@ -797,7 +801,8 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     // each sibling, including the numeric-specific role and unit witnesses.
     // Preserve those rows verbatim and validate the newly observed ports here.
     check_semantic_ports(package,selected,array({contract}),load(package / definitions)["providers"]);
-  } else if (!batch.cumulative_import.isNull() || !batch.frame_import.isNull() || !batch.bulk_import.isNull()) {
+  } else if (!batch.cumulative_import.isNull() || !batch.frame_import.isNull() || !batch.bulk_import.isNull() ||
+             !batch.bulk_union.isNull()) {
     const auto identities = batch.selection["members"];
     auto ports = array(), contracts = array();
     for (const auto &row : load(package / "contracts.json"))
@@ -2222,23 +2227,32 @@ void preserved_frame_interfaces(const Path &parent, const Path &package, const J
   (void)check_guarded_members(package,manifest,baseline);
 }
 
-J frame_guard(const Path &parent, const Path &pending, const Path &package, const std::string &pin, const J &review) {
-  const auto previous = load(parent.parent_path() / "handoff.json");
-  auto guard = load(pinned_return_file(previous["conditional_return"]));
-  auto receipt = load(pinned_return_file(previous["conditional_receipt"]));
+J rebind_guard(const Path &pending, const Path &package, const std::string &pin, const J &previous,
+               const J &receipt_reference, const J &decision_pin) {
+  auto guard = load(pinned_return_file(previous));
+  auto receipt = load(pinned_return_file(receipt_reference));
+  check(guard["receipt_sha256"] == receipt_reference["sha256"] &&
+        guard["receipt"] == receipt_reference["path"] && guard["manifest_sha256"] == receipt["manifest_sha256"],
+        "Conditional return did not bind its exact prior receipt");
   const auto directory = package.parent_path();
   receipt["manifest_sha256"] = pin;
-  receipt["source_return"] = previous["conditional_return"];
-  receipt["decision_sha256"] = review["decision"]["sha256"];
+  receipt["source_return"] = previous;
+  receipt["decision_sha256"] = decision_pin;
   guard["package"] = package.string();
   guard["manifest_sha256"] = pin;
   guard["receipt"] = (directory / "receipt.json").string();
   guard["receipt_sha256"] = sha(dump(receipt));
-  guard["decision_sha256"] = review["decision"]["sha256"];
+  guard["decision_sha256"] = decision_pin;
   guard["conditional_bindings"] = (package / conditional_records).string();
   write(pending / "receipt.json",receipt);
   write(pending / "conditional-handoff.json",guard);
   return object({{"path",(directory / "conditional-handoff.json").string()},{"sha256",sha(dump(guard))}});
+}
+
+J frame_guard(const Path &parent, const Path &pending, const Path &package, const std::string &pin, const J &review) {
+  const auto previous = load(parent.parent_path() / "handoff.json");
+  return rebind_guard(pending,package,pin,previous["conditional_return"],previous["conditional_receipt"],
+                      review["decision"]["sha256"]);
 }
 } // namespace
 
@@ -2669,6 +2683,232 @@ J verify_bulk_catalog(const Path &package,const J &manifest) {
   bulk_preserved(parent,package,manifest);
   return ids;
 }
+namespace {
+struct BulkUnion {
+  Path base, bulk, live;
+  Batch batch;
+  J proposal, decision;
+};
+
+template <class Key>
+J exact_row_union(J base,const J &additional,Key key) {
+  check(base.isArray() && additional.isArray(),"Expected arrays for exact catalog union");
+  std::map<std::string,J> entries;
+  for (const auto &row : base)
+    check(entries.emplace(key(row),row).second,"An inherited row has a duplicate identity");
+  auto seen=std::set<std::string>{};
+  for (const auto &row : additional) {
+    const auto id=key(row);
+    check(!id.empty() && seen.insert(id).second,"A source row has a duplicate or missing identity");
+    const auto [prior,added]=entries.emplace(id,row);
+    check(prior->second == row,"Conflicting exact catalog row: " + id);
+    if (added)
+      base.append(row);
+  }
+  return base;
+}
+
+auto key_field(const char *field) {
+  return [field](const J &row) {return row[field].asString();};
+}
+
+J pinned_input_manifest(const J &ref) {
+  const Path path=ref["path"].asString();
+  (void)verify(path,ref["sha256"].asString());
+  return load(path / "manifest.json");
+}
+
+BulkUnion prepare_bulk_union(const Path &proposal,const std::string &pin) {
+  const auto registry=family_launch_registry();
+  const auto &authority=registry["approvals"][pin];
+  check(authority["kind"] == "reviewed-bulk-frame-union","No exact local bulk-frame union grant");
+  const auto proposal_ref=object({{"path",proposal.string()},{"sha256",pin}});
+  const auto decision_ref=object({{"path",(proposal.parent_path() / "bulk-frame-union-decision.json").string()},
+      {"sha256",authority["decision_sha256"]}});
+  const auto grant=load(pinned_projection_input(decision_ref));
+  const auto request=load(pinned_projection_input(proposal_ref));
+  check(grant["decision"] == "approved" && grant["kind"] == authority["kind"] && grant["proposal"] == proposal_ref &&
+        request["kind"] == authority["kind"] && request["expected_exact_count"] == 74,
+        "Bulk union decision differs from the exact proposal");
+  const auto &base=request["base"], &bulk=request["bulk_source"], &live=request["live_ancestor"];
+  BulkUnion result{base["path"].asString(),bulk["path"].asString(),live["path"].asString(),{},proposal_ref,decision_ref};
+  auto &batch=result.batch;
+  batch.baseline=pinned_input_manifest(base);
+  batch.trial=pinned_input_manifest(bulk);
+  const auto live_manifest=pinned_input_manifest(live);
+  require_views(result.base,batch.baseline);
+  require_views(result.bulk,batch.trial);
+  const auto terminal=load(pinned_projection_input(request["bulk_receipt"]));
+  const auto public_return=load(pinned_projection_input(request["bulk_family_return"]));
+  const auto guard=load(pinned_return_file(request["prior_stage_conditional_return"]));
+  const auto guard_receipt=load(pinned_return_file(request["prior_stage_receipt"]));
+  const auto bulk_record_data=load(result.bulk / bulk_record);
+  check(terminal["parent"] == live && terminal["catalog"] == bulk && public_return["catalog"] == bulk &&
+        terminal["members"] == public_return["members"] && terminal["members"] == bulk_record_data["members"] &&
+        terminal["members"].isArray() && terminal["members"].size() == 56 &&
+        bulk_record_data["parent"] == live &&
+        dump(terminal["summary"]) == dump(public_return["summary"]) &&
+        terminal["summary"]["execution"]["attempts"] == 100 &&
+        terminal["summary"]["terminal"]["sqlite_sha256"] == bulk_record_data["terminal_sqlite_sha256"],
+        "Bulk union source differs from the measured qualification");
+  check(guard["package"] == base["path"] && guard["manifest_sha256"] == base["sha256"] &&
+        guard["receipt"] == request["prior_stage_receipt"]["path"] &&
+        guard["receipt_sha256"] == request["prior_stage_receipt"]["sha256"] &&
+        guard_receipt["manifest_sha256"] == base["sha256"] &&
+        guard_receipt["lineage"] == batch.baseline["interfaces"]["conditional_bindings"] &&
+        live_manifest["interfaces"]["conditional_bindings"] == batch.trial["interfaces"]["conditional_bindings"],
+        "Bulk union crossed the approved frame guard");
+  const auto base_exact=load(result.base / qualified_records), live_exact=load(result.live / qualified_records);
+  const auto source_exact=load(result.bulk / qualified_records);
+  const auto logical=[](const J &row){return row["binding"]["logical_id"].asString();};
+  check(exact_row_union(live_exact["records"],base_exact["records"],logical) == base_exact["records"] &&
+        base_exact["records"].size() == live_exact["records"].size()+2 &&
+        source_exact["records"] == exact_row_union(live_exact["records"],terminal["members"],logical),
+        "Bulk and frame inputs are not exact additive descendants of their approved live inventory");
+  batch.exact_document=base_exact;
+  batch.exact_document["records"]=exact_row_union(base_exact["records"],source_exact["records"],logical);
+  check(batch.exact_document["records"].size() == request["expected_exact_count"].asUInt() &&
+        batch.exact_document["records"].size() == base_exact["records"].size()+terminal["members"].size(),
+        "Bulk union exact member count or overlap differs");
+
+  batch.identities=array();
+  batch.connectors=object();
+  batch.selection["members"]=object();
+  batch.selection_pin=pin;
+  batch.semantic_review=load(result.base / reviewed_family_semantics);
+  batch.approval=object({{"parent_sha256",base["sha256"]},{"authority_sha256",decision_ref["sha256"]},
+      {"qualification_sha256",request["bulk_receipt"]["sha256"]},
+      {"semantic_evidence_sha256",digest(result.base / reviewed_family_semantics)},
+      {"scope","Exact local union of approved existing ordinary evidence"}});
+  batch.bulk_union=object({{"schema","unllm.bulk-frame-union/1"},{"proposal",proposal_ref},{"decision",decision_ref},
+      {"base",base},{"source",bulk},{"live_ancestor",live},{"bulk_terminal",request["bulk_receipt"]},
+      {"members",terminal["members"]},{"exact_count",request["expected_exact_count"]},
+      {"qualification_attempts",0},{"production_activation",false}});
+  for (const auto &entry : terminal["members"]) {
+    const auto &binding=entry["binding"];
+    batch.identities.append(binding);
+    batch.selection["members"][binding["key"]["binding_id"].asString()]=binding["contract_sha256"];
+  }
+
+  const auto file_union=[&](const char *name,const char *key) {
+    return exact_row_union(load(result.base / name),load(result.bulk / name),key_field(key));
+  };
+  const auto cards=file_union("bundle/catalog.json","id");
+  const auto components=file_union("bundle/components.json","id");
+  auto reviews=load(result.base / "bundle/reviews.json");
+  auto bulk_reviews=load(result.bulk / "bundle/reviews.json");
+  reviews.removeMember("catalog");
+  bulk_reviews.removeMember("catalog");
+  check(reviews == bulk_reviews,"Bulk union changed inherited bundle review metadata");
+  reviews["catalog"]=cards;
+  auto defs=registration(load(result.base / definitions));
+  auto source_defs=registration(load(result.bulk / definitions));
+  defs["providers"]=exact_row_union(defs["providers"],source_defs["providers"],key_field("id"));
+  for (const auto &name : source_defs["outcomes"].getMemberNames()) {
+    const auto &value=source_defs["outcomes"][name];
+    check(!defs["outcomes"].isMember(name) || defs["outcomes"][name] == value,"Conflicting exact outcome: " + name);
+    defs["outcomes"][name]=value;
+  }
+  const auto raw_only=[](J value) {
+    value.removeMember("providers");
+    value.removeMember("outcomes");
+    return value;
+  };
+  check(raw_only(defs) == raw_only(source_defs),"Bulk union changed native representation or format definitions");
+  auto registry_union=load(result.base / qualified_registry);
+  registry_union["sources"]=exact_row_union(registry_union["sources"],load(result.bulk / qualified_registry)["sources"],key_field("id"));
+  const auto ports=exact_row_union(load(result.base / "semantic-ports.json"),load(result.bulk / "semantic-ports.json"),
+      [](const J &port){return compact_hash(array({port["provider"],port["binding"],port["direction"]}));});
+  for (const auto &[path,value] : std::map<std::string,J>{{"bundle/catalog.json",cards},{"bundle/components.json",components},
+      {"bundle/reviews.json",reviews},{definitions,defs},{"contracts.json",file_union("contracts.json","provider_id")},
+      {"semantic-ports.json",ports},{qualified_registry,registry_union},{qualified_records,batch.exact_document},
+      {bulk_union_record,batch.bulk_union}})
+    batch.overlay[path]=dump(value);
+  for (const auto &path : batch.trial["files"].getMemberNames()) {
+    if (rebuilt(path,true) || batch.overlay.contains(path))
+      continue;
+    const auto pin=batch.trial["files"][path].asString();
+    if (batch.baseline["files"].isMember(path))
+      check(batch.baseline["files"][path] == pin,"Conflicting inherited qualification evidence: " + path);
+    else
+      batch.overlay.emplace(path,selection_input(project_file(result.bulk,path),pin));
+  }
+  const std::string prefix="evidence/bulk-frame-union/";
+  batch.overlay[prefix+"proposal.json"]=selection_input(proposal,pin);
+  batch.overlay[prefix+"decision.json"]=selection_input(pinned_projection_input(decision_ref),authority["decision_sha256"].asString());
+  batch.overlay[prefix+"frame-manifest.json"]=bytes(result.base / "manifest.json");
+  batch.overlay[prefix+"bulk-manifest.json"]=bytes(result.bulk / "manifest.json");
+  return result;
+}
+
+J verify_union_result(const BulkUnion &input,const Path &package,const std::string &pin) {
+  const auto proof=readback(input.base,package,pin,input.batch);
+  const auto manifest=load(package / "manifest.json");
+  bulk_preserved(input.live,package,manifest);
+  return proof;
+}
+} // namespace
+
+J publish_bulk_frame_union(const Path &proposal,const std::string &pin) {
+  const auto input=prepare_bulk_union(proposal,pin);
+  const auto request=load(proposal);
+  const auto destination=runs / ("v5-bulk-frame-union-"+pin);
+  check_corpus(destination);
+  const auto package=destination / "package";
+  if (fs::exists(destination)) {
+    const auto handoff=load(destination / "handoff.json");
+    const auto manifest_pin=handoff["catalog"]["sha256"].asString();
+    (void)verify_union_result(input,package,manifest_pin);
+    const auto guard=load(pinned_return_file(handoff["conditional_return"]));
+    check(handoff["proposal"] == input.proposal && handoff["decision"] == input.decision &&
+          handoff["catalog"]["path"] == package.string() && handoff["exact_bindings"] == 74 &&
+          guard["manifest_sha256"] == manifest_pin && guard["package"] == package.string() &&
+          digest(destination / "receipt.json") == guard["receipt_sha256"].asString(),
+          "Sealed bulk-frame union handoff crossed its exact catalog or guard");
+    return handoff;
+  }
+  const auto scratch=fresh_run("v5-bulk-frame-union-build");
+  const auto draft=stage_in(input.base,input.batch,scratch);
+  const auto manifest_pin=digest(draft / "manifest.json");
+  const auto readback=verify_union_result(input,draft,manifest_pin);
+  fs::rename(scratch / "receipt.json",scratch / "catalog-review.json");
+  const auto guard=rebind_guard(scratch,package,manifest_pin,request["prior_stage_conditional_return"],
+                                request["prior_stage_receipt"],input.decision["sha256"]);
+  const auto prior_live=load(input.live.parent_path() / "handoff.json");
+  const auto handoff=object({{"schema","unllm.bulk-frame-union-return/1"},{"status","verified"},
+      {"catalog",object({{"path",package.string()},{"sha256",manifest_pin}})},
+      {"proposal",input.proposal},{"decision",input.decision},{"base",request["base"]},{"bulk_source",request["bulk_source"]},
+      {"live_ancestor",request["live_ancestor"]},{"measured_receipt",request["bulk_receipt"]},
+      {"exact_bindings",74},{"bulk_bindings_retained",input.batch.identities.size()},{"frame_bindings_retained",2},
+      {"new_qualification_credit",0},{"new_candidate_attempts",0},{"production_activation",false},
+      {"qualified_coverage",readback["memberships"]},{"conditional_return",guard},
+      {"conditional_receipt",object({{"path",(destination / "receipt.json").string()},{"sha256",digest(scratch / "receipt.json")}})},
+      {"catalog_review",object({{"path",(destination / "catalog-review.json").string()},{"sha256",digest(scratch / "catalog-review.json")}})},
+      {"typed_query",prior_live["typed_query"]}});
+  write(scratch / "handoff.json",handoff);
+  for (const auto *helper : {"qualified-query","tantivy-query","category-query"})
+    fs::remove(scratch / helper);
+  run({"sync","-f",scratch});
+  fs::rename(scratch,destination);
+  run({"sync","-f",destination});
+  return handoff;
+}
+
+J verify_bulk_frame_union(const Path &package,const J &manifest) {
+  const auto review=load(project_file(package,bulk_union_record));
+  const auto proposal=pinned_projection_input(review["proposal"]);
+  const auto input=prepare_bulk_union(proposal,review["proposal"]["sha256"].asString());
+  check(review == input.batch.bulk_union && manifest["interfaces"][bulk_union_view]["record"] == bulk_union_record,
+        "Bulk-frame catalog crossed its reviewed union description");
+  (void)verify_union_result(input,package,digest(package / "manifest.json"));
+  auto verified=array();
+  for (const auto &row : load(package / "contracts.json"))
+    verified.append(row["capability_id"]);
+  for (const auto &row : load(package / "class-contracts.json"))
+    verified.append(row["provider_id"]);
+  return verified;
+}
+
 J verify_cumulative_digest_catalog(const Path &package, const J &manifest) {
   const auto &view = manifest["interfaces"]["cumulative_digest_import"];
   const Path work = view["queue"].asString();

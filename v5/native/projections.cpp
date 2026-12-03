@@ -899,6 +899,8 @@ J input_claim_parent(const Path &package, const J &manifest) {
 
 J verify(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package,expected);
+  if (manifest["interfaces"].isMember(bulk_union_view))
+    return verify_bulk_frame_union(package,manifest);
   if (manifest["interfaces"].isMember(bulk_view))
     return verify_bulk_catalog(package,manifest);
   if (manifest["interfaces"].isMember(frame_view))
@@ -920,6 +922,8 @@ J verify_scoped_family_stage(const Path &package, const std::string &pin,
 
 J verify_intake_inventory(const Path &package, const std::string &expected) {
   const auto manifest = verified_manifest(package, expected);
+  if (manifest["interfaces"].isMember(bulk_union_view))
+    return verify_bulk_frame_union(package,manifest);
   if (manifest["interfaces"].isMember(bulk_view))
     return verify_bulk_catalog(package,manifest);
   if (manifest["interfaces"].isMember(frame_view))
