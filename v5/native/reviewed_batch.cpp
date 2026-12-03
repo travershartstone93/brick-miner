@@ -2472,15 +2472,24 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const auto category=numeric ? "mathematics_science" : unicode ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native=candidate["declaration"]["profile"];
-  claim("preconditions","declared",numeric ? object({{"input","JSON array at most 128 bytes of bounded canonical decimal strings"},
-        {"input_roles",native["input_roles"]},{"input_domains",native["input_domains"]},{"guard",native["eligibility_guard"]}}) :
-        J(unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
-        "At most 4096 input bytes with a fixed checksum seed."),array({"scope.json"}));
+  const auto numeric_input = [&] {
+    return "JSON array of canonical decimal strings, at most 128 bytes. Ordered input roles are " +
+        join(strings(native["input_roles"]),", ") + ". Input domains are " + join(strings(native["input_domains"]),", ") +
+        ". The callable guard is " + native["eligibility_guard"].asString() + ".";
+  };
+  const auto numeric_output = [&] {
+    const auto rounding = native["rounding"].asString();
+    return "Ordered JSON array of canonical decimal strings. The result roles are " +
+        join(strings(native["result_roles"]),", ") + "." +
+        (rounding.empty() ? std::string{} : " The rounding rule is " + rounding + ".");
+  };
+  claim("preconditions","declared",numeric ? numeric_input() :
+        unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
+        "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",numeric ? object({{"output","Ordered JSON array of canonical decimal strings"},
-        {"result_roles",native["result_roles"]},{"rounding",native["rounding"]}}) :
-        J(unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
-        "Returns the independently calculated unsigned 32-bit checksum as JSON integer."),array({"standalone.json","integration.json"}));
+  claim("refinements","observed",numeric ? numeric_output() :
+        unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
+        "Returns the independently calculated unsigned 32-bit checksum as JSON integer.",array({"standalone.json","integration.json"}));
   claim("effects","observed","Out-of-scope inputs preserved the existing output in observed refusal controls.",array({"integration.json"}));
   claim("ownership","declared","Each invocation owns transient input storage and publishes a separate output.",array({"scope.json"}));
   claim("upstream_usage","declared",candidate["declaration"]["symbol"],array({"scope.json"}));
