@@ -217,7 +217,8 @@ J archived_inventory(const Path &file,const std::string &pin,const J &authority)
 }
 
 J register_member(const J &candidate) {
-  return object({{"id",candidate["operation"]},{"call","brick_miner::" + candidate["operation"].asString()},
+  return object({{"id",candidate["operation"]},
+      {"call","brick_miner::" + candidate.get("wrapper",candidate["operation"]).asString()},
       {"from","in:" + candidate["profile"]["from"].asString()},{"to","out:application/json"},
       {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
 }
@@ -360,11 +361,11 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
 }
 
-Path gmp_probe(const J &candidate,const std::string &header,const Path &out,const Path &compile_only_output = {}) {
+Path numeric_probe(const J &candidate,const std::string &header,const Path &out,const Path &compile_only_output = {}) {
   auto source = "#include \"adapter.hpp\"\n#include <iostream>\n"
       "int main(int argc,char **argv) {\n"
       "  if (argc != 3) return 2;\n"
-      "  try { brick_miner::" + candidate["operation"].asString() + "(argv[1], argv[2]); }\n"
+      "  try { brick_miner::" + candidate.get("wrapper",candidate["operation"]).asString() + "(argv[1], argv[2]); }\n"
       "  catch (const std::exception &e) { std::cerr << e.what() << '\\n'; return 1; }\n}\n";
   save(out / "adapter.hpp",header);
   save(out / "direct.cpp",source);
@@ -375,8 +376,8 @@ Path gmp_probe(const J &candidate,const std::string &header,const Path &out,cons
   return executable;
 }
 
-J gmp_observations(const J &candidate,const std::string &header,const Path &out) {
-  const auto executable = gmp_probe(candidate,header,out);
+J numeric_observations(const J &candidate,const std::string &header,const Path &out) {
+  const auto executable = numeric_probe(candidate,header,out);
   write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
   const auto &cases = candidate["cases"];
   const auto observed = exercise_cases(executable,cases,out / "direct-cases",true);
@@ -399,16 +400,31 @@ J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
-  if (spec.isMember("preparation")) {
-    auto report = gmp_dispatch_preflight(run,discovery,discovery_pin);
-    const auto pattern = runs / "v5-gmp-emission-control-XXXXXX";
+  const bool mpfr = spec["profile_families"] == array({"bounded_mpfr_rounded_result"});
+  if (mpfr || spec.isMember("preparation")) {
+    auto report = mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
+    const auto pattern = runs / (mpfr ? "v5-mpfr-emission-control-XXXXXX" : "v5-gmp-emission-control-XXXXXX");
     check_corpus(pattern);
     QTemporaryDir scratch(QString::fromStdString(pattern.string()));
-    check(scratch.isValid(),"Cannot reserve GMP ordinary compile-only scratch");
+    check(scratch.isValid(),"Cannot reserve numeric ordinary compile-only scratch");
     const Path work = scratch.path().toStdString();
     const auto candidate = *report["candidates"].begin();
-    const auto header = gmp_candidate_header(candidate,report["runtime"]["gmp"]);
-    const auto probe = gmp_probe(candidate,header,work,work / "standalone");
+    const auto &runtime = report["runtime"];
+    const auto header = mpfr ? mpfr_candidate_header(candidate,runtime["mpfr"],runtime["gmp"]) :
+                              gmp_candidate_header(candidate,runtime["gmp"]);
+    if (mpfr) {
+      std::string translation;
+      for (const auto &member : report["candidates"]) {
+        const auto name = member["operation"].asString()+".hpp";
+        save(work / name,mpfr_candidate_header(member,runtime["mpfr"],runtime["gmp"]));
+        translation += "#include \""+name+"\"\n";
+      }
+      save(work / "all.cpp",translation);
+      Strings syntax{compiler,"-std=c++17","-fPIC","-pedantic-errors","-fsyntax-only",work / "all.cpp"};
+      append(syntax,flags({"Qt6Core"}));
+      miner::run(syntax,{.seconds=20,.max_output_bytes=131072});
+    }
+    const auto probe = numeric_probe(candidate,header,work,work / "standalone");
     const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program");
     report["numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
         {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
@@ -524,14 +540,16 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
   for (const auto &entry : batch["freeze"]["runtime"])
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
-  const bool numeric = candidate["profile"]["id"] == "gmp-integer";
+  const bool mpfr = candidate["profile"]["id"] == "mpfr-rounded";
+  const bool numeric = mpfr || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
-    check(batch["freeze"]["numeric_scope"].isObject(),"The GMP worker requires the numeric scope freeze");
-    header = gmp_candidate_header(candidate,runtime);
-    check(candidate["adapter_sha256"] == sha(header),"GMP adapter bytes crossed the execution freeze");
+    check(batch["freeze"]["numeric_scope"].isObject(),"The numeric worker requires its scope freeze");
+    header = mpfr ? mpfr_candidate_header(candidate,runtime,batch["freeze"]["runtime"]["gmp"]) :
+                    gmp_candidate_header(candidate,runtime);
+    check(candidate["adapter_sha256"] == sha(header),"Numeric adapter bytes crossed the execution freeze");
   }
-  auto direct=numeric ? gmp_observations(candidate,header,out) : oracle(candidate,runtime,out);
+  auto direct=numeric ? numeric_observations(candidate,header,out) : oracle(candidate,runtime,out);
   write(out / "standalone.json",direct);
   auto result=object({{"candidate",candidate},{"ordinary_qualified",false},{"candidate_executed",direct["candidate_executed"]},
       {"disposition",direct["exit"] == 3 ? "missing_independent_property" : "reference_mismatch_or_probe_error"}});
@@ -557,6 +575,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
       {"queue",work.string()},{"jobs",status["jobs"]},{"production_activation",false}});
   auto selected=array(), dispositions=object();
   std::set<std::string> fingerprints;
+  std::map<std::string,std::vector<J>> expression_groups;
   unsigned attempts=0, executed=0, qualified=0, terminal=0;
   for (const auto &job : status["jobs"]) {
     attempts+=job["attempts"].asUInt();
@@ -568,10 +587,42 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
     if (disposition != "ordinary-qualified")
       continue;
     ++qualified;
+    const auto record = object({{"job",job["name"]},{"checkpoint_sha256",job["receipt_sha256"]},{"result",result}});
+    const auto &profile = result["candidate"]["profile"];
+    if (profile["id"] == "mpfr-rounded") {
+      expression_groups[profile["expression_sha256"].asString()].push_back(record);
+      continue;
+    }
     if (fingerprints.insert(result["behavior_sha256"].asString()).second)
-      selected.append(object({{"job",job["name"]},{"checkpoint_sha256",job["receipt_sha256"]},{"result",result}}));
+      selected.append(record);
     else
       dispositions["equivalent_behavior"]=dispositions["equivalent_behavior"].asUInt()+1;
+  }
+  if (!expression_groups.empty()) {
+    auto report = array();
+    for (const auto &[expression,variants] : expression_groups) {
+      const auto breadth = [](const J &row) { return row["result"]["candidate"]["profile"]["breadth"].asInt(); };
+      const auto best = std::ranges::max_element(variants,{},breadth);
+      const auto sample = [&](const J &row) {
+        auto observed = load(work / row["job"].asString() / "integration.json")["observations"];
+        check(observed.size()==16,"MPFR group comparison lacks frozen observations");
+        observed.resize(5);
+        return observed;
+      };
+      const auto reference = sample(*best);
+      auto aliases = array();
+      for (const auto &variant : variants) {
+        if (&variant == &*best)
+          continue;
+        check(dump(sample(variant)) == dump(reference),"MPFR aliases disagree on common ordinary inputs");
+        aliases.append(variant["result"]["candidate"]["operation"]);
+      }
+      selected.append(*best);
+      report.append(object({{"expression_sha256",expression},{"selected",(*best)["result"]["candidate"]["operation"]},
+                            {"aliases",aliases},{"shared_cases_per_alias",5}}));
+    }
+    summary["expression_deduplication"] = report;
+    summary["equivalent_variants"] = qualified-selected.size();
   }
   summary["execution"]=object({{"scheduled",status["jobs"].size()},{"attempts",attempts},{"native_candidate_executions",executed},
       {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
