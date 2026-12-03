@@ -1,5 +1,6 @@
 #include "family_batch.hpp"
 #include "digest_qualification.hpp"
+#include "png_qualification.hpp"
 #include "sqlite_projection.hpp"
 #include "database.hpp"
 #include "declaration_rank.hpp"
@@ -443,6 +444,8 @@ J preflight_family_batch(const Path &parent, const std::string &pin, const Path 
   const auto spec = pinned_input(proposal,proposal_pin);
   if (spec["schema"] == frame_execution_schema)
     return preflight_frame_execution(parent,pin,proposal,proposal_pin);
+  if (spec["schema"] == png_proposal_schema)
+    return preflight_png_qualification(parent,pin,proposal,proposal_pin);
   check_corpus(proposal);
   if (spec["schema"] == digest_proposal_schema)
     return preflight_digest_qualification(parent,pin,proposal,proposal_pin);

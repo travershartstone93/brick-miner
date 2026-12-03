@@ -1,6 +1,7 @@
 #include "queue.hpp"
 #include "digest_qualification.hpp"
 #include "frame_qualification.hpp"
+#include "png_qualification.hpp"
 #include "declaration_rank.hpp"
 #include "digest_nomination.hpp"
 #include "exploratory.hpp"
@@ -246,6 +247,10 @@ void verify_dispatch_reservation(const Path &work, const J &batch) {
     check(identity["worker_receipt_sha256"] == digest(frame_worker_receipt_path(batch["proposal_sha256"].asString())) &&
           identity["worker_receipt_sha256"] == batch["freeze"]["frame_worker_receipt_sha256"],
           "Frame reservation lost its frozen worker pin");
+  if (batch["dispatch_schema"] == png_dispatch_schema)
+    check(identity["worker_receipt_sha256"] == digest(png_worker_receipt_path(batch["proposal_sha256"].asString())) &&
+          identity["worker_receipt_sha256"] == batch["freeze"]["png_worker_receipt_sha256"],
+          "PNG reservation lost its frozen worker pin");
 }
 
 void verify_discovery(const J &registry, const J &batch) {
@@ -493,10 +498,11 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
   check(digest(frozen) == frozen_pin, "Family freeze pin differs");
   const auto proposal_schema = load(frozen)["schema"];
   const bool frame_execution = proposal_schema == frame_execution_schema;
-  if (!frame_execution)
+  const bool png_execution = proposal_schema == png_proposal_schema;
+  if (!frame_execution && !png_execution)
     check_corpus(frozen);
   if (proposal_schema == family_proposal_schema || proposal_schema == digest_proposal_schema ||
-      proposal_schema == frame_metadata_proposal_schema || frame_execution) {
+      proposal_schema == frame_metadata_proposal_schema || frame_execution || png_execution) {
     const auto report = preflight_family_batch(parent,pin,frozen,frozen_pin);
     const auto &authority = report["launch_authority"], &paths = report["proposed_locations"];
     check(!controls,"Use the ordinary proposal entry for documented dispatch");
@@ -507,12 +513,12 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
         {"proposal_sha256",frozen_pin},{"grant_sha256",compact_hash(authority)},
         {"decision_sha256",authority["decision_sha256"]}});
     Lock lease(runs / ".v5-worker.lock");
-    if (frame_execution) {
-      const auto record = frame_worker_receipt(frozen,report);
-      const auto receipt = frame_worker_receipt_path(frozen_pin);
+    if (frame_execution || png_execution) {
+      const auto record = frame_execution ? frame_worker_receipt(frozen,report) : png_worker_receipt(frozen,report);
+      const auto receipt = frame_execution ? frame_worker_receipt_path(frozen_pin) : png_worker_receipt_path(frozen_pin);
       if (!fs::exists(receipt))
         write_exploration_checkpoint(receipt,dump(record));
-      check(digest(receipt) == sha(dump(record)),"Frame worker pin changed before reservation");
+      check(digest(receipt) == sha(dump(record)),"Worker pin changed before reservation");
       identity["worker_receipt_sha256"] = digest(receipt);
     }
     const auto spent = object({{"queue_root",scope.string()},{"identity",identity}});
@@ -544,6 +550,11 @@ Path reserve_family_batch(const Path &parent, const std::string &pin, const Path
       batch = plan_frame_execution(report,parent,frozen,identity,started);
       check_queue_space(scope,family_queue_limits(batch,registry_config()["queue_policy"]["limits"]));
       materialize_frame_inputs(batch,scope);
+    }
+    else if (dispatch == png_dispatch_schema) {
+      batch = plan_png_qualification(report,parent,frozen,identity,started);
+      check_queue_space(scope,family_queue_limits(batch,registry_config()["queue_policy"]["limits"]));
+      materialize_png_inputs(batch,scope);
     }
     else
       batch = plan_sqlite_dispatch(report,parent,frozen,authority,identity,started);
@@ -868,10 +879,12 @@ J queue_status(const Path &work) {
     status["batch"] = batch["inventory"];
   unsigned qualified = 0, staged = 0, exploratory_tests = 0, family_qualified = 0, family_staged = 0;
   unsigned lifecycle_attempts = 0, digest_attempts = 0, digest_standalone = 0, frame_attempts = 0, frame_standalone = 0;
+  unsigned png_attempts = 0, png_standalone = 0;
   J lifecycle_review;
   const bool lifecycle_scoring = batch["freeze"].isMember("sqlite_behavior_baseline");
   const bool digest_scoring = batch["dispatch_schema"] == digest_dispatch_schema;
   const bool frame_scoring = batch["dispatch_schema"] == frame_dispatch_schema;
+  const bool png_scoring = batch["dispatch_schema"] == png_dispatch_schema;
   for (const auto &row :
        db.query("SELECT disposition,COUNT(*) FROM source GROUP BY disposition"))
     status["sources"][row[0]] = std::stoi(row[1]);
@@ -894,6 +907,8 @@ J queue_status(const Path &work) {
       digest_attempts += job["attempts"].asUInt();
     if (frame_scoring)
       frame_attempts += job["attempts"].asUInt();
+    if (png_scoring)
+      png_attempts += job["attempts"].asUInt();
     if (r[0].starts_with("qualify-") && r[4] == "done") {
       job["qualification"] = load(work / r[0] / "result.json");
       const auto &result = job["qualification"];
@@ -933,6 +948,10 @@ J queue_status(const Path &work) {
         check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
         frame_standalone += job["qualification"]["disposition"] == "standalone-verified";
       }
+      if (png_scoring) {
+        check_artifact(work / r[0],{r[0],r[1],r[4],r[5],r[6]});
+        png_standalone += job["qualification"]["disposition"] == "standalone-verified";
+      }
     }
     status["jobs"].append(job);
     if (r[0] == "stage" && r[4] == "done")
@@ -963,6 +982,13 @@ J queue_status(const Path &work) {
         if (frame_attempts == batch["candidates"].size() &&
             db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
           status["frame_terminal"] = verified_terminal_family_ledger(work,batch);
+      }
+      if (png_scoring) {
+        status["outcomes"]["png_candidate_attempts"] = png_attempts;
+        status["outcomes"]["png_standalone_verified"] = png_standalone;
+        if (png_attempts == batch["candidates"].size() &&
+            db.query("SELECT 1 FROM job WHERE state!='done' LIMIT 1").empty())
+          status["png_terminal"] = verified_terminal_family_ledger(work,batch);
       }
       if (lifecycle_scoring) {
         status["outcomes"]["sqlite_candidate_attempts"] = lifecycle_attempts;

@@ -1,6 +1,7 @@
 #include "family_batch.hpp"
 #include "digest_qualification.hpp"
 #include "frame_qualification.hpp"
+#include "png_qualification.hpp"
 #include "sqlite_projection.hpp"
 #include "upstream_documentation.hpp"
 #include <QTemporaryDir>
@@ -458,6 +459,10 @@ J plan_family_batch(const Path &parent, const std::string &pin, const J &frozen,
 }
 
 void verify_family_batch(const J &batch) {
+  if (batch["dispatch_schema"] == png_dispatch_schema) {
+    verify_png_dispatch(batch);
+    return;
+  }
   if (batch["dispatch_schema"] == frame_dispatch_schema) {
     verify_frame_dispatch(batch);
     return;
@@ -511,7 +516,8 @@ void verify_family_batch(const J &batch) {
 }
 
 bool standalone_family_dispatch(const J &batch) {
-  return batch["dispatch_schema"] == digest_dispatch_schema || batch["dispatch_schema"] == frame_dispatch_schema;
+  return batch["dispatch_schema"] == digest_dispatch_schema || batch["dispatch_schema"] == frame_dispatch_schema ||
+      batch["dispatch_schema"] == png_dispatch_schema;
 }
 
 std::vector<Job> family_batch_jobs(const J &batch) {
