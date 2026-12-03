@@ -139,6 +139,12 @@ J native_environment(const J &sources,const J &profiles) {
             "Independent Unicode data runtime differs from its signed package");
       runtime[name] = file_ref(path);
     }
+    for (const auto *name : {"libicuuc","libicudata"}) {
+      const auto path = Path("/usr/lib") / (std::string(name) + ".so.78");
+      check(digest(path) == runtime[std::string(name)+".so.78.3"]["sha256"].asString(),
+            "The Unicode reference loader alias differs from the verified archive member");
+      runtime[path.string()]=file_ref(path);
+    }
   }
   for (const auto *path : {"/usr/lib/libQt6Core.so.6","/usr/lib/libc.so.6","/usr/lib/libm.so.6",
                          "/usr/lib/libstdc++.so.6","/usr/lib/libgcc_s.so.1","/usr/lib/ld-linux-x86-64.so.2"})
@@ -246,6 +252,15 @@ J oracle(const J &candidate,const J &runtime,const Path &out) {
   Strings command{compiler,"-std=c++20","-O2","-fPIC",out / "reference-probe.cpp","-o",executable};
   append(command,flags({"Qt6Core","icu-uc"}));
   run(command,{.seconds=20,.max_output_bytes=65536});
+  auto resolve=sandbox(executable);
+  resolve.pop_back();
+  append(resolve,{"/usr/lib/ld-linux-x86-64.so.2","--list","/probe"});
+  const auto loaded=run(resolve,{.seconds=5,.max_output_bytes=65536});
+  save(out / "standalone-runtime.txt",loaded);
+  if (profile["id"] == "unicode-binary")
+    for (const auto *version : {"libicuuc.so.78","libicudata.so.78"})
+      check(loaded.find(std::string(version) + " => /usr/lib/" + version + " ") != loaded.npos,
+            "Unicode independent reference resolved a different runtime");
   auto args = sandbox(executable);
   append(args,{profile["id"].asString(),profile["meaning"].asString(),runtime["path"].asString(),
       runtime["sha256"].asString(),candidate["declaration"]["symbol"].asString()});
