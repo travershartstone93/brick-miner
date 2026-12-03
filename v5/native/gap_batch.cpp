@@ -3,6 +3,7 @@
 #include "declaration_rank.hpp"
 #include "database.hpp"
 #include "digest_nomination.hpp"
+#include "family_batch.hpp"
 #include "gap_admission.hpp"
 #include "measurement_discovery.hpp"
 #include "migration_reports.hpp"
@@ -566,6 +567,93 @@ J projection_predecessor(const J &registry, const J &edge, const J &origins) {
           {"late_selected_null",rejected_null},{"retained_numeric_representation","text"},
           {"semantic_output",iface["semantic_output"]},{"state_protocol",contract["claims"]["state_protocol"]}})}});
 }
+
+J check_prepared_projection(const J &demand, const J &registry, const Path &file,
+                            const std::string &pin) {
+  check_corpus(file);
+  check(file.parent_path().parent_path().parent_path() == runs && file.filename() == "manifest.json",
+        "Expected the isolated prepared projection packet");
+  const auto manifest = pinned_json(experiment_root(),file_reference(file,pin));
+  const auto package = file.parent_path();
+  auto files = tree_hashes(package);
+  files.removeMember("manifest.json");
+  const auto &lead = demand["retained_lead"];
+  check(manifest["schema"] == "brick-miner.prepared-sqlite-projection/1" && manifest.size() == 9 &&
+            manifest["gap_id"] == demand["gap_id"] && manifest["source_archive_sha256"] == lead["archive_sha256"] &&
+            manifest["build_scope"] == "compile-link-only" && manifest["reader_invocations"].isUInt() &&
+            manifest["reader_invocations"].asUInt() == 0 && manifest["files"] == files,
+        "Prepared projection crossed its demand, source or compile-only scope");
+  const auto published = project_file(experiment_root(),manifest["public_trial"].asString());
+  constexpr auto header = "typed_row_trial_v1.hpp";
+  constexpr auto interface_pin = "8defc136920efa3d2b883ee7c498ae99dc83439fbae3a5596a9ecb9ed27fc9b5";
+  constexpr auto oracle = "fd3bad30cac931d2d03ae7671cbbb54f398d92e1ebe048ce87101394028330a7";
+  check(digest(published / "SHA256SUMS") == "ae1aa4d55f9cc887175c250e22f175bce8256513b980caa5498b6c56baa94a08" &&
+            digest(published / header) == interface_pin && files[header] == interface_pin &&
+            bytes(published / "oracle-commitment.sha256") == std::string(oracle) + "\n" &&
+            manifest["oracle_commitment_sha256"] == oracle,
+        "Prepared projection interface or public oracle commitment differs");
+  run({"/usr/bin/sha256sum","--strict","--quiet","-c","SHA256SUMS"},{.cwd=published,.seconds=10});
+
+  const auto old_manifest = load(project_file(runs,lead["manifest"]["manifest"].asString()));
+  const auto runtime = package / "runtime/lib/libsqlite3.so.0";
+  const auto compiled = package / "libsqlite_typed_projection_trial.so";
+  const auto source = package / "sqlite-typed-projection.cpp";
+  const auto &old_files = old_manifest["files"];
+  check(files["runtime/include/sqlite3.h"] == old_files["original/sqlite3.h"] &&
+            files["notices/sqlite-license.txt"] == old_files["notices/sqlite-license.txt"] &&
+            files["sqlite-typed-projection.cpp"] == digest(v5_root() / "fixtures/sqlite-typed-projection.cpp") &&
+            std::any_of(lead["runtime"].begin(),lead["runtime"].end(),[&](const J &row) {
+              return row["path"] == runtime.filename().string() && row["sha256"] == files["runtime/lib/libsqlite3.so.0"];
+            }),"Pinned adapter, header, SQLite runtime or notice differs");
+  const auto build = local_json(package / "build-inputs.json");
+  for (const auto *section : {"compiler_headers","link_files","tools","native_dependencies"}) {
+    const auto &entries = build[section];
+    check(entries.isObject() && !entries.empty(),"Missing prepared projection build inputs");
+    for (const auto &name : entries.getMemberNames()) {
+      check((name.starts_with("/usr/") || name.starts_with(package.string() + "/")) &&
+                digest(name) == entries[name].asString(),"Prepared projection build input differs: " + name);
+    }
+  }
+  const auto compile_argv = local_json(package / "compile-argv.json");
+  const auto link_argv = local_json(package / "link-argv.json");
+  check(compile_argv[0u] == "/usr/bin/g++-15" && link_argv[0u] == "/usr/bin/g++-15" &&
+            std::count(compile_argv.begin(),compile_argv.end(),J("-std=c++17")) == 1 &&
+            std::count(compile_argv.begin(),compile_argv.end(),J(source.string())) == 1 &&
+            std::count(link_argv.begin(),link_argv.end(),J(runtime.string())) == 1 &&
+            build["tools"]["/usr/bin/g++-15"].isString() && build["link_files"][runtime.string()] == digest(runtime) &&
+            build["compiler_headers"][source.string()] == digest(source) &&
+            build["compiler_headers"][(package / header).string()] == interface_pin &&
+            build["compiler_headers"][(package / "runtime/include/sqlite3.h").string()] == files["runtime/include/sqlite3.h"],
+        "Build records do not select the exact prepared interface and runtime");
+  const auto dynamic = run({"/usr/bin/readelf","-dW",compiled},{.seconds=8,.max_output_bytes=65536});
+  const auto exports = run({"/usr/bin/nm","-CD","--defined-only",compiled},{.seconds=8,.max_output_bytes=128*1024});
+  check(dynamic == bytes(package / "elf-dynamic.txt") && exports == bytes(package / "elf-exports.txt") &&
+            dynamic.find("Shared library: [libsqlite3.so.0]") != dynamic.npos &&
+            dynamic.find("Library runpath: [$ORIGIN/runtime/lib]") != dynamic.npos &&
+            exports.find(" T unllm_row_trial_v1::read_projection(") != exports.npos,
+        "Prepared projection binary does not carry the reviewed linkage and callable");
+  const auto &budget = manifest["qualification_budget"];
+  const auto &caps = registry["queue_policy"]["limits"];
+  check(budget.isObject() && budget.size() == 10 && budget["workers"] == 1 && budget["max_attempts"] == 1 &&
+            budget["jobs"] == array({"standalone_typed_rows","ordinary_emission_and_exact_removal"}) &&
+            budget["download_bytes"] == 0 && budget["wall_seconds"].isUInt() && budget["wall_seconds"].asUInt() <= 600 &&
+            budget["wall_seconds"].asUInt() > 0,"Invalid proposed typed projection qualification budget");
+  for (const auto *cap : {"wall_seconds_per_step","cpu_seconds_per_process","address_space_mib_per_process",
+                         "disk_mib_per_run","reserve_mib"})
+    check(budget[cap].isUInt() && budget[cap].asUInt() > 0 && budget[cap].asUInt() <= caps[cap].asUInt(),
+          "Typed projection proposal exceeds the queue resource cap");
+  check(family_profile(object({{"form","sqlite-typed-row-projection"}})).isNull(),
+        "A typed row profile now exists and needs an explicit exact prepared-job readback");
+  return object({{"packet",file_reference(file,pin)},{"library_sha256",files["libsqlite_typed_projection_trial.so"]},
+      {"callable","unllm_row_trial_v1::read_projection"},{"abi_sha256",interface_pin},
+      {"source_sha256",files["sqlite-typed-projection.cpp"]},{"runtime_sha256",files["runtime/lib/libsqlite3.so.0"]},
+      {"toolchain_sha256",files["build-inputs.json"]},{"public_oracle_commitment_sha256",oracle},
+      {"public_fixture_sha256",digest(published / "example.sqlite")},{"qualification_budget",budget},
+      {"build","compile-link-only"},{"reader_invocations",0},{"automatic_discovery_credit",0},
+      {"receipts_required",array({"independent_standalone_rows","ordinary_emitted_rows_and_report",
+                                    "exact_reader_removal","read_only_input_and_runtime_readback"})}});
+}
+
 Export verified_export(const J &registry, const J &entry, bool pickup, bool recorded_v1_provenance) {
   check(entry.isObject() && entry.size() == 4 &&
             entry["origin"].isObject() && entry["origin"].size() == 2,
@@ -1214,7 +1302,8 @@ J review_relational_file_gap(const Path &file, const std::string &pin, const Pat
   return checked_relational_review(file,gap,task,entry);
 }
 
-J preflight_relational_gap_batch(const J &registry, const Path &batch, const std::string &pin) {
+J preflight_relational_gap_batch(const J &registry, const Path &batch, const std::string &pin,
+                                 const Path &prepared, const std::string &prepared_pin) {
   const auto reference = file_reference(batch,pin);
   const auto verified = checked_batch(registry,reference,false,{},SourceSelection::registered_sources,false);
   auto projections = object(), deferred = object();
@@ -1264,11 +1353,20 @@ J preflight_relational_gap_batch(const J &registry, const Path &batch, const std
           "Identical tuples retain multiplicity, with no ordering requirement added to the admitted projection.",
           "Run standalone and ordinary reader checks on the same sealed cases, with exact edge removal."})},
       {"current_evidence","Archived exact scans selector observes text rows and does not qualify this typed projection."}});
-  return object({{"schema","brick-miner.relational-gap-preflight/1"},{"input",reference},
+  auto report = object({{"schema","brick-miner.relational-gap-preflight/1"},{"input",reference},
       {"status","blocked_on_typed_row_abi"},{"demand",demand},{"deferred",deferred},
       {"proposal_ready",false},{"proposal_sha256",J()},{"candidate_cap",0},{"eligible_profiles",0},
       {"source_screenings",0},{"scheduled_jobs",array()},{"reserved",false},{"candidate_attempts",0},
       {"mining_authorized",false},{"staged",false},{"activated",false}});
+  if (!prepared.empty()) {
+    report["prepared_candidate"] = check_prepared_projection(demand,registry,prepared,prepared_pin);
+    report["status"] = "blocked_on_ordinary_typed_qualification";
+    report["demand"]["acquisition_route"] = "prepared_sqlite_api_adapter";
+    report["demand"]["first_blocker"] = object({{"id","typed_projection_qualification_job_unavailable"},
+        {"reason","The ordinary SQLite worker profiles do not bind a prepared typed-row reader to standalone, ordinary-emission and exact-removal checks."},
+        {"required","Connect the prepared trial ABI to a bounded qualification worker and Main's reviewed typed emitter route."}});
+  }
+  return report;
 }
 
 J plan_gap_nominations(const J &registry, const Path &batch, const std::string &pin,

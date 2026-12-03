@@ -9,7 +9,7 @@ int main(int argc, char **argv) try {
   std::string cmd = argc > 1 ? argv[1] : "--help";
   if (cmd == "--help") {
     std::cout << "v5-miner pilot [--steps N] | backfill PACKAGE SHA256 [--profile ID] [--steps N] | "
-                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--preflight] | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
+                 "unattended PACKAGE SHA256 CATALOG SHA256 [--gap-batch FILE SHA256 [--preflight [--prepared-projection FILE SHA256]] | --producer-root DIR | --family-batch FILE SHA256 [--preflight] | --family-controls FREEZE SHA256] [--discovery-module ID] [--steps N] | "
                  "freeze-family-batch PACKAGE SHA256 APPROVAL REVISION [--sqlite-lifecycle-control DIRECTION] | "
                  "prepare-sqlite-proposal PACKAGE SHA256 PRIOR SHA256 REVISION | "
                  "pickup DIR | resume DIR [--steps N] | status "
@@ -66,8 +66,8 @@ int main(int argc, char **argv) try {
         "unknown command " + cmd);
   int offset = cmd == "pilot" ? 2 : cmd == "backfill" ? 4 : cmd == "unattended" ? 6 : 3;
   std::string profile = "path-parts";
-  Path gap_batch, producer_root, family_freeze;
-  std::string gap_pin, discovery_module, family_pin;
+  Path gap_batch, producer_root, family_freeze, prepared_projection;
+  std::string gap_pin, discovery_module, family_pin, prepared_pin;
   bool family_controls = false;
   bool family_preflight = false;
   bool gap_preflight = false;
@@ -83,6 +83,11 @@ int main(int argc, char **argv) try {
     if (argc > offset && std::string_view(argv[offset]) == "--preflight") {
       gap_preflight = true;
       ++offset;
+      if (argc == offset + 3 && std::string_view(argv[offset]) == "--prepared-projection") {
+        prepared_projection = fs::canonical(argv[offset + 1]);
+        prepared_pin = argv[offset + 2];
+        offset += 3;
+      }
       check(argc == offset,"Relational gap preflight accepts no discovery override or worker steps");
     }
   }
@@ -146,7 +151,7 @@ int main(int argc, char **argv) try {
         check(package == fs::canonical(argv[4]) && std::string_view(argv[3]) == argv[5],
               "Relational gap preflight requires a single comparison carrier");
         verify(package,argv[3]);
-        std::cout << dump(preflight_relational_gap_batch(registry,gap_batch,gap_pin));
+        std::cout << dump(preflight_relational_gap_batch(registry,gap_batch,gap_pin,prepared_projection,prepared_pin));
         return 0;
       }
       const auto batch = cmd == "backfill" ? plan_backfill(registry, package, argv[3], profile)
