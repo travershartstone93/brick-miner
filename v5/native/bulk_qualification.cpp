@@ -320,14 +320,20 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
     const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
     auto witness=object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
                           {"destination_preserved",refuse && fs::is_regular_file(data / "output") && bytes(data / "output") == "prior"}});
+    const bool native=test.isMember("native_comparators");
+    const auto differences=native ? native_mismatches(test,observed_value) : array();
+    if (native) {
+      witness["native_cases"]=test["expected"].size();
+      witness["native_mismatches"]=differences;
+    }
     if (diagnostic)
       witness["diagnostic"] = result.err;
     observed.append(witness);
-    if (diagnostic)
+    if (diagnostic || (native && !differences.empty()))
       write(work / "observations.json",observed);
     check(bytes(data / "input") == raw &&
           (refuse ? result.status == 1 && bytes(data / "output") == "prior" :
-           result.status == 0 && dump(observed_value) == dump(test["expected"])) &&
+           result.status == 0 && (native ? differences.empty() : dump(observed_value) == dump(test["expected"]))) &&
           (!diagnostic || !refuse || result.err == test["refusal_reason"].asString() + "\n"),
           "Bulk output or input preservation differs from independent observation at case " + std::to_string(n-1));
   }
@@ -400,17 +406,20 @@ J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
+  const bool native = spec.isMember("reference_handoff") && spec.isMember("test_evidence_only");
   const bool mpfr = spec["profile_families"] == array({"bounded_mpfr_rounded_result"});
-  if (mpfr || spec.isMember("preparation")) {
-    auto report = mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
-    const auto pattern = runs / (mpfr ? "v5-mpfr-emission-control-XXXXXX" : "v5-gmp-emission-control-XXXXXX");
+  if (native || mpfr || spec.isMember("preparation")) {
+    auto report = native ? native_dispatch_preflight(run,discovery,discovery_pin) :
+                  mpfr ? mpfr_dispatch_preflight(run,discovery,discovery_pin) : gmp_dispatch_preflight(run,discovery,discovery_pin);
+    const auto pattern = runs / "v5-bulk-emission-control-XXXXXX";
     check_corpus(pattern);
     QTemporaryDir scratch(QString::fromStdString(pattern.string()));
     check(scratch.isValid(),"Cannot reserve numeric ordinary compile-only scratch");
     const Path work = scratch.path().toStdString();
     const auto candidate = *report["candidates"].begin();
     const auto &runtime = report["runtime"];
-    const auto header = mpfr ? mpfr_candidate_header(candidate,runtime["mpfr"],runtime["gmp"]) :
+    const auto header = native ? native_candidate_header(candidate,runtime[candidate["runtime_id"].asString()]) :
+                        mpfr ? mpfr_candidate_header(candidate,runtime["mpfr"],runtime["gmp"]) :
                               gmp_candidate_header(candidate,runtime["gmp"]);
     if (mpfr) {
       std::string translation;
@@ -426,7 +435,7 @@ J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,c
     }
     const auto probe = numeric_probe(candidate,header,work,work / "standalone");
     const auto ordinary = exercise(candidate,object({{"cases",array()}}),parent["path"].asString(),work,header,work / "ordinary-program");
-    report["numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
+    report[native ? "native_scope" : "numeric_scope"]["compile_only"] = object({{"operation",candidate["operation"]},{"direct_sha256",digest(probe)},
         {"ordinary_sha256",ordinary["program_sha256"]},{"exact_removal_complete",ordinary["exact_removal_complete"]}});
     return report;
   }
@@ -493,6 +502,8 @@ J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started,cons
       {"predispatch_recovery",recovery}});
   if (preflight.isMember("numeric_scope"))
     frozen["numeric_scope"] = preflight["numeric_scope"];
+  if (preflight.isMember("native_scope"))
+    frozen["native_scope"] = preflight["native_scope"];
   const auto jobs=preflight["candidates"];
   return object({{"schema",family_batch_schema},{"dispatch_schema",bulk_dispatch},{"proposal",preflight["approval"]["path"]},
       {"proposal_sha256",pin},{"launch_identity",identity},{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},
@@ -536,16 +547,19 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   check(digest(preflight) == batch["freeze"]["preflight_sha256"].asString() &&
         digest("/proc/self/exe") == worker.asString(),"Bulk attempt crossed its pinned worker");
   const auto &candidate=batch["candidates"][id];
-  const auto &runtime=batch["freeze"]["runtime"][candidate["family"].asString()];
+  const auto &runtimes=batch["freeze"]["runtime"];
+  const auto &runtime=runtimes[candidate.get("runtime_id",candidate["family"]).asString()];
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
   for (const auto &entry : batch["freeze"]["runtime"])
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
   const bool mpfr = candidate["profile"]["id"] == "mpfr-rounded";
-  const bool numeric = mpfr || candidate["profile"]["id"] == "gmp-integer";
+  const bool native = candidate["profile"]["id"] == "native-abi-batch";
+  const bool numeric = native || mpfr || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
-    check(batch["freeze"]["numeric_scope"].isObject(),"The numeric worker requires its scope freeze");
-    header = mpfr ? mpfr_candidate_header(candidate,runtime,batch["freeze"]["runtime"]["gmp"]) :
+    check(batch["freeze"][native ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
+    header = native ? native_candidate_header(candidate,runtime) :
+             mpfr ? mpfr_candidate_header(candidate,runtime,runtimes["gmp"]) :
                     gmp_candidate_header(candidate,runtime);
     check(candidate["adapter_sha256"] == sha(header),"Numeric adapter bytes crossed the execution freeze");
   }
@@ -574,6 +588,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
       {"predispatch_recovery",batch["freeze"]["predispatch_recovery"]},
       {"queue",work.string()},{"jobs",status["jobs"]},{"production_activation",false}});
   auto selected=array(), dispositions=object();
+  auto native_funnel=object();
   std::set<std::string> fingerprints;
   std::map<std::string,std::vector<J>> expression_groups;
   unsigned attempts=0, executed=0, qualified=0, terminal=0;
@@ -584,11 +599,17 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
     const auto disposition=result.isObject() ? result["disposition"].asString() : job["state"].asString();
     dispositions[disposition]=dispositions[disposition].asUInt()+1;
     executed+=result["candidate_executed"].asBool();
+    const auto &profile = result["candidate"]["profile"];
+    if (profile["id"]=="native-abi-batch") {
+      auto &family=native_funnel[profile["method"].asString()];
+      family[disposition]=family[disposition].asUInt()+1;
+      family["attempts"]=family["attempts"].asUInt()+job["attempts"].asUInt();
+      family["candidate_executed"]=family["candidate_executed"].asUInt()+result["candidate_executed"].asBool();
+    }
     if (disposition != "ordinary-qualified")
       continue;
     ++qualified;
     const auto record = object({{"job",job["name"]},{"checkpoint_sha256",job["receipt_sha256"]},{"result",result}});
-    const auto &profile = result["candidate"]["profile"];
     if (profile["id"] == "mpfr-rounded") {
       expression_groups[profile["expression_sha256"].asString()].push_back(record);
       continue;
@@ -628,6 +649,15 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
       {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
       {"terminal_jobs",terminal},{"dispositions",dispositions},{"model_calls",0},{"per_symbol_manual_decisions",0}});
   summary["selected"]=selected;
+  if (batch["freeze"].isMember("native_scope")) {
+    for (const auto &selected_row : selected) {
+      const auto &record=selected_row["result"]["candidate"]["profile"];
+      auto &family=native_funnel[record["method"].asString()];
+      family["admitted"]=family["admitted"].asUInt()+1;
+    }
+    summary["native_funnel"]=native_funnel;
+    summary["native_scope"]=batch["freeze"]["native_scope"];
+  }
   if (batch["freeze"].isMember("numeric_scope"))
     summary["numeric_scope"] = batch["freeze"]["numeric_scope"];
   if (!externally_verified.isNull())

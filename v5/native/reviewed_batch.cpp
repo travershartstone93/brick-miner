@@ -2469,40 +2469,45 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
     claim(field,"unknown","No separately established claim in the bounded profile.",array());
   const bool unicode=candidate["profile"]["id"] == "unicode-binary";
   const bool mpfr=candidate["profile"]["id"] == "mpfr-rounded";
+  const bool native=candidate["profile"]["id"] == "native-abi-batch";
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
-  const auto category=numeric ? "mathematics_science" : unicode ? "algorithms" : "files_storage";
+  const auto method=candidate["profile"]["method"].asString();
+  const auto category=numeric || method=="math" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
-  const auto &native=candidate["declaration"]["profile"];
+  const auto &native_description=candidate["declaration"]["profile"];
   const auto numeric_input = [&] {
     if (mpfr) {
       Strings roles;
-      for (const auto &role : native["operand_roles"])
+      for (const auto &role : native_description["operand_roles"])
         roles.push_back(role["manual_name"].asString()+" ("+role["domain"].asString()+")");
       return "JSON object at most 512 bytes with ordered finite dyadic operands, precision 2 through 32 and one of five "
           "reviewed rounding modes. Ordered roles are "+join(roles,", ")+". The callable requires a wide thread-local "
           "exponent environment and rejects inputs outside its expression domain.";
     }
     return "JSON array of canonical decimal strings, at most 128 bytes. Ordered input roles are " +
-        join(strings(native["input_roles"]),", ") + ". Input domains are " + join(strings(native["input_domains"]),", ") +
-        ". The callable guard is " + native["eligibility_guard"].asString() + ".";
+        join(strings(native_description["input_roles"]),", ") + ". Input domains are " + join(strings(native_description["input_domains"]),", ") +
+        ". The callable guard is " + native_description["eligibility_guard"].asString() + ".";
   };
   const auto numeric_output = [&] {
     if (mpfr)
       return std::string("Returns one exact normalized dyadic encoding of the rounded result and the signed inexact direction. ")+
-          native["normalized_supplier_claim"].asString();
-    const auto rounding = native["rounding"].asString();
+          native_description["normalized_supplier_claim"].asString();
+    const auto rounding = native_description["rounding"].asString();
     return "Ordered JSON array of canonical decimal strings. The result roles are " +
-        join(strings(native["result_roles"]),", ") + "." +
+        join(strings(native_description["result_roles"]),", ") + "." +
         (rounding.empty() ? std::string{} : " The rounding rule is " + rounding + ".");
   };
-  claim("preconditions","declared",numeric ? numeric_input() :
+  claim("preconditions","declared",native ? "A bounded JSON array of invocation arguments. "+candidate["profile"]["scope"].asString() :
+        numeric ? numeric_input() :
         unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",numeric ? numeric_output() :
+  claim("refinements","observed",native ? "Each ordered result matched its independent signed reference under the declared comparator." :
+        numeric ? numeric_output() :
         unicode ? "Returns the independent Unicode 17.0 binary property value as JSON boolean." :
         "Returns the independently calculated unsigned 32-bit checksum as JSON integer.",array({"standalone.json","integration.json"}));
-  claim("effects","observed","Out-of-scope inputs preserved the existing output in observed refusal controls.",array({"integration.json"}));
+  claim("effects","observed",native ? "The frozen cases preserved the source input and produced a separate ordered output." :
+        "Out-of-scope inputs preserved the existing output in observed refusal controls.",array({"integration.json"}));
   claim("ownership","declared","Each invocation owns transient input storage and publishes a separate output.",array({"scope.json"}));
   if (mpfr)
     claim("state_protocol","declared","The adapter uses distinct initialized result and operand cells, requires thread-local state "
@@ -2512,15 +2517,15 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
       {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
       {"description",candidate["description"]},{"primary_family",category},
-      {"facets",object({{"technical_hierarchy",array({category,mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
-          {"application",array({mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
-          {"construction_role",array({"transform"})},{"abstraction",array({mpfr ? "bounded dyadic operands" : numeric ? "bounded integer operands" : unicode ? "Unicode scalar" : "byte file"})},
+      {"facets",object({{"technical_hierarchy",array({category,native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
+          {"application",array({native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
+          {"construction_role",array({"transform"})},{"abstraction",array({native ? "bounded native invocation batch" : mpfr ? "bounded dyadic operands" : numeric ? "bounded integer operands" : unicode ? "Unicode scalar" : "byte file"})},
           {"implementation_form",array({"generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
           {"license",source["licenses"]},{"qualification",array({level})}})},
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
-          {"semantic_input",mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
-          {"semantic_output",mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
+          {"semantic_input",native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
+          {"semantic_output",native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
       {"claims",claims},{"source",object({{"id",source["package"]},{"revision",source["version"]},
           {"archive_sha256",source["archive"]["sha256"]},{"implementation_sha256",identity["header_sha256"]},
           {"header",file},{"source_registry_sha256",digest(proof / "sources.json")}})},
@@ -2576,6 +2581,21 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   batch.bulk_import=object({{"schema","unllm.bulk-qualification-catalog/1"},{"batch",queue["proposal_sha256"]},
       {"parent",object({{"path",parent.string()},{"sha256",parent_pin}})},{"queue",work.string()},
       {"terminal_sqlite_sha256",digest(work / "queue.sqlite")},{"members",array()},{"production_activation",false}});
+  const bool native_run=queue["freeze"].isMember("native_scope");
+  J donor_license;
+  if (native_run) {
+    const auto preflight=work.parent_path()/"preflight.json";
+    const auto &scope=queue["freeze"]["native_scope"];
+    check(queue["freeze"]["preflight_sha256"]==digest(preflight),"Native stage crossed its frozen crosswalk");
+    const auto walk=load(preflight)["passive_crosswalk"];
+    check(scope["crosswalk_sha256"]==sha(dump(walk)),"Native stage crosswalk relation differs");
+    const auto path="evidence/bulk-qualification/"+batch.selection_pin+"/native-crosswalk.json";
+    batch.overlay[path]=dump(walk);
+    batch.bulk_import["native_crosswalk"]=object({{"path",path},{"sha256",scope["crosswalk_sha256"]}});
+    const auto reference=load(pinned_projection_input(scope["reference_manifest"],16*1024*1024));
+    donor_license=reference["inputs"]["donor_license"];
+    check(donor_license["sha256"]==sha(donor_license["text"].asString()),"Native test donor license changed");
+  }
   const auto scratch=fresh_run("v5-bulk-export");
   auto tasks=array(), provenance=object();
   Files headers;
@@ -2623,14 +2643,18 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       notices.insert(decl["manual"]["member"].asString());
     if (pkg == "mpfr")
       notices.insert(candidate["manual_member"].asString());
+    if (native_run)
+      notices.insert(candidate["manual"]["member"].asString());
     for (const auto &row : source["notice_members"])
       notices.insert(row.asString());
     const auto rights=packaged_evidence_members(source["archive"]["path"].asString(),notices);
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
-    if (pkg == "libunistring" || pkg == "gmp" || pkg == "mpfr")
+    if (pkg == "libunistring" || pkg == "gmp" || pkg == "mpfr" || native_run)
       for (const auto &license : strings(source["licenses"]))
         save(proof / "licenses" / license,bytes(Path("/usr/share/licenses/spdx") / (license+".txt")));
+    if (native_run)
+      save(proof / "licenses/go-BSD-3-Clause",donor_license["text"].asString());
     save(proof / "original" / header,headers.at(id));
     for (const auto *name : {"standalone.json","integration.json","goal.json"})
       save(proof / name,bytes(member / name));
@@ -2639,6 +2663,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
         {"profiles",object({{"adapter",queue["freeze"]["adapter"]},{"probe",queue["freeze"]["probe"]}})}});
     if (pkg == "mpfr")
       environment["rounded_scope"] = queue["freeze"]["numeric_scope"];
+    if (native_run)
+      environment["native_scope"] = queue["freeze"]["native_scope"];
     write(proof / "environment.json",environment);
     write(proof / "scope.json",object({{"candidate",candidate},{"authority",queue["release_sha256"]},{"batch",queue["proposal_sha256"]}}));
     write(proof / "tested-programs.json",object({{"verdict","passed"},{"programs_sha256",object({{"direct",direct["program_sha256"]},
@@ -2720,6 +2746,13 @@ J verify_bulk_catalog(const Path &package,const J &manifest) {
     for (const auto &file : prior["files"].getMemberNames())
       if (file.starts_with("evidence/") && file != qualified_registry && file != selection_member && file != approval_member)
         check(manifest["files"][file] == prior["files"][file],"Bulk successor changed inherited evidence: " + file);
+  }
+  if (review.isMember("native_crosswalk")) {
+    const auto &walk=review["native_crosswalk"];
+    const auto file=walk["path"].asString();
+    check(manifest["files"][file]==walk["sha256"] &&
+          walk["sha256"]==source["freeze"]["native_scope"]["crosswalk_sha256"] &&
+          walk["sha256"]==digest(project_file(package,file)),"Native cumulative crosswalk differs");
   }
   auto exact=load(parent / qualified_records);
   auto ids=array();
