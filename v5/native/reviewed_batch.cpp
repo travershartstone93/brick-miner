@@ -2,6 +2,7 @@
 #include "bundle.hpp"
 #include "category_discovery.hpp"
 #include "family_batch.hpp"
+#include "family_semantics.hpp"
 #include "database.hpp"
 #include "migration_reports.hpp"
 #include "numeric_demand.hpp"
@@ -26,6 +27,7 @@ Path registry_file() { return v5_root() / "reviewed-local-batches.json"; }
 struct Batch {
   J baseline, trial, selection, approval, identities, connectors;
   J exact_document;
+  J semantic_review;
   std::string selection_pin, registry_pin;
   Files overlay;
 };
@@ -283,8 +285,11 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
   constexpr auto trial_pin = "fe86649021348a639545c5963377d1ce830e0d53bffc90bb2d567d15ac21f66d";
   constexpr auto receipt_pin = "cd29a25b5bedd7c4cd8b6b20c3610f707c2db7bf433092a7ad3922e6e5950def";
   constexpr auto authority_pin = "daccb3fecb0e7f2366abc5db08ce0834f6ed52b836c8c085544cb3f2190bd209";
+  constexpr auto semantic_pin = "500b74f277769eb73882e72025110103a28686a92bd74ee1b01794cd0cf990d9";
   const auto published = volume / "unllm/experiments/v5-first-family-batch-TyJVs2G6/public/miner-qualified-return-direction.txt";
-  check(direction == published && pin == authority_pin && digest(direction) == pin,
+  const auto semantic_direction = volume / "unllm/experiments/v5-semantic-selection-o2fzr5ok/public/miner-assignment.txt";
+  const bool semantic = direction == semantic_direction && pin == semantic_pin;
+  check(((direction == published && pin == authority_pin) || semantic) && digest(direction) == pin,
         "Reviewed family return authority differs");
   const auto proof = verify(trial,trial_pin);
   verify(parent,parent_pin);
@@ -315,6 +320,13 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
   const auto trial_raw = load(trial / definitions);
   const auto trial_contracts = load(trial / "contracts.json");
   const auto source_ports = load(trial / "semantic-ports.json");
+  auto compatibility_contracts = load(parent / "contracts.json");
+  auto compatibility_ports = load(parent / "semantic-ports.json");
+  auto vocabulary = load(parent / "semantic-vocabulary.json");
+  if (semantic) {
+    batch.semantic_review = object({{"schema",family_semantics_version}});
+    batch.approval["scope"] = "Exact and semantic selection of evidence-reviewed sequence positions. Restricted transforms need input refinement discharge.";
+  }
   auto cards = load(parent / "bundle/catalog.json"), components = load(parent / "bundle/components.json"), ops = old_raw;
   const auto trial_cards = load(trial / "bundle/catalog.json"), trial_components = load(trial / "bundle/components.json");
   const auto scratch_path = runs / "v5-family-exact-evidence-XXXXXX";
@@ -327,6 +339,16 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
     const auto c = by_id(trial_contracts,"capability_id",id);
     const auto result = load(project_file(trial,prefix + "/result.json"));
     const auto &form = result["declaration"]["form"];
+    J facts;
+    if (semantic) {
+      facts = derive_family_semantics(project_file(trial,prefix));
+      for (const auto &name : facts["witness_sha256"].getMemberNames()) {
+        const auto path = prefix + "/" + name;
+        check(batch.trial["files"][path] == facts["witness_sha256"][name],
+              "Witness is outside the scored manifest");
+        batch.overlay[path] = bytes(project_file(trial,path));
+      }
+    }
     if (form == "bytearray-transform") {
       check(c["claims"]["preconditions"]["status"] == "declared" &&
             c["claims"]["preconditions"]["detail"] == "Uses ASCII bytes within each record.",
@@ -334,6 +356,9 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
       batch.approval["pending"][id] = object({{"status","unsupported_exact_input_domain"},
           {"binding",key},{"contract_sha256",member["contract_sha256"]},
           {"detail","Adapter requires ASCII byte records. The exact-row consumer checks structural ports and observed properties without discharging an ASCII input refinement."}});
+      if (semantic)
+        batch.semantic_review[id] = object({{"disposition","pending_input_refinement"},
+            {"key",key},{"producer_contract_sha256",member["contract_sha256"]},{"facts",facts}});
       continue;
     }
     check(form == "two-iterator-position" && key["from"] == "strings" && key["to"] == "integers" &&
@@ -374,6 +399,19 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
     batch.selection["members"][id] = identity["contract_sha256"];
     batch.approval["members"][id] = object({{"binding",identity},{"qualification_manifest_sha256",entry["manifest_sha256"]},
         {"producer_contract_sha256",member["contract_sha256"]},{"semantic_route","exact-effect only; general role and unit selection pending"}});
+    if (semantic) {
+      const auto normalized = parse(batch.overlay.at(entry["contract"].asString()));
+      extend_family_vocabulary(vocabulary,facts);
+      append_row(compatibility_contracts,normalized,"provider_id");
+      for (const auto &port : family_semantic_ports(normalized,raw,facts))
+        compatibility_ports.append(port);
+      check(batch.overlay.at(entry["contract"].asString()) == dump(normalized) &&
+            identity["contract_sha256"] == sha(dump(normalized)),
+            "Exact and semantic views would disagree on canonical contract");
+      batch.semantic_review[id] = object({{"disposition","selectable"},{"binding",raw},
+          {"contract_sha256",identity["contract_sha256"]},{"producer_contract_sha256",member["contract_sha256"]},{"facts",facts}});
+      batch.approval["members"][id]["semantic_route"] = "reviewed semantic ports and exact effect";
+    }
     append_row(ops["providers"],raw,"id");
     check(ops["outcomes"][id].isNull(),"Returned effect would revise an inherited outcome");
     ops["outcomes"][id] = trial_raw["outcomes"][id];
@@ -387,6 +425,13 @@ Batch prepare_family_return(const Path &parent, const Path &trial, const Path &d
         "Reviewed family return did not account for the complete scored membership");
   auto reviews = load(parent / "bundle/reviews.json");
   reviews["catalog"] = cards;
+  if (semantic) {
+    batch.overlay["contracts.json"] = dump(compatibility_contracts);
+    batch.overlay["semantic-ports.json"] = dump(compatibility_ports);
+    batch.overlay["semantic-vocabulary.json"] = dump(vocabulary);
+    batch.overlay[reviewed_family_semantics] = dump(batch.semantic_review);
+    batch.approval["semantic_evidence_sha256"] = sha(batch.overlay.at(reviewed_family_semantics));
+  }
   const auto registry_file = "evidence/reviewed-local-family-registry.json";
   auto review_registry = object({{"schema","unllm.reviewed-local-batches/1"},
       {"batches",object({{"first-scored-family-return",batch.approval}})}});
@@ -418,6 +463,9 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
         {"approval_registry_sha256", batch.registry_pin}, {"selection_sha256", batch.selection_pin},
         {"parent_sha256", batch.approval["parent_sha256"]}, {"qualification_sha256", batch.approval["qualification_sha256"]}});
   }
+  if (!batch.semantic_review.isNull())
+    views["family_semantic_observations"] = object({{"version",family_semantics_version},
+        {"evidence",reviewed_family_semantics},{"ports","semantic-ports.json"}});
   return manifest;
 }
 
@@ -457,16 +505,17 @@ J excluded(const Path &package, Database &db) {
 
 J memberships(const Path &parent, const Path &package, const Batch &batch) {
   Database before(parent / "contracts.sqlite", true), after(package / "contracts.sqlite", true);
-  const auto exact_only = !batch.exact_document.isNull();
+  const auto has_exact = !batch.exact_document.isNull();
+  const auto has_semantics = !batch.semantic_review.isNull();
   Rows expected, expected_exact;
   for (const auto &row : batch.identities) {
     const auto &key = row["key"];
-    if (exact_only)
+    if (has_exact)
       expected_exact.push_back({row["logical_id"].asString(),key["component_id"].asString(),key["binding_id"].asString(),
           key["from"].asString(),key["to"].asString(),row["binding_sha256"].asString(),row["effect"].asString(),
           row["call"].asString(),row["header"].asString(),row["header_sha256"].asString(),
           row["contract_sha256"].asString(),row["qualification"].asString()});
-    else
+    if (!has_exact || has_semantics)
       expected.push_back({row["effect"].asString(),key["component_id"].asString(),row["contract_sha256"].asString()});
   }
   std::sort(expected.begin(), expected.end());
@@ -481,7 +530,8 @@ J memberships(const Path &parent, const Path &package, const Batch &batch) {
       "FROM category_membership m JOIN binding_category b USING(view,logical_id)");
   J changes = array();
   for (const auto &row : additions) {
-    check(row[1] == (exact_only ? "opt-in" : "compatibility") && batch.selection["members"][row[2]] == row[5],
+    check(((has_exact && row[1] == "opt-in") || ((!has_exact || has_semantics) && row[1] == "compatibility")) &&
+          batch.selection["members"][row[2]] == row[5],
           "Membership exposes an unselected binding");
     changes.append(object({{"category", row[0]}, {"view", row[1]}, {"binding", row[2]},
         {"logical_id", row[3]}, {"binding_sha256", row[4]}, {"contract_sha256", row[5]}}));
@@ -545,6 +595,9 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
   verify_exact_binding_table(package / "contracts.sqlite", exact);
   Database db(package / "contracts.sqlite", true);
   verify_semantic_index(db, load(package / "semantic-ports.json"));
+  if (!batch.semantic_review.isNull())
+    check_semantic_ports(package,load(package / "semantic-ports.json"),load(package / "contracts.json"),
+                         load(package / definitions)["providers"]);
   verify_qualified_categories(package, load(parent / qualified_parent), entries,
                               category, category_discovery_interface());
   auto membership_proof = memberships(parent, package, batch);
@@ -563,6 +616,11 @@ J readback(const Path &parent, const Path &package, const std::string &pin, Batc
     receipt["authority_sha256"] = batch.approval["authority_sha256"];
     receipt["pending"] = batch.approval["pending"];
     receipt["admission_scope"] = batch.approval["scope"];
+  }
+  if (!batch.semantic_review.isNull()) {
+    receipt["semantic_evidence_sha256"] = batch.approval["semantic_evidence_sha256"];
+    receipt["semantic_vocabulary_sha256"] = files["semantic-vocabulary.json"];
+    receipt["semantic_ports_sha256"] = files["semantic-ports.json"];
   }
   return receipt;
 }

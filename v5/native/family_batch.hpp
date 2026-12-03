@@ -25,5 +25,6 @@ J family_member_bytes(const J &family, const Path &out = {});
 void check_scoped_declaration(const J &source, const J &material, const J &candidate, bool controls);
 J family_profile(const J &declaration);
 void verify_family_observation(const J &receipt, const J &profile);
+void verify_family_adapter(const J &result, const std::string &implementation);
 J family_reference_controls();
 } // namespace v5

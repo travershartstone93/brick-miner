@@ -684,4 +684,11 @@ void verify_family_observation(const J &receipt, const J &p) {
         p["reference"] != "ascending-prefix" && p["reference"] != "identity",
         "Stage meaning differs from the independent generic reference");
 }
+
+void verify_family_adapter(const J &result, const std::string &implementation) {
+  auto declaration = result["declaration"];
+  declaration["profile"] = result["profile"];
+  check(adapter(declaration) == implementation,
+        "Adapter and its declared input scope differ from the frozen call shape");
+}
 } // namespace v5

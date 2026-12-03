@@ -30,14 +30,19 @@ CategoryProjection categories(const Path &package, const J &records) {
   const auto bundle = package / "bundle";
   const auto raw_bindings = load(bundle / "providers/contracts.json")["providers"];
   std::map<std::string, std::string> primary_by_capability;
-  std::set<std::string> logical_ids;
+  std::map<std::string,Strings> exact_identities;
+  std::set<std::pair<std::string,std::string>> view_identities;
   std::set<Strings> declared_facets;
   Rows rows;
   const auto add = [&](const std::string &view, const J &binding, const J &contract) {
     const auto &key = binding["key"], &iface = contract["interface"];
     const auto id = binding["logical_id"].asString(), capability = contract["capability_id"].asString(),
                family = contract["primary_family"].asString();
-    check(!capability.empty() && families.isMember(family) && !id.empty() && logical_ids.insert(id).second &&
+    const Strings material{binding["binding_sha256"].asString(),binding["contract_sha256"].asString(),
+                           binding["header_sha256"].asString(),capability,family};
+    const auto [exact,unique_row] = exact_identities.emplace(id,material);
+    check(!capability.empty() && families.isMember(family) && !id.empty() &&
+              view_identities.emplace(view,id).second && exact->second == material &&
               key["component_id"] == contract["provider_id"] && key["from"] == iface["structural_input"] &&
               key["to"] == iface["structural_output"] && binding["call"] == iface["callable"] &&
               binding["qualification"] == "ordinary-emission-tested",
@@ -47,7 +52,8 @@ CategoryProjection categories(const Path &package, const J &records) {
     if (inserted)
       families[family]["staged_capabilities"].append(capability);
     auto &count = families[family]["qualified_row_bindings"];
-    count = count.asUInt() + 1;
+    if (unique_row)
+      count = count.asUInt() + 1;
     rows.push_back({view, id, key["component_id"].asString(), key["binding_id"].asString(),
                     key["from"].asString(), key["to"].asString(), binding["binding_sha256"].asString(),
                     binding["contract_sha256"].asString(), capability, family});

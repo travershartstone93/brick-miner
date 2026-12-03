@@ -1,4 +1,5 @@
 #include "database.hpp"
+#include "family_semantics.hpp"
 #include "migration_reports.hpp"
 #include "numeric_demand.hpp"
 #include "pilot.hpp"
@@ -411,7 +412,10 @@ void check_semantic_ports(const Path &package, const J &ports,
     }
     check(p["evidence"].isArray() && (!supported || !p["evidence"].empty()),
           "missing semantic port evidence");
-    if (supported && c["capability_id"] == "line_xxh32")
+    const auto family_witness = std::string(reviewed_family_semantics) + "#" + row["id"].asString();
+    if (supported && std::count(p["evidence"].begin(),p["evidence"].end(),J(family_witness)) == 1)
+      verify_family_semantic_port(package,p,c,row);
+    else if (supported && c["capability_id"] == "line_xxh32")
       check_xxhash_witness(package, p, c, row);
     else if (supported && vocabulary.isMember("measurement_oracles"))
       check_witnesses(package, p, c, row, vocabulary);
