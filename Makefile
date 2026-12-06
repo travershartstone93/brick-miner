@@ -15,6 +15,15 @@ $(BUILD_DIR)/brick-scan: src/project_scan.cpp
 HOST_FLAGS := $(shell pkg-config --cflags Qt6Core jsoncpp)
 HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
 RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+ORIGINAL_TYPES = v5/relational/original/types.cpp
+ORIGINAL_PRODUCER = v5/relational/original/main.cpp v5/relational/original/inputs.cpp v5/relational/original/grid.cpp $(ORIGINAL_TYPES) v5/relational/source.cpp
+$(BUILD_DIR)/v5-relational-original: $(ORIGINAL_PRODUCER) v5/relational/original/types.hpp v5/relational/original/inputs.hpp v5/relational/original/profile.hpp v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-duckdb-original-worker: v5/relational/original/worker.cpp $(ORIGINAL_TYPES) v5/relational/original/types.hpp
+	mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host -isystem "$(DUCKDB_ORIGINAL_SDK)/usr/include" $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(shell pkg-config --libs jsoncpp) -L"$(DUCKDB_ORIGINAL_SDK)/usr/lib" -lduckdb -o "$@"
+
 $(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
