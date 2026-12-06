@@ -35,6 +35,15 @@ $(BUILD_DIR)/project-miner: $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST
 	$(CXX) $^ $(HOST_LIBS) -o "$@"
 
 PROGRAM_EVIDENCE = v5/program/main.cpp v5/program/archive.cpp v5/program/import.cpp v5/program/literal.cpp v5/program/table.cpp v5/program/media.cpp v5/program/registry.cpp
+$(BUILD_DIR)/v5-numeric-program-parts: v5/numeric/registry.cpp v5/numeric/literal.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-source-doctest-census: v5/numeric/doctest_registry.cpp v5/numeric/py_literals.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags python3-embed) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive $(shell pkg-config --libs python3-embed) -o "$@"
+
+$(BUILD_DIR)/v5-pure-program-runtime: v5/numeric/python_capsule.cpp v5/program/archive.cpp v5/program/followthrough_source.cpp v5/program/followthrough.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
 $(BUILD_DIR)/v5-program-source-evidence: $(PROGRAM_EVIDENCE) v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
