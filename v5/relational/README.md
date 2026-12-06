@@ -1,0 +1,44 @@
+# Signed relational source evidence
+
+The C++ importer reads a ranked program registry and its factory census. It
+checks the distribution signature, build-recipe digest, source-archive
+checksum, and each factory's signed metadata, declaration and implementation
+member. It never loads or calls the target library. The source release also
+pins the SQLLogicTest result-format implementation.
+
+```bash
+make BUILD_DIR="$run/build" "$run/build/v5-relational-source-evidence" check-language
+"$run/build/v5-relational-source-evidence" "$plan" "$plan_sha256" "$run/source-evidence"
+"$run/build/v5-relational-source-evidence" --preflight "$run/source-evidence/source.json" "$manifest_sha256"
+```
+
+The plan names the ranked package, census, suite prefixes, frozen partition
+and one of the development, held-out or full phases. Output directories must
+be new. The public handoff pins all replay inputs and records first results.
+
+The SQLLogicTest projection accepts fixed scalar calls with typed literal
+arguments. A multirow inline `VALUES` query must give an explicit integer
+order or project enough distinct integer anchors to recover a one-to-one
+join to its retained result rows. The importer keeps aliases under their
+signed factory class. It reads factory constructor signatures, simple
+literal type loops and consistent template substitutions. A likely widening
+selection or required binding callback stays pending native bind resolution.
+An official example without a result appears only as an input witness.
+
+Each discriminating profile exports a file of neutral argument rows, the
+paired signed expected rows, a ledger of original result cells, and an
+arity refusal control. Where a signed error has a concrete typed source
+join, the importer also retains the arguments and upstream diagnostic.
+The native runner must verify that the error maps to refusal and preserves
+the destination. Cases carry source roles and descriptions where the
+registration supplies them. A finite witness set supports the stated
+profile and provides inputs for later verification.
+
+The suite deliberately withholds ambiguous display values, approximate
+floating-point outputs, unsupported structured output encodings, generated
+queries, relational state, and unresolved type or registration shapes.
+Aggregate factories remain inventoried under their signed declarations.
+Preflight checks file pins, row alignment, identity, discrimination, and
+ledger agreement. The manifest leaves native materialization open. The
+separate native runner must establish binding, transitive effects,
+admission, and ordinary execution before qualification.

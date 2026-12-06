@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Program source followthrough plan",
+  "type": "object",
+  "required": ["schema", "authorization", "registry_scope", "arch_keyring", "limits", "family_quota", "openformula", "json_file_driver"],
+  "properties": {
+    "schema": {"const": "unllm.program-source-followthrough-plan/1"},
+    "authorization": {"$ref": "#/$defs/pin"},
+    "registry_scope": {"$ref": "#/$defs/pin"},
+    "arch_keyring": {"$ref": "#/$defs/pin"},
+    "json_file_driver": {"$ref": "#/$defs/pin"},
+    "limits": {
+      "type": "object",
+      "required": ["download_mib", "scratch_mib"],
+      "properties": {
+        "download_mib": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "scratch_mib": {"type": "integer", "minimum": 128, "maximum": 8192}
+      }
+    },
+    "family_quota": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 4},
+      "description": "Total quota must be from 1 to 12 across the named release-screen families."
+    },
+    "standard_program": {
+      "type": "object",
+      "required": ["schema", "transport", "suite"],
+      "properties": {
+        "schema": {"const": "unllm.standard-program-reference-policy/1"},
+        "transport": {"$ref": "#/$defs/pin"},
+        "suite": {
+          "type": "object",
+          "required": ["upstream", "revision", "archive_sha256", "member_set_sha256"],
+          "properties": {
+            "upstream": {"type": "string", "pattern": "^https://"},
+            "revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+            "archive_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "member_set_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
+        }
+      }
+    },
+    "openformula": {
+      "type": "object",
+      "required": ["standard", "overlap", "oracle"],
+      "properties": {
+        "standard": {"$ref": "#/$defs/pin"},
+        "overlap": {"$ref": "#/$defs/pin"},
+        "oracle": {
+          "type": "object",
+          "required": ["tool", "runtime"],
+          "properties": {
+            "tool": {"$ref": "#/$defs/pin"},
+            "runtime": {"$ref": "#/$defs/pin"}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pin": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^/"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    }
+  }
+}

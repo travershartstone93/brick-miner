@@ -14,6 +14,50 @@ $(BUILD_DIR)/brick-scan: src/project_scan.cpp
 
 HOST_FLAGS := $(shell pkg-config --cflags Qt6Core jsoncpp)
 HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
+$(BUILD_DIR)/v5-jq-program-parts: v5/reference/jq_program_parts.cpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra $(HOST_FLAGS) -Isrc/host $^ -o "$@" $(HOST_LIBS) $(shell pkg-config --cflags --libs libarchive yaml-cpp)
+
+PROGRAM_CAMPAIGN_TOOLS = v5-miner v5-program-source-followthrough v5-jq-program-parts v5-relational-program-census v5-build-relational-parts v5-relational-source-evidence v5-pg-program-census v5-build-pg-native-parts v5-pg-source-witnesses
+.PHONY: v5-program-miner
+v5-program-miner: $(addprefix $(BUILD_DIR)/,$(PROGRAM_CAMPAIGN_TOOLS))
+
+$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
+
+$(BUILD_DIR)/v5-relational-program-census: v5/relational/catalog.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-build-relational-parts: v5/relational/build_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-program-census: v5/relational/pg_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-build-pg-native-parts: v5/relational/pg_build.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-document-check: v5/relational/pg_document_check.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-source-witnesses: v5/relational/pg_witness.cpp v5/relational/pg_literals.hpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
+RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+ORIGINAL_TYPES = v5/relational/original/types.cpp
+ORIGINAL_PRODUCER = v5/relational/original/main.cpp v5/relational/original/portable.cpp v5/relational/original/inputs.cpp v5/relational/original/grid.cpp $(ORIGINAL_TYPES) v5/relational/source.cpp
+$(BUILD_DIR)/v5-relational-original: $(ORIGINAL_PRODUCER) v5/relational/original/types.hpp v5/relational/original/portable.hpp v5/relational/original/inputs.hpp v5/relational/original/profile.hpp v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --cflags --libs sqlite3) -ldl -larchive -o "$@"
+
+$(BUILD_DIR)/v5-duckdb-original-worker: v5/relational/original/worker.cpp $(ORIGINAL_TYPES) v5/relational/original/types.hpp
+	mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host -isystem "$(DUCKDB_ORIGINAL_SDK)/usr/include" $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(shell pkg-config --libs jsoncpp) -L"$(DUCKDB_ORIGINAL_SDK)/usr/lib" -lduckdb -o "$@"
+
+$(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
 $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -23,6 +67,19 @@ $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 HOST_OBJECTS = common link probes project bundle publication
 $(BUILD_DIR)/project-miner: $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS) cli))
 	$(CXX) $^ $(HOST_LIBS) -o "$@"
+
+PROGRAM_EVIDENCE = v5/program/main.cpp v5/program/archive.cpp v5/program/import.cpp v5/program/literal.cpp v5/program/table.cpp v5/program/media.cpp v5/program/registry.cpp
+$(BUILD_DIR)/v5-program-source-evidence: $(PROGRAM_EVIDENCE) v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+FORMULA_INTAKE = v5/program/formula_main.cpp v5/program/formula_standard.cpp v5/program/formula_intake.cpp v5/program/archive.cpp
+STANDARD_PROGRAM = v5/program/standard_program.cpp v5/program/standard_lisp.cpp v5/program/standard_oracle.cpp
+FOLLOWTHROUGH = v5/program/followthrough_main.cpp v5/program/followthrough_source.cpp v5/program/registry.cpp $(STANDARD_PROGRAM) $(filter-out v5/program/formula_main.cpp,$(FORMULA_INTAKE))
+$(BUILD_DIR)/v5-program-source-followthrough: $(FOLLOWTHROUGH) v5/program/followthrough.hpp v5/program/formula.hpp v5/program/evidence.hpp v5/program/standard_program.hpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/v5-jq-program-parts
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags libxml-2.0) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --libs libxml-2.0) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-openformula-intake: $(FORMULA_INTAKE) v5/program/formula.hpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags libxml-2.0) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --libs libxml-2.0) -larchive -o "$@"
 
 $(BUILD_DIR)/project-regression: tests/project/regression.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/project-miner $(BUILD_DIR)/brick-scan
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
@@ -39,12 +96,14 @@ $(BUILD_DIR)/package-pilot: project-input/package.cpp $(addprefix $(BUILD_DIR)/h
 
 V5_OBJECTS = acquisition integration pilot_api projections retained_import qualified_bindings category_coverage category_discovery database worker queue latch fifo measures xxhash sequences prefix file_qualification binding_identity archive_names decoded_text backfill digest_nomination declaration_rank upstream_documentation gap_admission gap_batch adapter_assessment measurement_discovery exploratory registered_source_pass utc_family family_batch family_preflight sqlite_family_dispatch family_profile family_semantics family_stage reviewed_batch cli
 V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
+V5_OBJECTS += program_campaign
 V5_OBJECTS += sqlite_projection sqlite_projection_emission
 V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regular_release frame_ordinary png_qualification
 V5_OBJECTS += bulk_qualification bulk_gmp bulk_mpfr bulk_eligibility bulk_native
 V5_OBJECTS += bulk_stdlib
 V5_OBJECTS += bulk_gsl
 V5_OBJECTS += corpus_mining boxed_qualification json_program
+V5_OBJECTS += standard_program_reference native_file_program
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"

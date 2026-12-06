@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bounded standard-program reference supply",
+  "type": "object",
+  "required": ["schema", "transport", "provider", "suite", "oracle", "declarations", "counts"],
+  "properties": {
+    "schema": {"const": "unllm.standard-program-reference/1"},
+    "transport": {"const": "unllm_standard_file_1"},
+    "illustrative": {"type": "boolean"},
+    "provider": {"type": "object"},
+    "suite": {"type": "object"},
+    "oracle": {"type": "object"},
+    "declarations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "disposition", "registration"],
+        "properties": {
+          "name": {"type": "string"},
+          "operation_group": {"type": "string"},
+          "disposition": {"type": "string"},
+          "registration": {
+            "type": "object",
+            "required": ["member", "line", "sha256", "symbol"]
+          },
+          "domain": {"type": "object"},
+          "effects": {"type": "array", "items": {"type": "string"}},
+          "meaning": {"type": "object"},
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "arguments", "values", "source", "origin"],
+              "properties": {
+                "id": {"type": "string"},
+                "arguments": {"type": "array"},
+                "values": {"type": "array"},
+                "origin": {"enum": ["ansi_literal_checked_in_sbcl", "ansi_projection_checked_in_sbcl", "sbcl_variation"]},
+                "source": {"type": "object", "required": ["member", "line", "sha256", "test"]}
+              }
+            }
+          }
+        },
+        "if": {"properties": {"disposition": {"const": "prepared_independent_reference"}}},
+        "then": {"required": ["operation_group", "domain", "effects", "meaning", "cases"]}
+      }
+    },
+    "counts": {"type": "object", "required": ["target_attempts", "oracle_attempts", "prepared_distinct_groups"]}
+  }
+}

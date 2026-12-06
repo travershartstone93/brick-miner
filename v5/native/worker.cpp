@@ -3,6 +3,7 @@
 #include "frame_qualification.hpp"
 #include "png_qualification.hpp"
 #include "bulk_qualification.hpp"
+#include "native_file_program.hpp"
 #include "family_batch.hpp"
 #include "sqlite_projection.hpp"
 #include "exploratory.hpp"
@@ -463,6 +464,14 @@ Result launch(const Job &job, const Path &work, const Path &out,
         ro(file);
     else if (batch["dispatch_schema"] == bulk_dispatch) {
       ro(work.parent_path() / "preflight.json");
+      const auto &reserved=batch["candidates"][job.name];
+      if (reserved["profile"]["id"]==native_file_profile) {
+        const auto stage=native_file_header_stage(batch["freeze"]["runtime"]["native-file-header-stage"]);
+        ro(stage);
+        append(cmd,{"--ro-bind",stage,integrated()/"stage-headers.sh"});
+        for (const auto &[name,path] : native_file_artifacts(reserved))
+          ro(path);
+      }
       if (batch["freeze"]["native_scope"]["native_type"] == "gsl_scalar")
         ro(batch["freeze"]["runtime"]["libgsl.so.28"]["path"].asString());
       if (batch["freeze"]["runtime"].isMember("boxed-gnumeric"))

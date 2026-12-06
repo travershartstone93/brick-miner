@@ -66,7 +66,11 @@ Files register_tasks(Files base, const J &tasks, const Files &headers,
        contracts = parse(base.at("providers/contracts.json")),
        reviews = parse(base.at("reviews.json"));
   for (const auto &task : tasks) {
-    auto key = task["id"].asString(), id = "miner_" + key, header = id + ".hpp";
+    auto key = task["id"].asString(), id = "miner_" + key;
+    const auto header=task.get("header",id+".hpp").asString();
+    check(!header.empty() && header.front()!='.' && Path(header).filename()==header &&
+          header.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==header.npos,
+          "invalid candidate header");
     for (const auto &c : cards)
       check(c["id"] != id, "duplicate candidate brick " + id);
     check(!contracts["outcomes"].isMember(key), "duplicate outcome " + key);
@@ -98,7 +102,8 @@ Files register_tasks(Files base, const J &tasks, const Files &headers,
                 {"header", header},
                 {"call", task.get("call", "brick_miner::" + key)},
                 {"args", args}}));
-    base["headers/" + header] = headers.at(key);
+    const auto [existing,inserted]=base.emplace("headers/"+header,headers.at(key));
+    check(inserted || existing->second==headers.at(key),"conflicting shared header: "+header);
   }
   for (const auto &k : types.getMemberNames()) {
     check(!contracts["types"].isMember(k), "duplicate type " + k);
@@ -128,13 +133,17 @@ Files ablate(Files bundle, const std::string &key) {
   auto contracts = parse(bundle.at("providers/contracts.json"));
   contracts["providers"] = remove(contracts["providers"], "brick");
   bundle["providers/contracts.json"] = dump(contracts);
-  for (const auto *f : {"components.json", "catalog.json"})
-    bundle[f] = dump(remove(parse(bundle.at(f)), "id"));
+  const auto components=parse(bundle.at("components.json"));
+  const auto affected=std::ranges::find_if(components,[&](const auto &row) {return row["id"]==id;});
+  const auto header=affected==components.end() ? id+".hpp" : affected->get("header",id+".hpp").asString();
+  const auto retained=remove(components,"id");
+  bundle["components.json"]=dump(retained);
+  bundle["catalog.json"]=dump(remove(parse(bundle.at("catalog.json")),"id"));
   auto reviews = parse(bundle.at("reviews.json"));
   reviews["catalog"] = parse(bundle.at("catalog.json"));
   bundle["reviews.json"] = dump(reviews);
-  check(bundle.erase("headers/" + id + ".hpp") == 1,
-        "missing ablated implementation");
+  if (std::ranges::none_of(retained,[&](const auto &row) {return row["header"]==header;}))
+    check(bundle.erase("headers/"+header)==1,"missing ablated implementation");
   return bundle;
 }
 J spec_for(const std::string &input, const std::string &output,

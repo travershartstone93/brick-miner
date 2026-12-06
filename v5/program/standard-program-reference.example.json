@@ -1,0 +1,24 @@
+{
+  "schema": "unllm.standard-program-reference/1",
+  "transport": "unllm_standard_file_1",
+  "illustrative": true,
+  "provider": {},
+  "suite": {},
+  "oracle": {},
+  "declarations": [{
+    "name": "ABS",
+    "disposition": "prepared_independent_reference",
+    "operation_group": "common_lisp.abs",
+    "registration": {"member": "src/c/symbols_list.h", "line": 1, "sha256": "", "symbol": "cl_abs"},
+    "meaning": {"standard_name": "COMMON-LISP:ABS", "confidence": "illustrative"},
+    "domain": {"kind": "finite_witnesses", "argument_shapes": [["integer"]], "arity": {"minimum": 1, "maximum": 1}},
+    "effects": ["bounded_value_only"],
+    "cases": [
+      {"id": "illustrative-a", "arguments": [-7], "values": [7], "origin": "ansi_literal_checked_in_sbcl",
+       "source": {"member": "numbers/abs.lsp", "line": 1, "sha256": "", "test": "illustrative-a"}},
+      {"id": "illustrative-b", "arguments": [2], "values": [2], "origin": "ansi_literal_checked_in_sbcl",
+       "source": {"member": "numbers/abs.lsp", "line": 1, "sha256": "", "test": "illustrative-b"}}
+    ]
+  }],
+  "counts": {"prepared_distinct_groups": 0, "oracle_attempts": 0, "target_attempts": 0}
+}

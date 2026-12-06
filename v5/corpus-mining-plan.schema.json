@@ -10,6 +10,8 @@
     "reserved_evidence": { "$ref": "#/$defs/evidence" },
     "compiler": { "$ref": "#/$defs/pin" },
     "source_keyring": { "$ref": "#/$defs/pin" },
+    "native_file_header_stage": { "$ref": "#/$defs/pin" },
+    "standard_novelty_review": { "$ref": "#/$defs/pin" },
     "sources": {
       "type": "array",
       "maxItems": 64,
@@ -17,7 +19,11 @@
         { "$ref": "#/$defs/program" },
         { "$ref": "#/$defs/census" },
         { "$ref": "#/$defs/boxed" },
-        { "$ref": "#/$defs/jsonProgram" }
+        { "$ref": "#/$defs/jsonProgram" },
+        { "$ref": "#/$defs/standardProgram" },
+        { "$ref": "#/$defs/nativeFileProgram" },
+        { "$ref": "#/$defs/nativeRelationalCensus" },
+        { "$ref": "#/$defs/postgresParts" }
       ] }
     },
     "limits": {
@@ -99,6 +105,50 @@
         "repeat": { "$ref": "#/$defs/pin" },
         "signed_jq": { "$ref": "#/$defs/signedArchive" },
         "signed_jaq": { "$ref": "#/$defs/signedArchive" }
+      }
+    },
+    "standardProgram": {
+      "type": "object",
+      "required": ["kind", "package", "reference"],
+      "properties": {
+        "kind": { "const": "standard_program_reference" },
+        "package": { "const": "ecl" },
+        "reference": { "$ref": "#/$defs/pin" },
+        "parts": { "$ref": "#/$defs/pin" },
+        "native_build": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "nativeFileProgram": {
+      "type": "object",
+      "required": ["kind", "package", "verifier", "manifest"],
+      "properties": {
+        "kind": { "const": "native_file_programs" },
+        "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.+-]{0,80}$" },
+        "verifier": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "manifest": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "nativeRelationalCensus": {
+      "type": "object",
+      "required": ["kind", "package", "manifest"],
+      "properties": {
+        "kind": { "const": "native_relational_census" },
+        "package": { "const": "duckdb" },
+        "manifest": { "$ref": "#/$defs/pin" },
+        "materialization": { "$ref": "#/$defs/pin" },
+        "source_reference": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "postgresParts": {
+      "type": "object",
+      "required": ["kind", "package", "manifest", "registry"],
+      "properties": {
+        "kind": { "const": "native_postgres_parts" },
+        "package": { "const": "postgresql" },
+        "manifest": { "$ref": "#/$defs/pin" },
+        "registry": { "$ref": "#/$defs/pin" },
+        "materialization": { "$ref": "#/$defs/pin" },
+        "source_witnesses": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
