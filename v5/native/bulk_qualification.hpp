@@ -31,7 +31,8 @@ inline constexpr auto corpus_program_profile = "program-source-text";
 J corpus_discovery_preflight(const Path &file,const std::string &plan_pin);
 J corpus_preflight_envelope(const Path &file,const std::string &plan_pin);
 std::string corpus_program_header(const J &candidate);
-Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted);
+Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted,
+                             std::size_t max_member=512*1024);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);
