@@ -749,10 +749,166 @@ J program_source_census(const J &input,std::set<std::string> &source_ids) {
       {"scope","Independent passive source and witness intake"},{"counts",census},{"dispositions",counts}})},
       {"records",dispositions}});
 }
-} // namespace
 
-Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted,std::size_t max_member) {
-  check(!wanted.empty() && wanted.size()<=8192 && max_member<=16*1024*1024,
+Files corpus_archive_members_bounded(const Path &path,const std::set<std::string> &wanted,
+                                     std::size_t max_member,std::size_t max_total);
+
+std::map<std::string,J> relational_materialization(const J &input,const J &census_pin,
+    const std::string &package,const J &source,const Path &binary) {
+  std::map<std::string,J> by_name;
+  if (input.isNull()) return by_name;
+  const auto manifest=load(pinned_projection_input(input,manifest_limit));
+  const auto &projects=manifest["projects"];
+  check(manifest["schema"]=="unllm.native-sql-materialization/1" && manifest["census"]==census_pin &&
+        manifest["qualification_credit"]==0 && projects.isArray() && projects.size()==1 &&
+        projects[0]["package"]==package && projects[0]["source"]==source,
+        "Relational materialization crossed its census or signed source");
+  const auto plan=load(pinned_projection_input(manifest["plan"]));
+  const auto &parts=projects[0]["parts"], &library=projects[0]["runtime"];
+  const auto name="lib"+package+".so";
+  const auto file=pinned_projection_input(library,64*1024*1024);
+  const auto sdk=corpus_archive_members_bounded(binary,{"usr/lib/"+name},64*1024*1024,64*1024*1024);
+  check(file.filename()==name && library["sha256"]==sha(sdk.at("usr/lib/"+name)) &&
+        plan["schema"]=="unllm.materialize-native-relational/1" && plan["census"]==census_pin &&
+        parts.isArray() && !parts.empty() && parts.size()<=plan["budget"].asUInt() && parts.size()<=1024,
+        "Relational materialization runtime or build plan differs from its source");
+  const auto symbols=run({"/usr/bin/nm","-D","--defined-only",file},{.seconds=12,.max_output_bytes=16*1024*1024});
+  static const std::regex identifier("[A-Za-z_][A-Za-z_0-9]*");
+  std::set<std::string> ids;
+  for (const auto &part : parts) {
+    const auto &d=part["declaration"];
+    const auto klass=d["class"].asString(), method=d["method"].asString();
+    check(std::regex_match(klass,identifier) && (method=="GetFunction" || method=="GetFunctions") &&
+          digest_value(part["id"]) && ids.insert(part["id"].asString()).second &&
+          part["runtime"]==object({{name,library}}) && part["candidate_executions"]==0,
+          "Relational materialization crossed the declaration or repeats a part");
+    const auto symbol="_ZN6duckdb"+std::to_string(klass.size())+klass+
+        std::to_string(method.size())+method+"Ev";
+    const auto service=pinned_projection_input(part["service"],32*1024*1024);
+    const auto imports=run({"/usr/bin/nm","-D","--undefined-only",service},{.seconds=5,.max_output_bytes=65536});
+    const auto exports=run({"/usr/bin/nm","-D","--defined-only",service},{.seconds=5,.max_output_bytes=65536});
+    check(service.filename()=="part.so" && part["elf_symbol"]==symbol &&
+          imports.find(" U "+symbol+"\n")!=imports.npos && symbols.find(" T "+symbol+"\n")!=symbols.npos &&
+          exports.find(" T unllm_standard_file_1\n")!=exports.npos &&
+          by_name.emplace(part["name"].asString(),part).second,
+          "Relational materialization does not call its pinned factory");
+  }
+  return by_name;
+}
+
+J relational_source_census(const J &input,const J &materialization,const std::string &package,const Path &keyring) {
+  const auto evidence=load(pinned_projection_input(input,manifest_limit));
+  const auto &projects=evidence["projects"];
+  check(evidence["schema"]=="unllm.native-relational-program-census/1" &&
+        evidence["candidate_executions"]==0 && evidence["catalog_additions"]==0 &&
+        projects.isArray() && projects.size()==1 && projects[0]["package"]==package,
+        "Invalid passive relational source census");
+  const auto &project=projects[0], &source=project["source"], &declarations=project["declarations"];
+  const auto registry=load(pinned_projection_input(evidence["discovery"],manifest_limit));
+  unsigned matches=0;
+  for (const auto &p : registry["projects"])
+    if (p["row"]["package"]==package && p["source"]==source) ++matches;
+  check(matches==1 && source["release"]["package"]==package &&
+        source["keyring"]==pin(keyring) && source["archive"]["algorithm"]=="sha512" &&
+        source["archive_root"]=="" && declarations.isArray() && !declarations.empty() &&
+        declarations.size()<=4096,"Relational source crosses the signed release or census scope");
+  const auto binary=archive_input(source["binary"]["artifact"],128*1024*1024);
+  const auto archive=archive_input(source["archive"]["artifact"],512*1024*1024);
+  const auto recipe=bytes(pinned_projection_input(source["recipe"]["artifact"],1024*1024));
+  signed_source(source,keyring,binary);
+  const auto build=corpus_archive_members(binary,{".BUILDINFO",".PKGINFO"});
+  const auto version=source["release"]["version"].asString();
+  const auto &pkginfo=build.at(".PKGINFO");
+  const auto expected=source["archive"]["expected"].asString();
+  const auto checksum=run({"/usr/bin/sha512sum",archive},{.seconds=30,.max_output_bytes=4096});
+  check(!version.empty() && pkginfo.find("pkgname = "+package+"\n")!=std::string::npos &&
+        pkginfo.find("pkgver = "+version+"\n")!=std::string::npos &&
+        build.at(".BUILDINFO").find("\npkgbuild_sha256sum = "+sha(recipe)+"\n")!=std::string::npos &&
+        expected.size()==128 && hex(expected) && recipe.find("'"+expected+"'")!=std::string::npos &&
+        checksum.starts_with(expected+" "),"Relational distribution recipe or source checksum differs");
+
+  std::set<std::string> wanted{"LICENSE"};
+  for (const auto &row : declarations) {
+    wanted.insert(row["source"]["member"].asString());
+    wanted.insert(row["declaration"]["member"].asString());
+    if (!row["implementation"].isNull()) wanted.insert(row["implementation"]["file"].asString());
+  }
+  check(std::ranges::all_of(wanted,member_name),"Invalid relational source member name");
+  const auto contents=corpus_archive_members(archive,wanted,2*1024*1024);
+  const auto parts=relational_materialization(materialization,input,package,source,binary);
+  std::map<std::string,J> metadata;
+  std::map<std::string,std::string> digest_by_member;
+  for (const auto &[name,content] : contents) digest_by_member.emplace(name,sha(content));
+  const auto exact_member=[&](const J &site,const char *member_key) -> const std::string & {
+    const auto name=site[member_key].asString();
+    check(site["sha256"]==digest_by_member.at(name),"Relational source member digest differs: "+name);
+    return contents.at(name);
+  };
+  const auto exact_line=[](const std::string &content,const J &number,const std::string &expected_text) {
+    check(number.isUInt() && number.asUInt()>0 && !expected_text.empty(),"Invalid relational source line");
+    std::istringstream lines(content);
+    std::string line;
+    for (unsigned i=0;i<number.asUInt();++i)
+      check(static_cast<bool>(std::getline(lines,line)),"Relational source line is outside its member");
+    check(line.find(expected_text)!=std::string::npos,"Relational cited declaration or definition differs: "+expected_text);
+  };
+  std::set<std::string> identities;
+  auto records=array(), counts=object();
+  unsigned joined_parts=0;
+  for (const auto &row : declarations) {
+    const auto &site=row["source"], &declaration=row["declaration"], &implementation=row["implementation"];
+    const auto member=site["member"].asString();
+    const auto &metadata_bytes=exact_member(site,"member");
+    if (!metadata.contains(member)) metadata.emplace(member,parse(metadata_bytes));
+    const auto &registered=metadata.at(member);
+    check(registered.isArray() && site["index"].isUInt() && site["index"].asUInt()<registered.size(),
+          "Relational metadata record is outside its member");
+    const auto &entry=registered[site["index"].asUInt()];
+    const auto name=row["name"].asString(), type=entry["type"].asString();
+    const auto klass=declaration["class"].asString(), method=declaration["method"].asString();
+    check(!name.empty() && entry["name"]==name && entry==row["metadata"] &&
+          (type.starts_with("scalar_function") || type.starts_with("aggregate_function")) &&
+          method==(type.ends_with("_set") ? "GetFunctions" : "GetFunction") &&
+          (entry["struct"].isNull() || entry["struct"]==klass),"Relational source registration differs: "+name);
+    exact_line(exact_member(declaration,"member"),declaration["line"],"struct "+klass+" {");
+    if (!implementation.isNull()) {
+      check(implementation["method"]==method,"Relational factory method differs: "+name);
+      exact_line(exact_member(implementation,"file"),implementation["line"],klass+"::"+method+"(");
+    }
+    const auto part=parts.find(name);
+    if (part!=parts.end()) {
+      check(!implementation.isNull() && part->second["declaration"]==declaration &&
+            part->second["implementation"]==implementation && part->second["metadata"]==entry,
+            "Relational compiled part crosses its signed declaration: "+name);
+      ++joined_parts;
+    }
+    const auto status=part!=parts.end() ?
+        (type.starts_with("scalar_") ? "scalar_independent_reference_pending" :
+                                      "aggregate_independent_reference_and_series_profile_pending") :
+        implementation.isNull() ? "relational_implementation_unresolved" :
+        type.starts_with("aggregate_") ? "aggregate_outside_scalar_profile" :
+        "scalar_materialization_and_independent_reference_pending";
+    const auto id=sha(dump(array({package,source["archive"]["artifact"]["sha256"],site}),false));
+    check(identities.insert(id).second,"Relational metadata identity repeated");
+    counts[status]=counts[status].asUInt()+1;
+    auto record=object({{"source",package},{"passive_id",id},{"meaning",name},{"entry",site},
+        {"declaration",declaration},{"implementation",implementation},{"status",status}});
+    if (part!=parts.end())
+      record["materialization"]=object({{"id",part->second["id"]},{"service",part->second["service"]},
+          {"runtime",part->second["runtime"]},{"elf_symbol",part->second["elf_symbol"]}});
+    records.append(record);
+  }
+  check(joined_parts==parts.size(),"Relational materialization includes an unjoined part");
+  return object({{"report",object({{"id",package},{"manifest",input},{"registry",evidence["discovery"]},
+      {"materialization",materialization},{"linked_factories",joined_parts},
+      {"signed_binary",source["binary"]["artifact"]},{"source_archive",source["archive"]["artifact"]},
+      {"notice",object({{"member","LICENSE"},{"sha256",digest_by_member.at("LICENSE")}})},
+      {"verified_archive_members",static_cast<unsigned>(contents.size())},{"dispositions",counts},
+      {"candidate_attempts",0},{"qualified",0}})},{"records",records}});
+}
+Files corpus_archive_members_bounded(const Path &path,const std::set<std::string> &wanted,std::size_t max_member,
+                                     std::size_t max_total) {
+  check(!wanted.empty() && wanted.size()<=8192 && max_member<=max_total && max_total<=64*1024*1024,
         "Expected bounded program archive members");
   using Reader=std::unique_ptr<archive,decltype(&archive_read_free)>;
   Reader reader(archive_read_new(),archive_read_free);
@@ -779,7 +935,7 @@ Files corpus_archive_members(const Path &path,const std::set<std::string> &wante
     for (auto n=archive_read_data(reader.get(),chunk.data(),chunk.size()); n!=0;
          n=archive_read_data(reader.get(),chunk.data(),chunk.size())) {
       check(n>0 && content.size()+n<=static_cast<std::size_t>(length) &&
-            read_total+n<=32*1024*1024,"Program source archive closure exceeds bound");
+            read_total+n<=max_total,"Program source archive closure exceeds bound");
       content.append(chunk.data(),static_cast<std::size_t>(n));
       read_total+=n;
     }
@@ -788,6 +944,11 @@ Files corpus_archive_members(const Path &path,const std::set<std::string> &wante
   }
   check(status==ARCHIVE_EOF && entries.size()==wanted.size(),"Program source archive closure is incomplete");
   return entries;
+}
+} // namespace
+
+Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted,std::size_t max_member) {
+  return corpus_archive_members_bounded(path,wanted,max_member,32*1024*1024);
 }
 
 std::string corpus_program_header(const J &candidate) {
@@ -890,6 +1051,13 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
 
   for (const auto &source : targets) {
     const auto package=source["package"].asString();
+    if (source["kind"]=="native_relational_census") {
+      check(package=="duckdb" && source_ids.insert(package).second,
+            "Unsupported or repeated relational source");
+      enroll_program_files(relational_source_census(source["manifest"],source["materialization"],package,keyring),
+                           "duckdb","existing_or_equivalent_relational_behavior");
+      continue;
+    }
     if (source["kind"]=="native_file_programs") {
       static const std::regex package_name("[a-z0-9][a-z0-9_.+-]{0,80}");
       const auto &verifier=source["verifier"];
@@ -902,19 +1070,26 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
             evidence["source"]["package"]==package && evidence["independent"].isObject() &&
             declarations.isArray() && declarations.size()<=4096,
             "Native file source evidence crossed the package or manifest schema");
-      constexpr auto state="native_file_family_evidence_verifier_pending";
+      auto upstream_counts=object();
       std::set<std::string> identities;
       for (const auto &row : declarations) {
         const auto &identity=row["identity"];
         const auto id=sha(dump(array({package,identity}),false));
         check(identity.isObject() && !identity.empty() && identities.insert(id).second,
               "Native file source repeated or omitted a declaration identity");
-        all.append(object({{"source",package},{"passive_id",id},{"entry",identity},{"status",state}}));
+        const auto upstream=row["disposition"].asString();
+        check(upstream.size()<=100,"Invalid native source disposition");
+        const auto state=upstream=="prepared_source_fragment_pending_materialization" ?
+            "native_materialization_missing" : "native_file_family_evidence_verifier_pending";
+        if (!upstream.empty()) upstream_counts[upstream]=upstream_counts[upstream].asUInt()+1;
+        counts[state]=counts[state].asUInt()+1;
+        all.append(object({{"source",package},{"passive_id",id},{"entry",identity},
+                           {"upstream_disposition",upstream},{"status",state}}));
       }
       scanned+=declarations.size();
-      counts[state]=counts[state].asUInt()+declarations.size();
       source_receipts.append(object({{"id",package},{"manifest",source["manifest"]},{"verifier",verifier},
-          {"disposition",state},{"declared",declarations.size()},{"qualified",0},{"candidate_attempts",0}}));
+          {"upstream_dispositions",upstream_counts},{"declared",declarations.size()},
+          {"qualified",0},{"candidate_attempts",0}}));
       continue;
     }
     if (source["kind"]=="standard_program_reference") {

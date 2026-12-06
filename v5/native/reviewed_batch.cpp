@@ -2480,8 +2480,12 @@ J standard_program_row(const J &candidate,const J &binding) {
   return row;
 }
 
-std::string standard_runtime_path(const J &candidate) {
-  return "bundle/runtime/standard-programs/"+candidate["standard_program"]["runtime"]["files"]["part.so"].asString()+"/";
+std::string standard_runtime_file(const J &candidate,const std::string &name) {
+  const auto &runtime=candidate["standard_program"]["runtime"];
+  const auto &shared=runtime["shared_files"];
+  if (std::ranges::any_of(shared,[&](const J &entry){return entry==name;}))
+    return "bundle/runtime/standard-libraries/"+runtime["files"][name].asString()+"/"+name;
+  return "bundle/runtime/standard-programs/"+runtime["files"]["part.so"].asString()+"/"+name;
 }
 
 J bulk_contract(const J &candidate,const J &identity,const J &record,const J &direct,
@@ -2776,9 +2780,14 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
             direct["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"] &&
             observed["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"],
             "Native file stage crossed its signed definition or measured runtime");
-      const auto directory=standard_runtime_path(candidate);
-      for (const auto &[name,path] : native_file_artifacts(candidate))
-        batch.overlay[directory+name]=bytes(path);
+      for (const auto &[name,path] : native_file_artifacts(candidate)) {
+        const auto output=standard_runtime_file(candidate,name);
+        const auto &existing=static_cast<const J &>(batch.baseline)["files"][output];
+        check(existing.isNull() || existing==candidate["standard_program"]["runtime"]["files"][name],
+              "Native file runtime crosses an existing package pin");
+        if (!batch.overlay.contains(output) && existing.isNull())
+          batch.overlay.emplace(output,bytes(path));
+      }
     }
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
@@ -2951,12 +2960,13 @@ J verify_bulk_catalog(const Path &package,const J &manifest) {
             binding["header_sha256"]==candidate["adapter_sha256"],
             "Native file row crossed its ordinary callable");
       const auto &runtime=candidate["standard_program"]["runtime"]["files"];
-      const auto directory=standard_runtime_path(candidate);
       check(runtime.isObject() && runtime.isMember("part.so"),"Native file row has no pinned service");
-      for (const auto &name : runtime.getMemberNames())
-        check(manifest["files"][directory+name]==runtime[name] &&
-              digest(project_file(package,directory+name))==runtime[name].asString(),
+      for (const auto &name : runtime.getMemberNames()) {
+        const auto output=standard_runtime_file(candidate,name);
+        check(manifest["files"][output]==runtime[name] &&
+              digest(project_file(package,output))==runtime[name].asString(),
               "Native file stage runtime differs from measurement");
+      }
       standard_rows.append(standard_program_row(candidate,binding));
     }
     exact["records"].append(entry);

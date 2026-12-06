@@ -2,6 +2,7 @@
 #include "sqlite_projection.hpp"
 
 #include <regex>
+#include <sstream>
 
 namespace v5 {
 namespace {
@@ -45,10 +46,21 @@ Files native_file_artifacts(const J &candidate) {
         "Native file materialization lacks a bounded entry and runtime");
   static const std::regex basename("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
   const auto directory=Path(pins["part.so"]["path"].asString()).parent_path();
+  const auto &shared=runtime["shared_files"];
+  std::set<std::string> shared_names;
+  check(shared.isNull() || (shared.isArray() && shared.size()<pins.size()),
+        "Native file materialization has invalid shared dependencies");
+  for (const auto &entry : shared) {
+    const auto name=entry.asString();
+    check(std::regex_match(name,basename) && name!="part.so" && pins.isMember(name) &&
+          shared_names.insert(name).second,"Native file materialization repeats or crosses a shared dependency");
+  }
   Files files;
   for (const auto &name : pins.getMemberNames()) {
-    const auto path=pinned_projection_input(pins[name],32*1024*1024);
-    check(std::regex_match(name,basename) && path==directory/name &&
+    const bool shared_library=shared_names.contains(name);
+    const auto path=pinned_projection_input(pins[name],(shared_library ? 64 : 32)*1024*1024);
+    check(std::regex_match(name,basename) && path.filename()==name &&
+          (shared_library || path==directory/name) &&
           pins[name]["sha256"]==runtime["files"][name],
           "Native file artifact crossed the runtime layout");
     files.emplace(name,path.string());
@@ -59,7 +71,15 @@ Files native_file_artifacts(const J &candidate) {
 Strings native_file_link(const J &candidate) {
   const auto source=native_file_artifacts(candidate);
   const auto directory=Path(source.at("part.so")).parent_path().string();
-  return {"-L"+directory,"-l:part.so","-Wl,-rpath-link,"+directory,"-Wl,-rpath,"+mount_path(candidate).string()};
+  Strings result{"-L"+directory,"-l:part.so","-Wl,-rpath,"+mount_path(candidate).string()};
+  std::set<std::string> locations;
+  for (const auto &[name,path] : source)
+    locations.insert(Path(path).parent_path().string());
+  for (const auto &path : locations) {
+    check(path.find_first_of(",:\n") == path.npos,"Native file library directory is not a single linker path");
+    result.push_back("-Wl,-rpath-link,"+path);
+  }
+  return result;
 }
 
 void bind_native_file(Strings &command,const J &candidate) {
@@ -85,7 +105,23 @@ J native_file_dependencies(const Path &executable,const J &candidate) {
     if (name!="part.so")
       check(service.find("Shared library: ["+name+"]")!=service.npos,
             "Unexpected unreferenced runtime asset: "+name);
-  return object({{"abi","unllm_standard_file_1"},{"runtime",candidate["standard_program"]["runtime"]},
+  auto resolve=sandbox(executable);
+  bind_native_file(resolve,candidate);
+  resolve.pop_back();
+  append(resolve,{"/usr/lib/ld-linux-x86-64.so.2","--list","/probe"});
+  std::istringstream paths(run(resolve,{.seconds=6,.max_output_bytes=65536}));
+  auto loaded=object();
+  for (std::string line;std::getline(paths,line);) {
+    std::istringstream columns(line);
+    std::string name,arrow,location;
+    if (columns>>name>>arrow>>location && arrow=="=>" && assets.contains(name)) {
+      check(!loaded.isMember(name) && Path(location)==mount_path(candidate)/name,
+            "Native file ELF loader crossed its isolated dependency: "+name);
+      loaded[name]=object({{"resolved",location},{"sha256",candidate["standard_program"]["runtime"]["files"][name]}});
+    }
+  }
+  check(loaded.size()==assets.size(),"Native file ELF loader omitted a pinned dependency");
+  return object({{"abi","unllm_standard_file_1"},{"runtime",candidate["standard_program"]["runtime"]},{"loaded",loaded},
       {"program_sha256",digest(executable)}});
 }
 

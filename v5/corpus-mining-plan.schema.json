@@ -21,7 +21,8 @@
         { "$ref": "#/$defs/boxed" },
         { "$ref": "#/$defs/jsonProgram" },
         { "$ref": "#/$defs/standardProgram" },
-        { "$ref": "#/$defs/nativeFileProgram" }
+        { "$ref": "#/$defs/nativeFileProgram" },
+        { "$ref": "#/$defs/nativeRelationalCensus" }
       ] }
     },
     "limits": {
@@ -124,6 +125,16 @@
         "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.+-]{0,80}$" },
         "verifier": { "type": "string", "minLength": 1, "maxLength": 80 },
         "manifest": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "nativeRelationalCensus": {
+      "type": "object",
+      "required": ["kind", "package", "manifest"],
+      "properties": {
+        "kind": { "const": "native_relational_census" },
+        "package": { "const": "duckdb" },
+        "manifest": { "$ref": "#/$defs/pin" },
+        "materialization": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
