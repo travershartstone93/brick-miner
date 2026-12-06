@@ -1,5 +1,6 @@
 #pragma once
 #include "family_batch.hpp"
+#include "bundle.hpp"
 
 namespace v5 {
 inline constexpr auto bulk_dispatch = "unllm.bulk-qualification-dispatch/1";
@@ -25,6 +26,12 @@ std::string stdlib_candidate_header(const J &candidate,bool validation = false);
 inline constexpr auto gsl_bulk_profile = "gsl-scalar-batch";
 J gsl_dispatch_preflight(const J &authority,const Path &inventory,const std::string &inventory_pin);
 std::string gsl_candidate_header(const J &candidate,const J &runtime);
+inline constexpr auto corpus_plan_schema = "unllm.corpus-mining-plan/1";
+inline constexpr auto corpus_program_profile = "program-source-text";
+J corpus_discovery_preflight(const Path &file,const std::string &plan_pin);
+J corpus_preflight_envelope(const Path &file,const std::string &plan_pin);
+std::string corpus_program_header(const J &candidate);
+Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted);
 J prepare_bulk_gmp(const Path &catalog,const std::string &catalog_pin,const Path &handoff,
                    const std::string &handoff_pin,const Path &gir_handoff = {},const std::string &gir_pin = {});
 J bulk_preflight(const Path &approval, const std::string &pin, const Path &discovery, const std::string &discovery_pin);

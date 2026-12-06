@@ -2471,6 +2471,7 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool mpfr=candidate["profile"]["id"] == "mpfr-rounded";
   const bool stdlib=candidate["profile"]["id"] == stdlib_bulk_profile;
   const bool gsl=candidate["profile"]["id"] == gsl_bulk_profile;
+  const bool program=candidate["profile"]["id"] == corpus_program_profile;
   const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib || gsl;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
@@ -2509,7 +2510,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         join(strings(native_description["result_roles"]),", ") + "." +
         (rounding.empty() ? std::string{} : " The rounding rule is " + rounding + ".");
   };
-  claim("preconditions","declared",owned_sequence ? "At most 64 requests per file. "+candidate["profile"]["scope"].asString() :
+  claim("preconditions","declared",program ? candidate["profile"]["scope"].asString() :
+        owned_sequence ? "At most 64 requests per file. "+candidate["profile"]["scope"].asString() :
         stdlib ? "At most 64 invocation records with ordered arguments, up to three owned array slots of 64 cells, "
         "checked iterator extents, defined reads, operation-specific prerequisites and fixed callback semantics. "
         "Byte-string arguments use exact hexadecimal octets. "+candidate["profile"]["scope"].asString() :
@@ -2518,7 +2520,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
+  claim("refinements","observed",program ? "The extracted entry matched the independently pinned byte relation on the measured inputs." :
+        stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
         gsl ? "Returns finite binary64 values as exact bit strings. The scored tuples match the independent "
               "reference tolerance and original signed tolerance when an upstream numerical assertion is present." :
         native ? "Each ordered result matched its independent signed reference under the declared comparator." :
@@ -2539,18 +2542,20 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
       {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
       {"description",candidate["description"]},{"primary_family",category},
-      {"facets",object({{"technical_hierarchy",array({category,native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
-          {"application",array({native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
+      {"facets",object({{"technical_hierarchy",array({category,program ? "file_transformations" : native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
+          {"application",array({program ? candidate["semantics"]["operation"] : native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
           {"construction_role",array({"transform"})},{"abstraction",array({native ? "bounded native invocation batch" : mpfr ? "bounded dyadic operands" : numeric ? "bounded integer operands" : unicode ? "Unicode scalar" : "byte file"})},
-          {"implementation_form",array({"generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
+          {"implementation_form",array({program ? "extracted program source module" : "generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
           {"license",source["licenses"]},{"qualification",array({level})}})},
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
-          {"semantic_input",owned_sequence ? "A fresh owned integer sequence and ordered generation-bound mutation arguments and projections" :
+          {"semantic_input",program ? candidate["semantics"]["input_role"].asString() :
+              owned_sequence ? "A fresh owned integer sequence and ordered generation-bound mutation arguments and projections" :
               stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
               gsl ? "Ordered reviewed argument tuples using lowercase binary64 bit strings and exact integer arguments" :
               native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
-          {"semantic_output",stdlib ? "Ordered JSON projections including "+stdlib_observations :
+          {"semantic_output",program ? candidate["semantics"]["output_role"].asString() :
+              stdlib ? "Ordered JSON projections including "+stdlib_observations :
               gsl ? "Ordered finite binary64 results encoded as lowercase bit strings" :
               native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
       {"claims",claims},{"source",object({{"id",source["package"]},{"revision",source["version"]},
@@ -2560,7 +2565,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
                              {"scope","Independent bounded behavior profile and ordinary exact emission"}})},
       {"property_signature",array({"effects","postconditions","refinements"})},
       {"qualification",object({{"level",level},{"independent","standalone.json"},{"integration","integration.json"},
-                                {"scope","Local additive stage for the pinned signed runtime"}})}});
+                                {"scope",program ? "Local additive stage for the pinned signed program source" :
+                                                   "Local additive stage for the pinned signed runtime"}})}});
 }
 
 void bulk_preserved(const Path &parent,const Path &child,const J &manifest) {
@@ -2637,6 +2643,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto row=load(work / job / "integration.json")["row"];
     auto task=object({{"id",id},{"call",row["call"]},{"from",row["from"]},{"to",row["to"]},
         {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
+    if (profile["id"]==corpus_program_profile)
+      task["origin"]="mined_application";
     tasks.append(task);
     provenance[id]=candidate["source"];
     check(headers.emplace(id,bytes(work / job / "adapter.hpp")).second,"Repeated bulk operation identifier");
@@ -2670,6 +2678,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     write(proof / "sources.json",object({{"schema","unllm.source-registry/1"},{"sources",array({source_entry})}}));
     const auto &source=candidate["source"];
     const auto &decl = candidate["declaration"];
+    const bool program=candidate["profile"]["id"]==corpus_program_profile;
     std::set<std::string> notices{pkg == "gmp" || pkg == "mpfr" ? decl["header"]["member"].asString() : decl["member"].asString()};
     if (pkg == "gmp")
       notices.insert(decl["manual"]["member"].asString());
@@ -2682,7 +2691,24 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     if (!stdlib_run)
       for (const auto &row : source["notice_members"])
         notices.insert(row.asString());
-    const auto rights=packaged_evidence_members(source["archive"]["path"].asString(),notices);
+    if (program) {
+      notices.insert(candidate["input_domain"]["source"]["member"].asString());
+      for (const auto *key : {"original_members","semantic_evidence"})
+        for (const auto &row : candidate["materialized"][key]) notices.insert(row["member"].asString());
+    }
+    const Path source_archive=source["archive"]["path"].asString();
+    const auto rights=program ? corpus_archive_members(source_archive,notices) :
+                                 packaged_evidence_members(source_archive,notices);
+    if (program) {
+      check(source["archive"]["sha256"]==digest(source_archive),"Program archive changed before publication");
+      for (const auto *key : {"original_members","semantic_evidence"})
+        for (const auto &row : candidate["materialized"][key])
+          check(row["sha256"]==sha(rights.at(row["member"].asString())),"Program materialization provenance changed");
+      for (const auto &member : candidate["program_notices"].getMemberNames())
+        check(candidate["program_notices"][member]==sha(rights.at(member)),"Program notice changed before publication");
+      const auto &domain_source=candidate["input_domain"]["source"];
+      check(domain_source["sha256"]==sha(rights.at(domain_source["member"].asString())),"Program input domain source changed");
+    }
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
     if (stdlib_run) {

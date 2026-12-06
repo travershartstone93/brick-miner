@@ -23,6 +23,7 @@ int main(int argc, char **argv) try {
                  "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
+                 "mine-corpus PLAN SHA256 [--preflight] | "
                  "export-measured-bulk QUEUE ORIGINAL_WORKER | "
                  "publish-bulk-frame-union PROPOSAL SHA256 | "
                  "review-bulk-eligibility PACKAGE SHA256 INVENTORY SHA256 | "
@@ -42,6 +43,19 @@ int main(int argc, char **argv) try {
   if (cmd == "verify") {
     check(argc == 4, "expected package and manifest digest");
     std::cout << dump(verify(fs::canonical(argv[2]), argv[3]));
+    return 0;
+  }
+  if (cmd == "mine-corpus") {
+    check(argc==4 || (argc==5 && std::string_view(argv[4])=="--preflight"),"Expected a pinned corpus plan");
+    const auto file=fs::canonical(argv[2]);
+    if (argc==5) {
+      std::cout << dump(corpus_preflight_envelope(file,argv[3]));
+      return 0;
+    }
+    const auto work=reserve_bulk_qualification(file,argv[3],file,argv[3]);
+    std::cout << work.string() << std::endl;
+    advance(work,std::numeric_limits<unsigned>::max());
+    std::cout << dump(finish_bulk_qualification(work));
     return 0;
   }
   if (cmd == "qualify-bulk") {

@@ -26,13 +26,18 @@ J approval(const Path &file,const std::string &pin) {
   const auto &grant = registry["approvals"][pin];
   const auto input = object({{"path",file.string()},{"sha256",pin}});
   const auto spec = load(pinned_projection_input(input));
-  check(grant["kind"] == "scored-corpus-batch" && spec["schema"] == "unllm.evaluator-bounded-corpus-batch/1",
+  check(grant["kind"] == "scored-corpus-batch" &&
+        (spec["schema"] == "unllm.evaluator-bounded-corpus-batch/1" || spec["schema"]==corpus_plan_schema),
         "No exact bulk execution authority");
   const auto decision = object({{"path",(file.parent_path() / "launch-decision.txt").string()},
       {"sha256",grant["decision_sha256"]}});
   const auto review = load(pinned_projection_input(decision));
   check(review["decision"] == "approved" && review["kind"] == grant["kind"] && review["proposal"] == input &&
         spec["acceptance"]["production_activation"] == false,"Bulk decision crossed its frozen proposal");
+  if (spec["schema"]==corpus_plan_schema)
+    check(review["worker_sha256"]==digest("/proc/self/exe") &&
+          review["preflight_sha256"].isString() && review["preflight_sha256"].asString().size()==64,
+          "Corpus execution decision crossed the worker or preflight");
   const auto &limits = spec["limits"];
   check(limits["max_attempted_candidates"].isUInt() && limits["max_attempted_candidates"].asUInt() <= 2500 &&
         limits["wall_seconds"].isUInt() && limits["wall_seconds"].asUInt() <= 43200 &&
@@ -217,10 +222,13 @@ J archived_inventory(const Path &file,const std::string &pin,const J &authority)
 }
 
 J register_member(const J &candidate) {
-  return object({{"id",candidate["operation"]},
+  auto task=object({{"id",candidate["operation"]},
       {"call","brick_miner::" + candidate.get("wrapper",candidate["operation"]).asString()},
       {"from","in:" + candidate["profile"]["from"].asString()},{"to","out:application/json"},
       {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
+  if (candidate["profile"]["id"]==corpus_program_profile)
+    task["origin"]="mined_application";
+  return task;
 }
 
 std::string candidate_header(const J &candidate,const J &runtime) {
@@ -470,6 +478,16 @@ J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
 J bulk_preflight(const Path &file,const std::string &pin,const Path &discovery,const std::string &discovery_pin) {
   const auto run=approval(file,pin);
   const auto &spec=run["spec"], &limits=spec["limits"], &parent=spec["qualification_baseline"];
+  if (spec["schema"]==corpus_plan_schema) {
+    check(file==discovery && pin==discovery_pin,"Corpus source plan must be the frozen discovery input");
+    auto report=corpus_discovery_preflight(file,pin);
+    const auto decision=load(pinned_projection_input(run["decision"]));
+    check(decision["preflight_sha256"]==sha(dump(report)),"Corpus decision crossed prospectively derived eligibility");
+    check(report["counts"]["eligible"].asUInt()>=spec["acceptance"]["minimum_distinct"].asUInt(),
+          "Corpus source evidence falls below the authorized minimum");
+    report["decision"]=run["decision"];
+    return report;
+  }
   const bool gsl = spec["profile_families"]==array({"gsl_finite_scalar_return","gsl_successful_result_val"});
   const bool native = gsl || (spec.isMember("reference_handoff") && spec.isMember("test_evidence_only"));
   const bool sequence = spec["profile_families"]==array({"bounded_owned_integer_sequence","stdlib_algorithm"});
@@ -633,11 +651,13 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   const bool native = candidate["profile"]["id"] == "native-abi-batch";
   const bool stdlib = candidate["profile"]["id"] == stdlib_bulk_profile;
   const bool gsl = candidate["profile"]["id"] == gsl_bulk_profile;
-  const bool numeric = native || stdlib || gsl || mpfr || candidate["profile"]["id"] == "gmp-integer";
+  const bool program = candidate["profile"]["id"] == corpus_program_profile;
+  const bool numeric = native || stdlib || gsl || mpfr || program || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
     check(batch["freeze"][native || stdlib || gsl ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
-    header = gsl ? gsl_candidate_header(candidate,runtimes) :
+    header = program ? corpus_program_header(candidate) :
+             gsl ? gsl_candidate_header(candidate,runtimes) :
              stdlib ? stdlib_candidate_header(candidate) :
              native ? native_candidate_header(candidate,runtime) :
              mpfr ? mpfr_candidate_header(candidate,runtime,runtimes["gmp"]) :

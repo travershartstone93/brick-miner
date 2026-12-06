@@ -192,7 +192,8 @@ J reviewed_cohort(const Path &package,const J &manifest) {
       ++qualified_without_admission;
     }
   }
-  if (batch["freeze"].isMember("numeric_scope")) {
+  const auto &program_sources=batch["freeze"]["numeric_scope"]["program_sources"];
+  if (batch["freeze"].isMember("numeric_scope") && program_sources.isNull()) {
     const auto expected = batch["freeze"]["numeric_scope"]["reference_manifest"];
     const auto reference = load(pinned_projection_input(expected,16*1024*1024));
     for (const auto &id : reference["candidates"].getMemberNames()) {
@@ -207,6 +208,11 @@ J reviewed_cohort(const Path &package,const J &manifest) {
       {"verdicts",dispositions},{"reference_dispositions",references},{"parent",review["parent"]}});
   if (batch["freeze"].isMember("native_scope")) {
     cohort["native_passive"]=native_passive_readback(package,manifest,review,batch,dispositions);
+    cohort.removeMember("verdicts");
+  }
+  if (program_sources.isObject()) {
+    cohort["program_sources"]=object({{"plan",program_sources["plan"]},{"counts",program_sources["counts"]},
+        {"source_receipts",program_sources["source_receipts"]},{"measured_dispositions",dispositions}});
     cohort.removeMember("verdicts");
   }
   return cohort;

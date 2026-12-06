@@ -1,0 +1,997 @@
+#include "bulk_qualification.hpp"
+#include "sqlite_projection.hpp"
+#include <QByteArray>
+#include <QTemporaryDir>
+#include <QXmlStreamReader>
+#include <archive.h>
+#include <archive_entry.h>
+#include <algorithm>
+#include <charconv>
+#include <cctype>
+#include <memory>
+#include <regex>
+#include <sstream>
+
+namespace v5 {
+namespace {
+constexpr auto compiler = "/usr/bin/g++-15";
+constexpr auto transport = "fixtures/bulk-api-adapter.hpp";
+constexpr auto adapter = "native/corpus_program_file.hpp";
+constexpr auto abi = "cxx17_string_view_to_string";
+constexpr auto limit = 4096;
+constexpr auto manifest_limit = 16 * 1024 * 1024;
+
+J ref(const Path &path, const std::string &sha256) {
+  return object({{"path",path.string()},{"sha256",sha256}});
+}
+
+J pin(const Path &path) { return ref(path,digest(path)); }
+
+bool hex(std::string_view value) {
+  return value.size()%2==0 && std::all_of(value.begin(),value.end(),[](char c) {
+    return (c>='0' && c<='9') || (c>='a' && c<='f');
+  });
+}
+
+bool digest_value(const J &value) {
+  return value.isString() && value.asString().size()==64 && hex(value.asString());
+}
+
+bool member_name(const std::string &name) {
+  const Path path(name);
+  return !name.empty() && !path.is_absolute() && path.lexically_normal()==path &&
+      name.find('\\')==name.npos && name.find('\n')==name.npos && name.find('\0')==name.npos &&
+      std::none_of(path.begin(),path.end(),[](const auto &part) { return part==".." || part=="."; });
+}
+
+std::string normalized(std::string name) {
+  for (auto &ch : name) {
+    const auto c=static_cast<unsigned char>(ch);
+    ch=std::isalnum(c) ? static_cast<char>(std::tolower(c)) : '_';
+  }
+  return name;
+}
+
+Path archive_input(const J &entry, std::uintmax_t cap) {
+  const Path path=entry["path"].asString();
+  if (path.parent_path()!="/var/cache/pacman/pkg")
+    return pinned_projection_input(entry,cap);
+  check(fs::canonical(path)==path && fs::is_regular_file(path) && fs::file_size(path)<=cap &&
+        entry==pin(path),"Signed program source archive differs");
+  return path;
+}
+
+std::string verified_signer(const Path &archive,const Path &signature,const Path &keyring) {
+  const auto result=run({"/usr/bin/gpgv","--keyring",keyring,"--status-fd","1",signature,archive},
+                        {.seconds=30,.max_output_bytes=65536});
+  static const std::regex signer(R"(\[GNUPG:\] VALIDSIG ([0-9A-F]{40}|[0-9A-F]{64}) )");
+  std::smatch match;
+  check(std::regex_search(result,match,signer),"Signed program archive has no trusted signer");
+  return match[1].str();
+}
+
+void signed_source(const J &source, const Path &keyring, const Path &archive) {
+  const auto signature=archive_input(source["signature"],1024*1024);
+  check(source["signer"]==verified_signer(archive,signature,keyring),"Signed program archive signer differs");
+}
+
+std::string literal(const std::string &s) { return dump(J(s),false); }
+
+class Closure {
+  const Files &source_;
+  std::set<std::string> visited_, active_;
+  static bool standard(const std::string &header) {
+    static const std::set<std::string> allowed{
+        "algorithm","array","cassert","cctype","cerrno","charconv","climits","cmath","cstddef",
+        "cstdint","cstdio","cstdlib","cstring","functional","initializer_list","iomanip","iterator","limits","locale",
+        "map","memory","numeric","optional","ostream","regex","set","sstream","stdexcept","string","string_view",
+        "tuple","type_traits","unordered_map","unordered_set","utility","variant","vector"};
+    return allowed.contains(header);
+  }
+public:
+  explicit Closure(const Files &source) : source_(source) {}
+  bool complete() const { return visited_.size()==source_.size(); }
+  std::string expand(const std::string &member) {
+    check(source_.contains(member) && active_.insert(member).second,
+          "program_include_missing_or_cyclic");
+    visited_.insert(member);
+    const auto &source=source_.at(member);
+    check(source.find('\0')==source.npos && source.find("\\\n")==source.npos &&
+          source.find("\\\r\n")==source.npos,"program_unsupported_source_spelling");
+    static const std::regex directive(R"(^[ \t]*(#|%:)[ \t]*([a-zA-Z_]+)(.*)$)");
+    static const std::regex include(R"(^[ \t]*([<"])([^>"]+)([>"])[ \t]*(//.*)?$)");
+    static const std::regex once(R"(^[ \t]+once[ \t]*(//.*)?$)");
+    std::istringstream stream(source);
+    std::string generated;
+    bool pragma_once=false;
+    bool block_comment=false;
+    for (std::string line;std::getline(stream,line);) {
+      if (!line.empty() && line.back()=='\r') line.pop_back();
+      auto visible=line;
+      const bool continued_comment=block_comment;
+      // Keep original source text. Comment removal is only for recognizing directives.
+      for (std::size_t i=0;i<visible.size();) {
+        if (block_comment) {
+          const auto end=visible.find("*/",i);
+          const auto stop=end==visible.npos ? visible.size() : end+2;
+          std::fill(visible.begin()+i,visible.begin()+stop,' ');
+          i=stop;
+          block_comment=end==visible.npos;
+        } else {
+          if (visible.compare(i,2,"//")==0) break;
+          if (visible.compare(i,2,"/*")==0) { block_comment=true; continue; }
+          if (visible[i]=='"' || visible[i]=='\'') {
+            const char quote=visible[i++];
+            while (i<visible.size() && visible[i]!=quote) {
+              if (visible[i]=='\\' && i+1<visible.size()) ++i;
+              ++i;
+            }
+          }
+          if (i<visible.size()) ++i;
+        }
+      }
+      std::smatch match;
+      if (std::regex_match(visible,match,directive)) {
+        check(!continued_comment && !block_comment,"program_include_crossed_multiline_comment");
+        const auto kind=match[2].str(), tail=match[3].str();
+        if (kind=="include") {
+          std::smatch path;
+          check(std::regex_match(tail,path,include),"program_unsupported_include_directive");
+          if (path[1]=="\"") {
+            check(path[3]=="\"" && member_name(path[2].str()),"program_unsupported_relative_include");
+            const auto child=(Path(member).parent_path()/path[2].str()).generic_string();
+            generated+=expand(child);
+            continue;
+          }
+          check(path[3]==">" && standard(path[2].str()),"program_nonstandard_include");
+        } else if (kind=="include_next" || kind=="import") {
+          throw std::runtime_error("program_unsupported_include_directive");
+        } else if (kind=="pragma" && std::regex_match(tail,once)) {
+          pragma_once=true;
+          continue;
+        }
+      }
+      generated+=line+"\n";
+    }
+    active_.erase(member);
+    check(!block_comment && generated.size()<=128*1024,"program_materialized_closure_outside_bound");
+    if (pragma_once) {
+      const auto guard="BRICK_MINER_EXTRACTED_"+sha(member+"\n"+source).substr(0,24);
+      return "#ifndef "+guard+"\n#define "+guard+"\n"+generated+"\n#endif\n";
+    }
+    return generated;
+  }
+};
+
+void remember(std::set<std::string> &covered,const J &value) {
+  if (value.isString() && !value.asString().empty()) covered.insert(normalized(value.asString()));
+}
+
+J comparisons(const J &plan,std::set<std::string> &covered) {
+  auto catalogs=plan["comparison_catalogs"], result=array();
+  check(catalogs.isArray() && catalogs.size()<=32,"Expected bounded comparison catalogs");
+  catalogs.append(plan["qualification_baseline"]);
+  for (const auto &catalog : catalogs) {
+    const Path path=catalog["path"].asString(), raw=path/"bundle/providers/contracts.json";
+    check_corpus(path);
+    check(catalog==ref(path,digest(path/"manifest.json")),"Program comparison catalog crossed its pin");
+    const auto manifest=load(path/"manifest.json");
+    check(manifest["files"]["bundle/providers/contracts.json"]==digest(raw),"Program comparison raw bindings changed");
+    const auto rows=load(raw)["providers"];
+    for (const auto &row : rows)
+      for (const auto *key : {"id","effect","call"}) remember(covered,row[key]);
+    result.append(object({{"catalog",catalog},{"bindings",rows.size()}}));
+  }
+  return result;
+}
+
+void reserve_known(const J &input,std::set<std::string> &covered) {
+  const auto evidence=load(pinned_projection_input(input,manifest_limit));
+  if (evidence.isMember("proposed_worker_batch")) {
+    for (const auto &row : evidence["proposed_worker_batch"]) {
+      remember(covered,row["group"]);
+      remember(covered,row["symbol"]);
+    }
+  } else if (evidence["schema"]=="unllm.gsl-array-worker-selection/1") {
+    for (const auto *key : {"gsl_proposed","cblas_conditional"})
+      for (const auto &group : evidence[key].getMemberNames()) {
+        remember(covered,J(group));
+        remember(covered,evidence[key][group]["symbol"]);
+      }
+  } else if (evidence["schema"]=="unllm.gsl-cumulative-worker-references/1") {
+    for (const auto &group : evidence["operations"].getMemberNames()) {
+      remember(covered,J(group));
+      const auto &row=evidence["operations"][group];
+      remember(covered,row["symbol"]);
+    }
+  } else
+    throw std::invalid_argument("Unsupported prepared-cohort exclusion format");
+}
+
+J witness_cases(const J &reference,const J &archive,const std::string &operation) {
+  const auto &source=reference["source"], &cases=reference["cases"];
+  check(reference["origin"]=="independent_implementation" || reference["origin"]=="normative_test_corpus",
+        "program_missing_independent_reference");
+  const auto evidence=load(pinned_projection_input(source,manifest_limit));
+  check(source!=archive && source["sha256"]!=archive["sha256"] &&
+        evidence["schema"]=="unllm.program-independent-cases/1" && evidence["origin"]==reference["origin"] &&
+        dump(evidence["operations"][operation],false)==dump(cases,false) &&
+        cases.isArray() && cases.size()>=2 && cases.size()<=32,"program_reference_not_joined_to_independent_cases");
+  auto packed=array();
+  std::map<std::string,std::string> relations;
+  std::set<std::string> outputs;
+  for (const auto &row : cases) {
+    const auto input=row["input_hex"].asString(), output=row["output_hex"].asString();
+    check(row["input_hex"].isString() && row["output_hex"].isString() && row["line"].isUInt() &&
+          row["line"].asUInt()>0 && hex(input) && hex(output) && input.size()<=2*limit && output.size()<=2*limit,
+          "program_reference_case_outside_bound");
+    check(relations.emplace(input,output).second,"program_duplicate_ordered_input");
+    outputs.insert(output);
+    packed.append(object({{"bytes_hex",input},{"expected",output}}));
+  }
+  check(outputs.size()>1 && std::ranges::any_of(relations,[](const auto &row) { return row.first!=row.second; }),
+        "program_cases_do_not_distinguish_constant_or_identity");
+  return packed;
+}
+
+bool within_domain(const J &domain,const std::string &input) {
+  if (input.size()>2*domain["maximum_bytes"].asUInt()) return false;
+  const auto kind=domain["kind"].asString();
+  if (kind=="octets") return true;
+  if (kind=="ascii") {
+    for (std::size_t i=0;i<input.size();i+=2)
+      if (input[i]>'7') return false;
+    return true;
+  }
+  return std::ranges::any_of(domain["values"],[&](const auto &value) { return value==input; });
+}
+
+J checked_domain(const J &domain,const Files &archive) {
+  const auto kind=domain["kind"].asString();
+  const auto max=domain["maximum_bytes"].asUInt();
+  const auto &source=domain["source"];
+  const auto member=source["member"].asString();
+  check((kind=="octets" || kind=="ascii" || kind=="finite") && domain["maximum_bytes"].isUInt() &&
+        max>0 && max<=limit && archive.contains(member) && source["sha256"]==sha(archive.at(member)) &&
+        source["line"].isUInt() && source["line"].asUInt()>0 &&
+        source["line"].asUInt()<=1+std::ranges::count(archive.at(member),'\n'),
+        "program_input_domain_is_unproved");
+  if (kind=="finite") {
+    const auto proof=load(pinned_projection_input(domain["complete_domain_proof"]));
+    check(proof["schema"]=="unllm.program-input-domain/1" && proof["source"]==source &&
+          proof["values"]==domain["values"] && domain["values"].isArray() &&
+          !domain["values"].empty() && domain["values"].size()<=256,
+          "program_finite_domain_lacks_complete_source_relation");
+    std::set<std::string> seen;
+    for (const auto &value : domain["values"])
+      check(value.isString() && value.asString().size()<=2*max && hex(value.asString()) &&
+            seen.insert(value.asString()).second,"program_finite_domain_has_invalid_member");
+  }
+  return domain;
+}
+
+J refusal_case(const J &domain) {
+  const auto kind=domain["kind"].asString();
+  std::string input;
+  if (kind=="ascii") input="ff";
+  else if (kind=="finite") {
+    while (within_domain(domain,input)) input+="00";
+  } else input=std::string(2*(domain["maximum_bytes"].asUInt()+1),'0');
+  const auto reason=input.size()>2*limit ? "Input exceeds the qualified file domain" :
+                                         "program_input_outside_reviewed_domain";
+  check(!within_domain(domain,input),"Program refusal control unexpectedly satisfies its domain");
+  return object({{"bytes_hex",input},{"refuse",true},{"refusal_reason",reason}});
+}
+
+J boxed_plugin(const std::string &xml,const std::string &member) {
+  QXmlStreamReader reader(QByteArray::fromStdString(xml));
+  auto result=object({{"member",member},{"sha256",sha(xml)},{"functions",object()}});
+  std::string group;
+  while (!reader.atEnd()) {
+    const auto token=reader.readNext();
+    check(token!=QXmlStreamReader::DTD,"Signed plugin descriptor requires a DTD");
+    if (reader.isEndElement() && reader.name()==u"service") group.clear();
+    if (!reader.isStartElement()) continue;
+    const auto attributes=reader.attributes();
+    const auto attr=[&](const char *name) { return attributes.value(QLatin1String(name)).toString().toStdString(); };
+    if (reader.name()==u"plugin")
+      result["plugin_id"]=attr("id");
+    else if (reader.name()==u"loader")
+      result["loader"]=attr("type");
+    else if (reader.name()==u"attribute" && attr("name")=="module_file")
+      result["module"]=attr("value");
+    else if (reader.name()==u"service" && attr("type")=="function_group")
+      group=attr("id");
+    else if (reader.name()==u"function" && !group.empty()) {
+      const auto name=attr("name");
+      check(!name.empty() && !result["functions"].isMember(name),"Repeated or missing published plugin function");
+      result["functions"][name]=object({{"line",static_cast<Json::UInt>(reader.lineNumber())},
+          {"descriptor",group+"_functions"}});
+    }
+  }
+  check(!reader.hasError(),"Malformed signed program plugin descriptor");
+  return result;
+}
+
+J attest_host_libraries(J &host,const Path &keyring) {
+  const Path cache="/var/cache/pacman/pkg";
+  auto source=object();
+  std::set<std::string> packages;
+  std::map<std::string,Strings> files;
+  const auto words=[](const Strings &args) {
+    std::istringstream stream(run(args,{.seconds=15,.max_output_bytes=16384}));
+    return Strings(std::istream_iterator<std::string>(stream),std::istream_iterator<std::string>());
+  };
+  for (const auto &soname : host.getMemberNames()) {
+    auto &library=host[soname];
+    try {
+      const auto owner=words({"/usr/bin/pacman","-Qqo","--",library["path"].asString()});
+      check(owner.size()==1,"No unique installed package owns the library");
+      packages.insert(owner.front());
+      files[owner.front()].push_back(soname);
+    } catch (const std::exception &) {
+      library["package_provenance"]="installed package owner unavailable";
+    }
+  }
+  check(packages.size()<=128,"Boxed host package inventory exceeds its bound");
+  for (const auto &[package,libraries] : files) {
+    auto &entry=source[package];
+    try {
+      const auto installed=words({"/usr/bin/pacman","-Q","--",package});
+      check(installed.size()==2 && installed[0]==package,"Installed package release cannot be pinned");
+      const auto version=installed[1];
+      Path archive;
+      for (const auto *arch : {"x86_64","x86_64_v3","x86_64_v4","any"}) {
+        const auto path=cache/(package+"-"+version+"-"+arch+".pkg.tar.zst");
+        if (!fs::is_regular_file(path) || !fs::is_regular_file(path.string()+".sig")) continue;
+        check(archive.empty(),"More than one cached signed archive matches the installed release");
+        archive=path;
+      }
+      check(!archive.empty() && fs::canonical(archive)==archive && fs::file_size(archive)<=256*1024*1024,
+            "Exact cached signed release is unavailable");
+      const Path sig=archive.string()+".sig";
+      check(fs::canonical(sig)==sig && fs::file_size(sig)<=1024*1024,"Cached release signature escaped its bound");
+      const auto archive_pin=pin(archive), sig_pin=pin(sig);
+      const auto signer=verified_signer(archive,sig,keyring);
+      const auto metadata=corpus_archive_members(archive,{".PKGINFO"}).at(".PKGINFO");
+      check(metadata.find("\npkgname = "+package+"\n")!=metadata.npos &&
+            metadata.find("\npkgver = "+version+"\n")!=metadata.npos,"Cached package metadata differs from the installed release");
+      entry=object({{"status","signed"},{"version",version},{"archive",archive_pin},{"signature",sig_pin},
+          {"signer",signer},{"package_info_sha256",sha(metadata)}});
+      for (const auto &name : libraries) {
+        auto &library=host[name];
+        const auto member=Path(library["path"].asString()).lexically_relative("/").string();
+        const auto original=run({"/usr/bin/bsdtar","-xOf",archive,member},
+                                {.seconds=20,.max_output_bytes=64*1024*1024});
+        library["archive_member"]=member;
+        library["package"]=package;
+        library["package_provenance"]=library["elf"]["sha256"]==sha(original) ?
+            "signed archive bytes match" : "installed bytes differ from signed release";
+      }
+      check(archive_pin==pin(archive) && sig_pin==pin(sig),"Cached signed release changed during the readback");
+    } catch (const std::exception &error) {
+      entry=object({{"status","pending"},{"reason",error.what()}});
+      for (const auto &name : libraries) host[name]["package_provenance"]="signed release evidence incomplete";
+    }
+  }
+  return source;
+}
+
+J formula_declaration(std::string_view section) {
+  static const std::regex tags("<[^>]+>");
+  static const std::regex kind(R"re(<span class="Value_20_Type">([^<]+)</span>)re");
+  const auto paragraph=[&](const char *name) {
+    const auto label=std::string("class=\"Label\">")+name+":</span>";
+    const auto where=section.find(label);
+    if (where==section.npos) return std::string{};
+    const auto start=where+label.size();
+    const auto end=section.find("</p>",start);
+    return end!=section.npos && end-start<=4096 ? std::string(section.substr(start,end-start)) : std::string{};
+  };
+  const auto types=[](const std::string &html) {
+    auto result=array();
+    for (auto it=std::sregex_iterator(html.begin(),html.end(),kind);it!=std::sregex_iterator();++it)
+      result.append(QString::fromStdString((*it)[1].str()).simplified().toStdString());
+    return result;
+  };
+  const auto syntax=paragraph("Syntax"), returns=paragraph("Returns");
+  return object({{"syntax",QString::fromStdString(std::regex_replace(syntax,tags,"")).simplified().toStdString()},
+      {"parameter_type_tokens",types(syntax)},{"result_type_tokens",types(returns)}});
+}
+
+J join_formula_references(J &records,const J &input,const J &archive,const J &standard,
+                          const std::string &prefix,const J &headers) {
+  if (input.isNull()) return {};
+  const auto evidence=load(pinned_projection_input(input,manifest_limit));
+  const auto &declarations=evidence["declarations"];
+  check(evidence["schema"]=="unllm.program-openformula-discovery/1" &&
+        evidence["source_archive_sha256"]==archive["sha256"] && evidence["standard"]["sha256"]==standard["sha256"] &&
+        evidence["counts"]["target_executions"]==0 && declarations.isArray() && declarations.size()<=1500,
+        "Boxed reference handoff crossed its source or standard");
+  for (const auto *asset : {"tool","runtime"})
+    (void)pinned_projection_input(evidence["oracle"][asset],manifest_limit);
+  std::map<std::tuple<std::string,std::string,std::string>,const J *> by_entry;
+  for (const auto &decl : declarations) {
+    const auto member=prefix+decl["entry"]["member"].asString();
+    const auto key=std::make_tuple(member,decl["registered_name"].asString(),decl["callback"].asString());
+    check(digest_value(decl["candidate_id"]) && by_entry.emplace(key,&decl).second,
+          "Repeated boxed reference declaration");
+  }
+  unsigned joined=0, observed=0, declined=0;
+  std::set<std::string> supported_names;
+  for (auto &row : records) {
+    const auto key=std::make_tuple(row["entry"]["member"].asString(),row["meaning"].asString(),row["symbol"].asString());
+    const auto known=by_entry.find(key);
+    if (known==by_entry.end() || row["status"]!="awaiting_independent_boxed_witnesses_and_runtime") continue;
+    const auto &decl=*known->second, &plugin=static_cast<const J &>(row)["plugin_entry"];
+    const auto header=prefix+decl["abi_header"]["member"].asString();
+    if (decl["callback_mode"]!="boxed_values" || decl["entry"]["sha256"]!=row["entry"]["sha256"] ||
+        decl["definition"]["sha256"]!=row["entry"]["sha256"] || prefix+decl["definition"]["member"].asString()!=std::get<0>(key) ||
+        decl["definition"]["line"].asUInt()!=row["callback_line"].asUInt() || decl["argument_abi"]!=row["argument_signature"] ||
+        !headers.isMember(header) || headers[header]!=decl["abi_header"]["sha256"] ||
+        !plugin["elf_sha256"].isString() || plugin["elf_member"]!=decl["runtime_module"] ||
+        plugin["descriptor"]!=decl["descriptor_symbol"] || decl["standard"]["line"].asUInt()!=row["normative_line"].asUInt() ||
+        decl["standard"]["sha256"]!=standard["sha256"] ||
+        normalized(decl["standard"]["operation"].asString())!=normalized(row["meaning"].asString())) {
+      row["reference_join"]="source, type or location differs";
+      ++declined;
+      continue;
+    }
+    ++joined;
+    row["reference_candidate_id"]=decl["candidate_id"];
+    row["reference_join"]=decl["disposition"];
+    if (decl["disposition"]!="independent_reference_prepared_runtime_and_semantic_review_pending") continue;
+    const auto &cases=decl["cases"], &distinguishing=decl["distinguishing_cases"];
+    check(decl["reference_status"]=="distinct_same_type_results" &&
+          cases.isArray() && cases.size()<=64 && distinguishing.isArray() && distinguishing.size()>=2,
+          "Boxed reference declaration lacks bounded distinguishing cases");
+    std::set<std::string> witness, arguments, values;
+    std::set<Json::ValueType> types;
+    for (const auto &trial : cases) {
+      check(digest_value(trial["id"]) && trial["arguments"].isArray() && trial["arguments"].size()<=16,
+            "Boxed independent witness identity or input shape differs");
+      if (!std::ranges::any_of(distinguishing,[&](const auto &id) { return id==trial["id"]; })) continue;
+      const auto &expected=trial["expected"];
+      check(expected.isDouble() || expected.isBool() || expected.isString(),"Boxed expected witness is not a supported scalar");
+      witness.insert(trial["id"].asString());
+      arguments.insert(dump(trial["arguments"],false));
+      values.insert(dump(expected,false));
+      types.insert(expected.isDouble() ? Json::realValue : expected.type());
+    }
+    check(witness.size()==distinguishing.size() && arguments.size()>=2 && values.size()>=2 && types.size()==1 &&
+          supported_names.insert(normalized(row["meaning"].asString())).second,"Boxed distinguishing witness or operation repeated");
+    row["distinguishing_cases"]=distinguishing;
+    ++observed;
+  }
+  return object({{"handoff",input},{"oracle",evidence["oracle"]},{"source_counts",evidence["counts"]},
+      {"exact_boxed_joins",joined},{"distinct_boxed_reference_groups",observed},{"crosswalk_conflicts",declined},
+      {"ordinary_eligible",0}});
+}
+
+J glean_gnumeric(const J &registration,const Path &keyring,const std::set<std::string> &covered) {
+  const auto packet=load(pinned_projection_input(registration["opportunity"]));
+  check(packet["schema"]=="unllm.operator.program-source-scope/1" && packet["project"]=="Gnumeric",
+        "Unrecognized boxed program source packet");
+  const auto strip=[](const J &value) { return object({{"path",value["path"]},{"sha256",value["sha256"]}}); };
+  const auto &archive=packet["source"], &binary=packet["binary"];
+  const auto source_file=pinned_projection_input(strip(archive),64*1024*1024);
+  const auto bin=pinned_projection_input(strip(binary),64*1024*1024);
+  signed_source(binary,keyring,bin);
+  const auto build=corpus_archive_members(bin,{".BUILDINFO",".PKGINFO"});
+  const auto recipe=bytes(pinned_projection_input(archive["packaging"]));
+  check(build.at(".BUILDINFO").find("\npkgbuild_sha256sum = "+sha(recipe)+"\n")!=std::string::npos &&
+        recipe.find("sha256sums=('"+archive["sha256"].asString()+"'")!=std::string::npos,
+        "Program source and signed package recipe do not join");
+  const auto standard=bytes(pinned_projection_input(strip(packet["independent_standard"]),16*1024*1024));
+  static const std::regex anchor(R"re(id="(a_6_[0-9_]+_([A-Z][A-Z0-9._]{0,80}))")re");
+  static const std::regex tags("<[^>]+>");
+  static const std::regex title(R"(^\s*6\.[0-9]+\.[0-9]+\s+([A-Z][A-Z0-9.]*)\s*$)");
+  std::map<std::string,J> normative;
+  std::size_t previous_heading=0;
+  unsigned section_line=1;
+  for (std::size_t start=standard.find("<h3");start!=standard.npos;) {
+    section_line+=std::count(standard.begin()+previous_heading,standard.begin()+start,'\n');
+    previous_heading=start;
+    const auto end=standard.find("</h3>",start);
+    check(end!=standard.npos,"Unclosed heading in the pinned formula standard");
+    const auto heading=standard.substr(start,end-start);
+    const auto plain=std::regex_replace(heading,tags,"");
+    std::smatch name, location;
+    const auto next=standard.find("<h3",end+5);
+    if (std::regex_match(plain,name,title) && std::regex_search(heading,location,anchor)) {
+      const auto first=end+5;
+      const auto last=next==standard.npos ? standard.size() : next;
+      auto entry=formula_declaration(std::string_view(standard).substr(first,last-first));
+      entry["anchor"]=location[1].str();
+      entry["line"]=section_line;
+      normative[normalized(name[1].str())]=entry;
+    }
+    start=next;
+  }
+  check(!normative.empty(),"The pinned formula standard lacks indexed function headings");
+  const auto list=[](const Path &archive) {
+    std::istringstream file(run({"/usr/bin/bsdtar","-tf",archive},{.seconds=45,.max_output_bytes=4*1024*1024}));
+    Strings names;
+    for (std::string name;std::getline(file,name);) names.push_back(name);
+    return names;
+  };
+  static const std::regex unit(R"(gnumeric-[0-9.]+/plugins/fn-[a-z0-9-]+/functions\.c)");
+  const auto version=packet["version"].asString();
+  const auto source_prefix="gnumeric-"+version+"/", package_prefix="usr/lib/gnumeric/"+version+"/plugins/";
+  const auto notice=source_prefix+"COPYING";
+  const Strings abi_headers{"src/expr.h","src/func.h","src/position.h","src/value.h","src/workbook.h"};
+  std::set<std::string> members;
+  for (const auto &name : list(source_file))
+    if (std::regex_match(name,unit)) members.insert(name);
+  members.insert(notice);
+  for (const auto &header : abi_headers) members.insert(source_prefix+header);
+  const auto units=corpus_archive_members(source_file,members);
+  auto header_pins=object();
+  for (const auto &header : abi_headers) header_pins[source_prefix+header]=sha(units.at(source_prefix+header));
+  const auto binary_members=list(bin);
+  std::set<std::string> descriptors;
+  for (const auto &name : binary_members)
+    if (name.starts_with(package_prefix+"fn-") && name.ends_with("/plugin.xml")) descriptors.insert(name);
+  const auto xmls=corpus_archive_members(bin,descriptors);
+  std::map<std::string,J> plugins;
+  for (const auto &[name,xml] : xmls)
+    plugins.emplace(Path(name).parent_path().filename().string(),boxed_plugin(xml,name));
+  static const std::regex call(R"re(\{\s*"([a-zA-Z0-9_.]+)"\s*,\s*("([^"]*)"|NULL)\s*,\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+))re");
+  auto records=array(), counters=object();
+  unsigned registered=0, joined=0, boxed=0;
+  auto shapes=object();
+  for (const auto &[member,data] : units) {
+    if (!std::regex_match(member,unit)) continue;
+    const auto group=Path(member).parent_path().filename().string();
+    check(plugins.contains(group),"Signed source plugin lacks its installed descriptor");
+    const auto &plugin=plugins.at(group);
+    const auto member_digest=sha(data);
+    unsigned line=1;
+    auto prior=data.begin();
+    for (auto it=std::sregex_iterator(data.begin(),data.end(),call);it!=std::sregex_iterator();++it) {
+      const auto &record=*it;
+      const auto start=record[0].first;
+      line+=static_cast<unsigned>(std::count(prior,start,'\n'));
+      prior=start;
+      ++registered;
+      const auto name=record[1].str(), key=normalized(name), arguments=record[3].str(), symbol=record[5].str();
+      const bool standard_name=normative.contains(key);
+      const bool has_boxed_value=standard_name && symbol!="NULL";
+      joined+=standard_name;
+      boxed+=has_boxed_value;
+      if (has_boxed_value) {
+        static const std::regex scalar("[fbsS]{0,10}");
+        static const std::regex optional("[fbsS]{0,10}\\|[fbsS]{1,10}");
+        const char *shape=std::regex_match(arguments,scalar) ? "fixed_scalar" :
+            std::regex_match(arguments,optional) ? "optional_scalar" : "array_range_or_other";
+        shapes[shape]=shapes[shape].asUInt()+1;
+      }
+      const auto declaration=has_boxed_value ? data.find("\n"+symbol+" (") : std::string::npos;
+      const auto body_line=declaration==data.npos ? 0 : 2+std::count(data.begin(),data.begin()+declaration,'\n');
+      const auto state=!standard_name ? "missing_normative_definition" :
+          !has_boxed_value ? "expression_callback_requires_distinct_profile" :
+          covered.contains("openformula_"+key) || covered.contains(normalized(symbol)) ? "known_behavior_overlap" :
+          !body_line ? "callback_location_unresolved" : "awaiting_independent_boxed_witnesses_and_runtime";
+      counters[state]=counters[state].asUInt()+1;
+      const auto location=object({{"member",member},{"sha256",member_digest},{"line",line}});
+      auto row=object({{"source","gnumeric"},{"entry",location},{"meaning",name},{"symbol",symbol},
+          {"passive_id",sha(dump(array({"unllm.gnumeric-descriptor/1",archive["sha256"],location,name,symbol,arguments}),false))},
+          {"argument_signature",arguments},{"callback_line",body_line},{"status",state}});
+      if (standard_name) {
+        row["normative_anchor"]=normative.at(key)["anchor"];
+        row["normative_line"]=normative.at(key)["line"];
+        row["normative_declaration"]=normative.at(key);
+      }
+      if (plugin["functions"].isMember(name)) {
+        row["plugin_entry"]=plugin["functions"][name];
+        for (const auto *property : {"member","sha256","plugin_id","loader"})
+          row["plugin_entry"][property]=plugin[property];
+        const auto module=plugin["module"].asString();
+        if (std::regex_match(module,std::regex("[A-Za-z0-9_-]+")))
+          row["plugin_entry"]["elf_member"]=package_prefix+group+"/"+module+".so";
+      }
+      if (standard_name && covered.contains(key)) row["same_name_catalog_entry"]="semantic_overlap_unproved";
+      records.append(row);
+    }
+  }
+  check(registered>0 && joined>0 && boxed>0,"The signed Gnumeric descriptor census is empty");
+
+  const auto scratch_pattern=runs/"v5-boxed-elf-preflight-XXXXXX";
+  check_corpus(scratch_pattern);
+  QTemporaryDir scratch(QString::fromStdString(scratch_pattern.string()));
+  check(scratch.isValid(),"Cannot allocate signed boxed program ELF readback");
+  const Path work=scratch.path().toStdString();
+  auto elfs=object(), dependencies=object();
+  std::set<std::string> unavailable, needed_names;
+  static const std::regex needed(R"(.*\(NEEDED\).*\[([A-Za-z0-9_.+-]+)\].*)");
+  static const std::regex soname(R"(.*\(SONAME\).*\[([A-Za-z0-9_.+-]+)\].*)");
+  const auto elf=[&](const Path &file) {
+    std::istringstream dynamic(run({"/usr/bin/readelf","--dynamic","--wide",file},
+                                  {.seconds=10,.max_output_bytes=262144}));
+    auto result=object({{"sha256",digest(file)},{"needed",array()}});
+    for (std::string line;std::getline(dynamic,line);) {
+      std::smatch match;
+      if (std::regex_match(line,match,needed)) {
+        result["needed"].append(match[1].str());
+        needed_names.insert(match[1].str());
+      } else if (std::regex_match(line,match,soname))
+        result["soname"]=match[1].str();
+    }
+    return result;
+  };
+  const auto extract_elf=[&](const Path &input,const std::string &name,bool include_exports=false) -> J {
+    const auto raw=run({"/usr/bin/bsdtar","-xOf",input,name},{.seconds=35,.max_output_bytes=16*1024*1024});
+    if (!raw.starts_with("\x7f" "ELF")) return {};
+    save(work/"payload",raw);
+    auto proof=elf(work/"payload");
+    if (include_exports) {
+      std::istringstream symbols(run({"/usr/bin/readelf","--dyn-syms","--wide",work/"payload"},
+                                     {.seconds=10,.max_output_bytes=2*1024*1024}));
+      static const std::regex exported(R"(^\s*[0-9]+:\s+\S+\s+[0-9]+\s+(FUNC|OBJECT)\s+GLOBAL\s+DEFAULT\s+[0-9]+\s+([A-Za-z_][A-Za-z0-9_]*)$)");
+      auto exports=array();
+      for (std::string line;std::getline(symbols,line);) {
+        std::smatch match;
+        if (!std::regex_match(line,match,exported)) continue;
+        const auto name=match[2].str();
+        if (name.ends_with("_functions") || name.starts_with("gnm_") || name.starts_with("value_") ||
+            name.starts_with("eval_pos_") || name.starts_with("workbook_"))
+          exports.append(name);
+      }
+      proof["exports"]=exports;
+    }
+    return proof;
+  };
+  for (const auto &name : binary_members) {
+    if (name!="usr/bin/ssconvert" && !std::regex_match(name,std::regex(R"(usr/lib/libspreadsheet-[0-9.]+\.so(\.[0-9.]+)?)")) &&
+        !std::regex_match(name,std::regex(R"(usr/lib/gnumeric/[0-9.]+/plugins/fn-[a-z0-9-]+/[^/]+\.so)")))
+      continue;
+    const auto proof=extract_elf(bin,name,true);
+    if (proof.isObject()) {
+      elfs[name]=proof;
+      if (proof["soname"].isString())
+        dependencies[proof["soname"].asString()]=object({{"archive",strip(binary)},{"member",name},{"elf",proof}});
+    }
+  }
+  check(elfs.size()>1,"Signed Gnumeric packet lacks spreadsheet loader and callback modules");
+  unsigned registered_modules=0, boxed_modules=0;
+  for (auto &row : records) {
+    const auto &registration=static_cast<const J &>(row)["plugin_entry"];
+    const auto module=registration["elf_member"].asString();
+    const auto descriptor=registration["descriptor"].asString();
+    if (module.empty() || descriptor.empty() || !elfs.isMember(module)) continue;
+    const auto &proof=static_cast<const J &>(elfs)[module];
+    const auto &exports=proof["exports"];
+    if (!std::ranges::any_of(exports,[&](const auto &symbol) { return symbol==descriptor; })) continue;
+    row["plugin_entry"]["elf_sha256"]=proof["sha256"];
+    ++registered_modules;
+    boxed_modules+=row["status"]=="awaiting_independent_boxed_witnesses_and_runtime";
+  }
+  check(registration["dependency_archives"].size()<=16,"Too many passive boxed runtime packages");
+  for (const auto &pkg : registration["dependency_archives"]) {
+    const auto input=archive_input(pkg["archive"],64*1024*1024);
+    signed_source(pkg,keyring,input);
+    for (const auto &name : list(input)) {
+      if (!std::regex_match(name,std::regex(R"(usr/lib/[^/]+\.so\.[0-9]+(\.[0-9]+)+)"))) continue;
+      const auto proof=extract_elf(input,name);
+      if (proof["soname"].isString())
+        dependencies[proof["soname"].asString()]=object({{"archive",pkg["archive"]},{"member",name},{"elf",proof}});
+    }
+  }
+  auto host=object();
+  std::set<std::string> seen;
+  while (!needed_names.empty()) {
+    const auto name=*needed_names.begin();
+    needed_names.erase(needed_names.begin());
+    if (!seen.insert(name).second || dependencies.isMember(name)) continue;
+    check(seen.size()<=256,"Boxed runtime dependency census exceeds passive bound");
+    const auto local=Path("/usr/lib")/name;
+    if (!fs::exists(local)) {
+      unavailable.insert(name);
+      continue;
+    }
+    const auto path=fs::canonical(local);
+    check(path.parent_path()=="/usr/lib" && fs::is_regular_file(path),"Boxed host library escaped its support directory");
+    const auto proof=elf(path);
+    check(proof["soname"]==name,"Boxed host dependency SONAME differs");
+    host[name]=object({{"path",path.string()},{"elf",proof},{"package_provenance","pending signed archive join"}});
+  }
+  const auto host_packages=attest_host_libraries(host,keyring);
+  const auto signed_host=std::ranges::count_if(host,[](const auto &library) {
+    return library["package_provenance"]=="signed archive bytes match";
+  });
+  const auto references=join_formula_references(records,registration["reference_handoff"],archive,
+                                                packet["independent_standard"],source_prefix,header_pins);
+  const auto counts=object({{"registered_callbacks",registered},{"normative_name_joins",joined},
+      {"boxed_value_callbacks",boxed},{"normative_anchors",static_cast<unsigned>(normative.size())},
+      {"signed_module_joins",registered_modules},{"boxed_signed_module_joins",boxed_modules},
+      {"argument_signature_classes",shapes},{"materialized",0},{"eligible",0},{"dispositions",counters}});
+  const auto report=object({{"id","gnumeric"},{"scope","Passive boxed program source discovery"},
+      {"authority_input",registration["opportunity"]},{"source_archive",strip(archive)},{"signed_binary",strip(binary)},
+      {"independent_standard",strip(packet["independent_standard"])},{"notice_member",notice},{"notice_sha256",sha(units.at(notice))},
+      {"counts",counts},{"abi_header_pins",header_pins},{"elf_members",elfs},
+      {"signed_dependency_members",dependencies},{"host_dependencies",host},
+      {"host_packages",host_packages},{"host_package_matches",static_cast<unsigned>(signed_host)},
+      {"formula_references",references},
+      {"host_unavailable_needed",string_array(Strings(unavailable.begin(),unavailable.end()))},
+      {"candidate_attempts",0}});
+  return object({{"report",report},{"records",records}});
+}
+
+J program_source_census(const J &input,std::set<std::string> &source_ids) {
+  const auto evidence=load(pinned_projection_input(input,manifest_limit));
+  const auto &sources=evidence["sources"], &rows=evidence["candidates"], &census=evidence["counts"];
+  check(evidence["schema"]=="unllm.program-source-evidence/1" &&
+        sources.isArray() && sources.size()<=64 && rows.isArray() && rows.size()<=10000 &&
+        census["projects"].asUInt()==sources.size() && census["candidates"].asUInt()==rows.size() &&
+        census["executed_targets"]==0,"Unverified source-side program census");
+  std::set<std::string> local, candidate_ids;
+  for (const auto &source : sources) {
+    const auto id=source["source_id"].asString();
+    check(!id.empty() && local.insert(id).second && source_ids.insert(id).second,
+          "Repeated project in frozen program census");
+    (void)archive_input(source["archive"],512*1024*1024);
+  }
+  auto dispositions=array(), counts=object();
+  for (const auto &decl : rows) {
+    const auto source=decl["source_id"].asString(), id=decl["candidate_id"].asString();
+    const auto status=decl["disposition"]=="reference_ready" ? "needs_execution_adapter" : decl["disposition"].asString();
+    check(local.contains(source) && digest_value(decl["candidate_id"]) && candidate_ids.insert(id).second &&
+          !status.empty(),"Unjoined program candidate in frozen census");
+    counts[status]=counts[status].asUInt()+1;
+    dispositions.append(object({{"source",source},{"passive_id",id},{"entry",decl["definition"]},
+        {"meaning",decl["operation_group"]},{"status",status},{"detail",decl["reason"]},{"route",decl["route"]}}));
+  }
+  return object({{"report",object({{"id","program_source_census"},{"importer_evidence",input},
+      {"scope","Independent passive source and witness intake"},{"counts",census},{"dispositions",counts}})},
+      {"records",dispositions}});
+}
+} // namespace
+
+Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted) {
+  check(!wanted.empty() && wanted.size()<=8192,"Expected bounded program archive members");
+  using Reader=std::unique_ptr<archive,decltype(&archive_read_free)>;
+  Reader reader(archive_read_new(),archive_read_free);
+  check(reader && archive_read_support_filter_gzip(reader.get())==ARCHIVE_OK &&
+        archive_read_support_filter_xz(reader.get())==ARCHIVE_OK &&
+        archive_read_support_filter_zstd(reader.get())==ARCHIVE_OK &&
+        archive_read_support_format_tar(reader.get())==ARCHIVE_OK &&
+        archive_read_open_filename(reader.get(),path.c_str(),65536)==ARCHIVE_OK,
+        "Cannot open signed program source archive");
+  Files entries;
+  archive_entry *entry=nullptr;
+  int status;
+  std::uintmax_t read_total=0;
+  while ((status=archive_read_next_header(reader.get(),&entry))==ARCHIVE_OK) {
+    std::string name=archive_entry_pathname(entry);
+    if (name.starts_with("./")) name.erase(0,2);
+    if (!wanted.contains(name)) continue;
+    const auto length=archive_entry_size(entry);
+    check(member_name(name) && archive_entry_filetype(entry)==AE_IFREG && !archive_entry_hardlink(entry) &&
+          length>=0 && length<=512*1024 && !entries.contains(name),"Program evidence archive member is not a bounded regular file");
+    std::string content;
+    std::array<char,8192> chunk{};
+    for (auto n=archive_read_data(reader.get(),chunk.data(),chunk.size()); n!=0;
+         n=archive_read_data(reader.get(),chunk.data(),chunk.size())) {
+      check(n>0 && content.size()+n<=static_cast<std::size_t>(length) &&
+            read_total+n<=32*1024*1024,"Program source archive closure exceeds bound");
+      content.append(chunk.data(),static_cast<std::size_t>(n));
+      read_total+=n;
+    }
+    check(content.size()==static_cast<std::size_t>(length),"Program evidence archive member length differs");
+    entries[name]=std::move(content);
+  }
+  check(status==ARCHIVE_EOF && entries.size()==wanted.size(),"Program source archive closure is incomplete");
+  return entries;
+}
+
+std::string corpus_program_header(const J &candidate) {
+  const auto symbol=candidate["declaration"]["symbol"].asString(), wrapper=candidate["wrapper"].asString();
+  const auto content=candidate["materialized"]["text"].asString(), hash=candidate["materialized"]["sha256"].asString();
+  check(candidate["profile"]["id"]==corpus_program_profile && candidate["profile"]["abi"]==abi &&
+        wrapper.starts_with("invoke_mined_program_") && std::regex_match(wrapper,std::regex("[a-z0-9_]+")) &&
+        std::regex_match(symbol,std::regex("([A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*")) &&
+        hash==sha(content),"Program wrapper crossed its verified materialization");
+  const auto &domain=candidate["input_domain"];
+  const auto kind=domain["kind"].asString();
+  check(kind=="octets" || kind=="ascii" || kind=="finite","Unreviewed program domain");
+  const auto allowed=kind=="finite" ? domain["values"] : array();
+  const auto guard="BRICK_MINER_PROGRAM_"+hash.substr(0,24);
+  return bytes(v5_root()/transport)+
+      "\n#ifndef BRICK_MINER_CORPUS_PROGRAM_FILE\n#define BRICK_MINER_CORPUS_PROGRAM_FILE\n"+
+      bytes(v5_root()/adapter)+"\n#endif\n#ifndef "+guard+"\n#define "+guard+"\n"+
+      content+"\n#endif\nnamespace brick_miner {\n"
+      "inline void "+wrapper+"(const char *input,const char *output) {\n"
+      "  constexpr auto function=static_cast<std::string (*)(std::string_view)>(&::"+symbol+");\n"
+      "  corpus_program::file(input,output,function,corpus_program::Domain::"+kind+", "+
+      std::to_string(domain["maximum_bytes"].asUInt())+", "+literal(dump(allowed,false))+");\n}\n}\n";
+}
+
+J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
+  const auto plan_ref=ref(file,plan_pin);
+  const auto plan=load(pinned_projection_input(plan_ref,manifest_limit));
+  const auto &limits=plan["limits"], &targets=plan["sources"], &acceptance=plan["acceptance"];
+  const auto minimum=acceptance["minimum_distinct"].asUInt(), cap=limits["max_attempted_candidates"].asUInt();
+  check(plan["schema"]==corpus_plan_schema && acceptance["production_activation"]==false &&
+        minimum>0 && minimum<=cap && cap<=2500 && targets.isArray() && targets.size()<=64 &&
+        plan["reserved_evidence"].isArray() && plan["reserved_evidence"].size()<=32 &&
+        plan["compiler"]==pin(compiler),"Program corpus plan crosses the supported worker scope");
+
+  std::set<std::string> covered,fresh,source_ids;
+  const auto compared=comparisons(plan,covered);
+  for (const auto &r : plan["reserved_evidence"]) reserve_known(r,covered);
+  const auto runtime=object({{"cpp17-source",pin(v5_root()/adapter)}});
+  auto jobs=object(), all=array(), source_receipts=array(), counts=object();
+  unsigned scanned=0;
+  std::uintmax_t scheduled_bytes=0;
+  const auto keyring=pinned_projection_input(plan["source_keyring"],8*1024*1024);
+
+  for (const auto &source : targets) {
+    const auto package=source["package"].asString();
+    if (source["kind"]=="gnumeric_boxed_source" || source["kind"]=="program_source_census") {
+      const bool boxed=source["kind"]=="gnumeric_boxed_source";
+      if (boxed)
+        check(package=="gnumeric" && source_ids.insert(package).second,"Repeated boxed program source");
+      const auto census=boxed ? glean_gnumeric(source,keyring,covered) :
+                                 program_source_census(source["discovery"],source_ids);
+      source_receipts.append(census["report"]);
+      for (const auto &row : census["records"]) {
+        all.append(row);
+        const auto state=row["status"].asString();
+        counts[state]=counts[state].asUInt()+1;
+      }
+      scanned+=census["records"].size();
+      continue;
+    }
+    check(std::regex_match(package,std::regex("[a-z0-9][a-z0-9_.+-]{0,80}")) && source_ids.insert(package).second &&
+          source["version"].isString() && source["licenses"].isArray() && !source["licenses"].empty() &&
+          source["notice_members"].isArray() && !source["notice_members"].empty(),
+          "Program source lacks a distinct reviewed identity or notice");
+    const auto archive=archive_input(source["archive"],512*1024*1024);
+    signed_source(source,keyring,archive);
+    const auto provenance=load(pinned_projection_input(source["discovery"],manifest_limit));
+    const auto &declarations=provenance["declarations"];
+    check(provenance["schema"]=="unllm.program-source-discovery/1" &&
+          provenance["source_archive_sha256"]==source["archive"]["sha256"] && declarations.isArray() &&
+          declarations.size()<=10000 && provenance["sites_scanned"].isUInt() &&
+          provenance["sites_scanned"].asUInt()>=declarations.size(),"Program declaration census crossed its signed source");
+    scanned+=provenance["sites_scanned"].asUInt();
+    std::set<std::string> wanted;
+    for (const auto &entry : source["notice_members"]) {
+      check(entry.isString() && member_name(entry.asString()),"Invalid source notice member");
+      wanted.insert(entry.asString());
+    }
+    for (const auto &decl : declarations) {
+      if (decl["abi"]!=abi || decl["pending_reason"].isString()) continue;
+      for (const auto *field : {"closure","semantic_evidence"})
+        if (decl[field].isArray())
+          for (const auto &entry : decl[field]) {
+            const auto name=entry["member"].asString();
+            if (member_name(name)) wanted.insert(name);
+          }
+      const auto domain_member=decl["input_domain"]["source"]["member"].asString();
+      if (member_name(domain_member)) wanted.insert(domain_member);
+    }
+    const auto archived=corpus_archive_members(archive,wanted);
+    auto notice_digests=object();
+    for (const auto &notice : source["notice_members"])
+      notice_digests[notice.asString()]=sha(archived.at(notice.asString()));
+
+    auto source_counts=object();
+    for (const auto &decl : declarations) {
+      const auto &entry=decl["entry"], &semantics=decl["semantics"];
+      const auto name=semantics["operation"].asString(), meaning=normalized(name),
+                 symbol=entry["symbol"].asString(), member=entry["member"].asString();
+      const auto id=sha(dump(array({"unllm.program-declaration/1",source["archive"]["sha256"],entry,decl["abi"]}),false));
+      auto disposition=object({{"source",package},{"passive_id",id},{"entry",entry},{"meaning",name}});
+      std::string state="enrolled";
+      try {
+        check(decl["abi"]==abi,"program_unsupported_abi");
+        check(!decl["pending_reason"].isString(),"program_pending_independent_evidence");
+        check(member_name(member) && entry["line"].isUInt() && entry["line"].asUInt()>0 &&
+              std::regex_match(symbol,std::regex("([A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*")),
+              "program_missing_exact_declaration");
+        check(std::regex_match(name,std::regex("[a-z][a-z0-9._-]{1,83}")) &&
+              std::regex_match(semantics["input_mime"].asString(),std::regex("[a-z0-9._+-]+/[a-z0-9._+-]+")) &&
+              !semantics["input_role"].asString().empty() && semantics["input_role"].asString().size()<=128 &&
+              !semantics["output_role"].asString().empty() && semantics["output_role"].asString().size()<=128,
+              "program_missing_source_semantics");
+        const std::string operation="mined_program_"+meaning;
+        check(!covered.contains(meaning) && !covered.contains(operation) && !covered.contains(normalized(symbol)),
+              "existing_or_prepared_behavior_overlap");
+        check(!fresh.contains(meaning),"equivalent_prospective_behavior");
+        check(jobs.size()<cap,"cohort_attempt_cap");
+        Files closure;
+        const auto &parts=decl["closure"], &proof=decl["semantic_evidence"];
+        check(parts.isArray() && !parts.empty() && parts.size()<=24 && proof.isArray() && !proof.empty() && proof.size()<=16,
+              "program_missing_source_closure_or_semantic_evidence");
+        for (const auto *rows : {&parts,&proof})
+          for (const auto &bit : *rows) {
+            const auto path=bit["member"].asString();
+            check(archived.contains(path) && digest_value(bit["sha256"]) && bit["sha256"]==sha(archived.at(path)),
+                  "program_source_member_digest_differs");
+            if (rows==&parts)
+              check(closure.emplace(path,archived.at(path)).second,"program_duplicate_closure_member");
+            else
+              check(bit["line"].isUInt() && bit["line"].asUInt()>0 &&
+                    bit["line"].asUInt()<=1+std::ranges::count(archived.at(path),'\n'),
+                    "program_semantic_source_line_outside_member");
+          }
+        check(closure.contains(member) &&
+              entry["line"].asUInt()<=1+std::ranges::count(closure.at(member),'\n'),"program_source_declaration_line_outside_member");
+        Closure materializer(closure);
+        const auto text=materializer.expand(member);
+        check(materializer.complete(),"program_closure_contains_unreachable_member");
+        const auto material=sha(text);
+        const auto domain=checked_domain(decl["input_domain"],archived);
+        auto cases=witness_cases(decl["reference"],source["archive"],name);
+        for (const auto &test : cases)
+          check(within_domain(domain,test["bytes_hex"].asString()),"program_witness_outside_reviewed_domain");
+        cases.append(refusal_case(domain));
+        check(scheduled_bytes+text.size()+dump(cases).size()<=12*1024*1024,"cohort_materialization_byte_cap");
+        const auto measured=sha(dump(array({"unllm.program-candidate/1",id,semantics,material,decl["reference"]["source"]}),false));
+        const auto job="family-bulk-"+measured.substr(0,24);
+        check(!jobs.isMember(job),"program_duplicate_measured_identity");
+        auto candidate=object({{"family",package},{"source",source},{"runtime_id","cpp17-source"},
+            {"operation",operation},{"wrapper","invoke_"+operation+"_"+id.substr(0,10)},
+            {"description","Extracted C++ program operation "+name+" within its source-supported input domain"},
+            {"profile",object({{"id",corpus_program_profile},{"method","program_source"},{"abi",abi},{"meaning",name},
+                {"from",semantics["input_mime"]},{"scope","Input domain "+domain["kind"].asString()+" with at most "+
+                  std::to_string(domain["maximum_bytes"].asUInt())+" octets. The output is a JSON string of lowercase output octets."}})},
+            {"declaration",object({{"candidate_id",measured},{"passive_candidate_id",id},{"symbol",symbol},
+                {"member",member},{"line",entry["line"]},{"archive_sha256",source["archive"]["sha256"]}})},
+            {"materialized",object({{"text",text},{"sha256",material},{"original_members",parts},
+                {"semantic_evidence",proof},{"reference_origin",decl["reference"]["origin"]},{"reference",decl["reference"]["source"]}})},
+            {"semantics",semantics},{"input_domain",domain},{"cases",cases},{"program_notices",notice_digests}});
+        candidate["adapter_sha256"]=sha(corpus_program_header(candidate));
+        jobs[job]=candidate;
+        fresh.insert(meaning);
+        scheduled_bytes+=text.size()+dump(cases).size();
+        disposition["job"]=job;
+      } catch (const std::exception &error) {
+        state=error.what();
+        if (decl["pending_reason"].isString()) disposition["detail"]=decl["pending_reason"];
+      }
+      disposition["status"]=state;
+      counts[state]=counts[state].asUInt()+1;
+      source_counts[state]=source_counts[state].asUInt()+1;
+      all.append(disposition);
+    }
+    source_receipts.append(object({{"id",package},{"source_archive",source["archive"]},{"importer_evidence",source["discovery"]},
+        {"dispositions",source_counts},{"notice_sha256s",notice_digests},{"sites_scanned",provenance["sites_scanned"]}}));
+  }
+  const auto census=object({{"sources",targets.size()},{"sites_scanned",scanned},{"declarations",all.size()},
+      {"eligible",jobs.size()},{"minimum_distinct",minimum},{"dispositions",counts}});
+  const auto source_scope=object({{"plan",plan_ref},{"comparison_catalogs",compared},{"reserved_evidence",plan["reserved_evidence"]},
+      {"source_receipts",source_receipts},{"dispositions",all},{"counts",census}});
+  return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},
+      {"parent",plan["qualification_baseline"]},{"compiler",plan["compiler"]},{"limits",limits},{"adapter",pin(v5_root()/adapter)},
+      {"probe",pin(v5_root()/transport)},{"runtime",runtime},{"numeric_scope",object({{"program_sources",source_scope}})},
+      {"discovery_counts",census},{"candidates",jobs},{"counts",census},{"production_activation",false}});
+}
+
+J corpus_preflight_envelope(const Path &file,const std::string &plan_pin) {
+  const auto report=corpus_discovery_preflight(file,plan_pin);
+  const auto &counts=report["counts"];
+  const auto &scope=report["numeric_scope"]["program_sources"];
+  const auto worker=pin("/proc/self/exe");
+  const auto preflight_pin=sha(dump(report));
+  const auto registry=family_launch_registry();
+  const auto &grant=registry["approvals"][plan_pin];
+  bool approved=false;
+  if (!grant.isNull()) {
+    const auto decision=load(pinned_projection_input(ref(file.parent_path()/"launch-decision.txt",
+          grant["decision_sha256"].asString())));
+    check(grant["kind"]=="scored-corpus-batch" && decision["kind"]==grant["kind"] &&
+          decision["decision"]=="approved" && decision["proposal"]==report["approval"] &&
+          decision["worker_sha256"]==worker["sha256"] &&
+          decision["preflight_sha256"]==preflight_pin,"Corpus preflight crossed its exact decision");
+    approved=true;
+  }
+  const bool enough=counts["eligible"].asUInt()>=counts["minimum_distinct"].asUInt();
+  return object({{"schema","unllm.corpus-mining-preflight/1"},{"plan",report["approval"]},{"parent",report["parent"]},
+      {"worker_sha256",worker["sha256"]},{"preflight_sha256",preflight_pin},{"counts",counts},{"source_scope",scope},
+      {"eligible_to_launch",enough && approved},{"authority_present",approved},
+      {"first_blocker",enough ? (approved ? "" : "missing_exact_launch_decision") : "insufficient_independently_supported_source_programs"},
+      {"candidate_attempts",0},{"production_activation",false}});
+}
+} // namespace v5
