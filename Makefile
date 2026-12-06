@@ -14,6 +14,10 @@ $(BUILD_DIR)/brick-scan: src/project_scan.cpp
 
 HOST_FLAGS := $(shell pkg-config --cflags Qt6Core jsoncpp)
 HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
+RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+$(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
 $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
