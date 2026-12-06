@@ -7,6 +7,8 @@
 #include "digest_qualification.hpp"
 #include "frame_ordinary.hpp"
 #include "bulk_qualification.hpp"
+#include "boxed_qualification.hpp"
+#include "json_program.hpp"
 #include "upstream_documentation.hpp"
 #include "sqlite_projection.hpp"
 #include "regular_release.hpp"
@@ -632,6 +634,8 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
   manifest["status"] = "local additive staged review";
   auto &views = manifest["interfaces"];
   views["category_coverage"] = qualified_category_interface(historical_coverage);
+  if (batch.overlay.contains("boxed-formulas.json"))
+    views["boxed_formulas"]=object({{"version","unllm.boxed-formula-bindings/1"},{"records","boxed-formulas.json"}});
   if (!batch.current_import.isNull()) {
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
@@ -2471,12 +2475,14 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool mpfr=candidate["profile"]["id"] == "mpfr-rounded";
   const bool stdlib=candidate["profile"]["id"] == stdlib_bulk_profile;
   const bool gsl=candidate["profile"]["id"] == gsl_bulk_profile;
-  const bool program=candidate["profile"]["id"] == corpus_program_profile;
+  const bool boxed=candidate["profile"]["id"] == boxed_profile;
+  const bool program=boxed || candidate["profile"]["id"] == json_program_profile ||
+      candidate["profile"]["id"] == corpus_program_profile;
   const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib || gsl;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
   const auto method=candidate["profile"]["method"].asString();
   const bool owned_sequence=method=="stdlib_sequence" && candidate["profile"]["layout"]["name"]!="includes";
-  const auto category=numeric || gsl || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
+  const auto category=boxed || numeric || gsl || method=="math" || method=="complex" ? "mathematics_science" : unicode || native ? "algorithms" : "files_storage";
   const auto &source=candidate["source"];
   const auto &native_description=candidate["declaration"]["profile"];
   std::string stdlib_observations;
@@ -2520,7 +2526,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",program ? "The extracted entry matched the independently pinned byte relation on the measured inputs." :
+  claim("refinements","observed",boxed ? "The signed program descriptor matched independent typed rows with a bounded binary64 comparison." :
+        program ? "The extracted entry matched the independently pinned byte relation on the measured inputs." :
         stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
         gsl ? "Returns finite binary64 values as exact bit strings. The scored tuples match the independent "
               "reference tolerance and original signed tolerance when an upstream numerical assertion is present." :
@@ -2542,19 +2549,21 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
       {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
       {"description",candidate["description"]},{"primary_family",category},
-      {"facets",object({{"technical_hierarchy",array({category,program ? "file_transformations" : native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
-          {"application",array({program ? candidate["semantics"]["operation"] : native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
+      {"facets",object({{"technical_hierarchy",array({category,boxed ? "spreadsheet_formulas" : program ? "file_transformations" : native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
+          {"application",array({boxed ? candidate["boxed"]["operation"] : program ? candidate["semantics"]["operation"] : native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
           {"construction_role",array({"transform"})},{"abstraction",array({native ? "bounded native invocation batch" : mpfr ? "bounded dyadic operands" : numeric ? "bounded integer operands" : unicode ? "Unicode scalar" : "byte file"})},
           {"implementation_form",array({program ? "extracted program source module" : "generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
           {"license",source["licenses"]},{"qualification",array({level})}})},
       {"interface",object({{"callable",record["call"]},{"structural_input",record["from"]},{"structural_output",record["to"]},
-          {"semantic_input",program ? candidate["semantics"]["input_role"].asString() :
+          {"semantic_input",boxed ? "Ordered bounded typed spreadsheet arguments by row" :
+              program ? candidate["semantics"]["input_role"].asString() :
               owned_sequence ? "A fresh owned integer sequence and ordered generation-bound mutation arguments and projections" :
               stdlib ? "Ordered JSON arguments, checked array slots and requested projections" :
               gsl ? "Ordered reviewed argument tuples using lowercase binary64 bit strings and exact integer arguments" :
               native ? "JSON array of bounded "+method+" call arguments" : mpfr ? "bounded dyadic operands, precision and rounding as JSON object" : numeric ? "bounded signed-64 decimal-string operands as JSON array" : unicode ? "JSON Unicode scalar" : "bounded byte file"},
-          {"semantic_output",program ? candidate["semantics"]["output_role"].asString() :
+          {"semantic_output",boxed ? "Ordered independently checked scalar or spreadsheet error results" :
+              program ? candidate["semantics"]["output_role"].asString() :
               stdlib ? "Ordered JSON projections including "+stdlib_observations :
               gsl ? "Ordered finite binary64 results encoded as lowercase bit strings" :
               native ? "ordered JSON array of native "+method+" results" : mpfr ? "rounded dyadic result and signed inexact direction as JSON object" : numeric ? "ordered decimal-string results as JSON array" : unicode ? "JSON Boolean property" : "JSON unsigned checksum"},{"parameters",object()}})},
@@ -2636,6 +2645,9 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   }
   const auto scratch=fresh_run("v5-bulk-export");
   auto tasks=array(), provenance=object();
+  auto boxed_rows=fs::is_regular_file(parent/"boxed-formulas.json") ?
+      load(parent/"boxed-formulas.json")["bindings"] : array();
+  const auto inherited_boxed=boxed_rows.size();
   Files headers;
   for (const auto &member : selected) {
     const auto job=member["job"].asString(), id=member["result"]["candidate"]["operation"].asString();
@@ -2643,7 +2655,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto row=load(work / job / "integration.json")["row"];
     auto task=object({{"id",id},{"call",row["call"]},{"from",row["from"]},{"to",row["to"]},
         {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
-    if (profile["id"]==corpus_program_profile)
+    if (profile["id"]==corpus_program_profile || profile["id"]==boxed_profile ||
+        profile["id"]==json_program_profile)
       task["origin"]="mined_application";
     tasks.append(task);
     provenance[id]=candidate["source"];
@@ -2678,7 +2691,9 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     write(proof / "sources.json",object({{"schema","unllm.source-registry/1"},{"sources",array({source_entry})}}));
     const auto &source=candidate["source"];
     const auto &decl = candidate["declaration"];
-    const bool program=candidate["profile"]["id"]==corpus_program_profile;
+    const bool boxed=candidate["profile"]["id"]==boxed_profile;
+    const bool json=candidate["profile"]["id"]==json_program_profile;
+    const bool program=boxed || json || candidate["profile"]["id"]==corpus_program_profile;
     std::set<std::string> notices{pkg == "gmp" || pkg == "mpfr" ? decl["header"]["member"].asString() : decl["member"].asString()};
     if (pkg == "gmp")
       notices.insert(decl["manual"]["member"].asString());
@@ -2691,15 +2706,16 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     if (!stdlib_run)
       for (const auto &row : source["notice_members"])
         notices.insert(row.asString());
-    if (program) {
+    if (program && !boxed && !json) {
       notices.insert(candidate["input_domain"]["source"]["member"].asString());
       for (const auto *key : {"original_members","semantic_evidence"})
         for (const auto &row : candidate["materialized"][key]) notices.insert(row["member"].asString());
     }
+    if (json) notices.insert(decl["manual_member"].asString());
     const Path source_archive=source["archive"]["path"].asString();
     const auto rights=program ? corpus_archive_members(source_archive,notices) :
                                  packaged_evidence_members(source_archive,notices);
-    if (program) {
+    if (program && !boxed && !json) {
       check(source["archive"]["sha256"]==digest(source_archive),"Program archive changed before publication");
       for (const auto *key : {"original_members","semantic_evidence"})
         for (const auto &row : candidate["materialized"][key])
@@ -2708,6 +2724,22 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
         check(candidate["program_notices"][member]==sha(rights.at(member)),"Program notice changed before publication");
       const auto &domain_source=candidate["input_domain"]["source"];
       check(domain_source["sha256"]==sha(rights.at(domain_source["member"].asString())),"Program input domain source changed");
+    }
+    if (boxed) {
+      const auto &source_proof=decl["provenance"]["entry"];
+      check(source["archive"]["sha256"]==digest(source_archive) &&
+            source_proof["sha256"]==sha(rights.at(decl["member"].asString())),
+            "Reported boxed callback changed before publication");
+    }
+    if (json) {
+      check(source["archive"]["sha256"]==digest(source_archive) &&
+            decl["source_sha256"]==sha(rights.at(decl["member"].asString())) &&
+            decl["manual_sha256"]==sha(rights.at(decl["manual_member"].asString())),
+            "Reported JSON source or manual changed before publication");
+      const auto runtime=json_program_runtime(candidate);
+      const auto identity=candidate["materialization"]["file_service"]["sha256"].asString();
+      for (const auto *member : {"file-part.so","libjq.so.1"})
+        batch.overlay["bundle/runtime/json-parts/"+identity+"/"+member]=bytes(project_file(runtime,member));
     }
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
@@ -2753,6 +2785,13 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     write(proof / "contract.json",contract);
     identity["contract_sha256"]=digest(proof / "contract.json");
     identity["qualification"]="ordinary-emission-tested";
+    if (boxed) {
+      const auto &scope=candidate["boxed"];
+      boxed_rows.append(object({{"operation",scope["operation"]},{"signature",scope["signature"]},
+          {"standard_sha256",scope["standard_sha256"]},{"standard_anchor",scope["standard_anchor"]},
+          {"logical_id",identity["logical_id"]},{"binding_sha256",identity["binding_sha256"]},
+          {"contract_sha256",identity["contract_sha256"]}}));
+    }
     const auto entry=seal_exact_archive(proof,batch,identity,object({{"catalog_sha256",parent_pin},{"scope","bulk ordinary qualification"},
         {"source_stage_sha256",queue["freeze_sha256"]}}));
     batch.exact_document["records"].append(entry);
@@ -2768,6 +2807,18 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     batch.overlay["bundle/" + std::string(path)]=new_bundle.at(path);
   batch.overlay["contracts.json"]=dump(contracts);
   batch.overlay["semantic-ports.json"]=dump(ports);
+  if (boxed_rows.size()>inherited_boxed) {
+    const auto runtime=boxed_runtime_directory(queue["freeze"]["runtime"]["boxed-gnumeric"]);
+    const auto transport=bytes(root/"v5/fixtures/boxed-formula-transport.h");
+    check(sha(transport)=="d484116ab1b8714842f753cc907a3bbc4b25b8733252e0ce3dcf30a880a563ad",
+          "Boxed stage crossed the reviewed consumer transport");
+    const auto manifest=load(runtime/"runtime.json");
+    for (const auto &member : manifest["files"].getMemberNames())
+      batch.overlay["bundle/runtime/boxed-formulas/"+member]=bytes(project_file(runtime,member));
+    batch.overlay["bundle/runtime/boxed-formulas/runtime.json"]=dump(manifest);
+    batch.overlay["bundle/headers/boxed_formula_transport.h"]=transport;
+    batch.overlay["boxed-formulas.json"]=dump(object({{"schema","unllm.boxed-formula-bindings/1"},{"bindings",boxed_rows}}));
+  }
   batch.overlay[qualified_registry]=dump(registry);
   batch.overlay[qualified_records]=dump(batch.exact_document);
   batch.overlay[successor ? bulk_successor_record(batch.selection_pin) : bulk_record]=dump(batch.bulk_import);

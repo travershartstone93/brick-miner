@@ -16,7 +16,8 @@
       "items": { "oneOf": [
         { "$ref": "#/$defs/program" },
         { "$ref": "#/$defs/census" },
-        { "$ref": "#/$defs/boxed" }
+        { "$ref": "#/$defs/boxed" },
+        { "$ref": "#/$defs/jsonProgram" }
       ] }
     },
     "limits": {
@@ -88,6 +89,18 @@
         "discovery": { "$ref": "#/$defs/pin" }
       }
     },
+    "jsonProgram": {
+      "type": "object",
+      "required": ["kind", "package", "discovery", "repeat", "signed_jq", "signed_jaq"],
+      "properties": {
+        "kind": { "const": "jq_program_parts" },
+        "package": { "const": "jq" },
+        "discovery": { "$ref": "#/$defs/pin" },
+        "repeat": { "$ref": "#/$defs/pin" },
+        "signed_jq": { "$ref": "#/$defs/signedArchive" },
+        "signed_jaq": { "$ref": "#/$defs/signedArchive" }
+      }
+    },
     "boxed": {
       "type": "object",
       "required": ["kind", "package", "opportunity"],
@@ -96,6 +109,7 @@
         "package": { "const": "gnumeric" },
         "opportunity": { "$ref": "#/$defs/pin" },
         "reference_handoff": { "$ref": "#/$defs/pin" },
+        "runtime": { "$ref": "#/$defs/pin" },
         "dependency_archives": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/signedArchive" } }
       }
     }

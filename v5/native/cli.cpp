@@ -6,6 +6,7 @@
 #include "regular_release.hpp"
 #include "frame_ordinary.hpp"
 #include "bulk_qualification.hpp"
+#include "boxed_qualification.hpp"
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -24,6 +25,7 @@ int main(int argc, char **argv) try {
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
                  "mine-corpus PLAN SHA256 [--preflight] | "
+                 "boxed-development DECISION SHA256 | "
                  "export-measured-bulk QUEUE ORIGINAL_WORKER | "
                  "publish-bulk-frame-union PROPOSAL SHA256 | "
                  "review-bulk-eligibility PACKAGE SHA256 INVENTORY SHA256 | "
@@ -57,6 +59,12 @@ int main(int argc, char **argv) try {
     advance(work,std::numeric_limits<unsigned>::max());
     std::cout << dump(finish_bulk_qualification(work));
     return 0;
+  }
+  if (cmd == "boxed-development") {
+    check(argc==4,"Expected the exact boxed development decision");
+    const auto result=boxed_development(fs::canonical(argv[2]),argv[3]);
+    std::cout<<dump(result);
+    return result["verified"].asUInt()==result["development_controls"].asUInt() ? 0 : 1;
   }
   if (cmd == "qualify-bulk") {
     check(argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--preflight"),

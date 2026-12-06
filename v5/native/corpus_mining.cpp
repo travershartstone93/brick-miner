@@ -1,4 +1,6 @@
 #include "bulk_qualification.hpp"
+#include "boxed_qualification.hpp"
+#include "json_program.hpp"
 #include "sqlite_projection.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
@@ -819,7 +821,7 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   std::set<std::string> covered,fresh,source_ids;
   const auto compared=comparisons(plan,covered);
   for (const auto &r : plan["reserved_evidence"]) reserve_known(r,covered);
-  const auto runtime=object({{"cpp17-source",pin(v5_root()/adapter)}});
+  auto runtime=object({{"cpp17-source",pin(v5_root()/adapter)}});
   auto jobs=object(), all=array(), source_receipts=array(), counts=object();
   unsigned scanned=0;
   std::uintmax_t scheduled_bytes=0;
@@ -827,6 +829,37 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
 
   for (const auto &source : targets) {
     const auto package=source["package"].asString();
+    if (source["kind"]=="jq_program_parts") {
+      check(package=="jq" && source_ids.insert(package).second,"Repeated JSON program source");
+      const auto census=json_program_census(source,keyring);
+      source_receipts.append(census["report"]);
+      runtime["jq-program"]=census["runtime"];
+      for (auto row : census["records"]) {
+        auto state=row["status"].asString();
+        if (row.isMember("job")) {
+          const auto job=row["job"].asString();
+          const auto &candidate=census["jobs"][job];
+          const auto name=candidate["operation"].asString();
+          const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
+          if (covered.contains(name) || fresh.contains(name)) state="existing_or_equivalent_json_behavior";
+          else if (jobs.size()>=cap) state="cohort_attempt_cap";
+          else if (scheduled_bytes+bytes>12*1024*1024) state="cohort_materialization_byte_cap";
+          else {
+            check(!jobs.isMember(job),"JSON program qualification job identity repeated");
+            jobs[job]=candidate;
+            fresh.insert(name);
+            scheduled_bytes+=bytes;
+            state="enrolled";
+          }
+          row["status"]=state;
+          if (state!="enrolled") row.removeMember("job");
+        }
+        all.append(row);
+        counts[state]=counts[state].asUInt()+1;
+      }
+      scanned+=census["records"].size();
+      continue;
+    }
     if (source["kind"]=="gnumeric_boxed_source" || source["kind"]=="program_source_census") {
       const bool boxed=source["kind"]=="gnumeric_boxed_source";
       if (boxed)
@@ -834,9 +867,55 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
       const auto census=boxed ? glean_gnumeric(source,keyring,covered) :
                                  program_source_census(source["discovery"],source_ids);
       source_receipts.append(census["report"]);
-      for (const auto &row : census["records"]) {
+      J capsule, declarations;
+      std::map<std::string,J> reviewed;
+      if (boxed && source.isMember("runtime")) {
+        const auto directory=boxed_runtime_directory(source["runtime"]);
+        capsule=load(directory/"runtime.json");
+        const auto &report=census["report"];
+        check(capsule["source_archive"]==report["signed_binary"] &&
+              report["host_package_matches"].asUInt()==report["host_dependencies"].size() &&
+              report["host_unavailable_needed"].empty(),"Boxed runtime lease crosses the signed source or host");
+        for (const auto &name : report["signed_dependency_members"].getMemberNames())
+          if (name.starts_with("lib"))
+            check(capsule["files"][name]==report["signed_dependency_members"][name]["elf"]["sha256"],
+                  "Boxed runtime capsule changes a signed dependency");
+        declarations=load(pinned_projection_input(source["reference_handoff"],manifest_limit));
+        for (const auto &decl : declarations["declarations"])
+          reviewed.emplace(decl["candidate_id"].asString(),decl);
+        runtime["boxed-gnumeric"]=source["runtime"];
+      }
+      for (auto row : census["records"]) {
+        auto state=row["status"].asString();
+        if (capsule.isObject() && row["distinguishing_cases"].isArray()) {
+          try {
+            const auto key=row["reference_candidate_id"].asString();
+            check(reviewed.contains(key),"Missing boxed reference identity");
+            const auto &report=census["report"];
+            auto source_row=object({{"package","gnumeric"},{"version","1.12.62"},{"archive",report["source_archive"]},
+                {"licenses",array({"GPL-2.0-or-later"})},{"notice_members",array({report["notice_member"]})}});
+            auto candidate=boxed_candidate(row,reviewed.at(key),source_row);
+            const auto name=candidate["operation"].asString();
+            const auto &scope=candidate["boxed"];
+            check(scope["module_sha256"]==capsule["files"][scope["module"].asString()],
+                  "Boxed runtime capsule is missing the exact module");
+            check(!covered.contains(name) && !fresh.contains(name),"Existing or equivalent boxed behavior");
+            check(jobs.size()<cap,"cohort_attempt_cap");
+            const auto job="family-bulk-"+key.substr(0,24);
+            check(!jobs.isMember(job),"Boxed qualification job identity repeated");
+            const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
+            check(scheduled_bytes+bytes<=12*1024*1024,"cohort_materialization_byte_cap");
+            jobs[job]=candidate;
+            row["job"]=job;
+            scheduled_bytes+=bytes;
+            fresh.insert(name);
+            state="enrolled";
+          } catch (const std::exception &error) {
+            state=error.what();
+          }
+          row["status"]=state;
+        }
         all.append(row);
-        const auto state=row["status"].asString();
         counts[state]=counts[state].asUInt()+1;
       }
       scanned+=census["records"].size();

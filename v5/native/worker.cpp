@@ -465,6 +465,12 @@ Result launch(const Job &job, const Path &work, const Path &out,
       ro(work.parent_path() / "preflight.json");
       if (batch["freeze"]["native_scope"]["native_type"] == "gsl_scalar")
         ro(batch["freeze"]["runtime"]["libgsl.so.28"]["path"].asString());
+      if (batch["freeze"]["runtime"].isMember("boxed-gnumeric"))
+        ro(Path(batch["freeze"]["runtime"]["boxed-gnumeric"]["path"].asString()).parent_path());
+      if (batch["freeze"]["runtime"].isMember("jq-program")) {
+        const auto discovery=Path(batch["freeze"]["runtime"]["jq-program"]["path"].asString());
+        ro(discovery.parent_path());
+      }
     }
     else
       ro(runs / family_detached_review);

@@ -1,4 +1,6 @@
 #include "bulk_qualification.hpp"
+#include "boxed_qualification.hpp"
+#include "json_program.hpp"
 #include "bundle.hpp"
 #include "database.hpp"
 #include "sqlite_projection.hpp"
@@ -226,7 +228,8 @@ J register_member(const J &candidate) {
       {"call","brick_miner::" + candidate.get("wrapper",candidate["operation"]).asString()},
       {"from","in:" + candidate["profile"]["from"].asString()},{"to","out:application/json"},
       {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
-  if (candidate["profile"]["id"]==corpus_program_profile)
+  if (candidate["profile"]["id"]==corpus_program_profile || candidate["profile"]["id"]==boxed_profile ||
+      candidate["profile"]["id"]==json_program_profile)
     task["origin"]="mined_application";
   return task;
 }
@@ -311,7 +314,8 @@ J oracle(const J &candidate,const J &runtime,const Path &out) {
   return disposition;
 }
 
-J exercise_cases(const Path &executable,const J &cases,const Path &work,bool diagnostic,const Path &native_module={}) {
+J exercise_cases(const Path &executable,const J &cases,const Path &work,bool diagnostic,const Path &native_module={},
+                 const Path &boxed_runtime={},const Path &json_runtime={},const std::string &json_service={}) {
   auto observed=array();
   unsigned n=0;
   for (const auto &test : cases) {
@@ -325,25 +329,37 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
     auto args=sandbox(executable,data);
     if (!native_module.empty())
       args.insert(args.end()-1,{"--ro-bind",native_module,native_module});
+    if (!boxed_runtime.empty())
+      args.insert(args.end()-1,{"--ro-bind",boxed_runtime,boxed_mount,"--setenv","HOME","/tmp",
+                               "--setenv","GSETTINGS_BACKEND","memory"});
+    if (!json_runtime.empty())
+      for (const auto *asset : {"file-part.so","libjq.so.1"})
+        args.insert(args.end()-1,{"--ro-bind",json_runtime/asset,Path(json_program_mount)/json_service/asset});
     append(args,{"input","output"});
-    const auto result=execute(args,{.seconds=4,.probe_limits=true,.max_output_bytes=65536});
+    const auto result=execute(args,{.seconds=boxed_runtime.empty() ? 4 : 12,.probe_limits=true,.max_output_bytes=65536});
     const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
     auto witness=object({{"input_sha256",sha(raw)},{"exit",result.status},{"value",observed_value},
                           {"destination_preserved",refuse && fs::is_regular_file(data / "output") && bytes(data / "output") == "prior"}});
     const bool native=test.isMember("native_comparators");
-    const auto differences=native ? native_mismatches(test,observed_value) : array();
+    const bool boxed=test["boxed_comparator"].asBool();
+    const bool json=test["json_program_comparator"].asBool();
+    const auto differences=native ? native_mismatches(test,observed_value) :
+        boxed ? boxed_mismatches(test["expected"],observed_value) : array();
     if (native) {
       witness["native_cases"]=test["expected"].size();
       witness["native_mismatches"]=differences;
     }
+    if (boxed) witness["boxed_mismatches"]=differences;
     if (diagnostic)
       witness["diagnostic"] = result.err;
     observed.append(witness);
-    if (diagnostic || (native && !differences.empty()))
+    const bool same = native || boxed ? differences.empty() : json ? json_program_equal(observed_value,test["expected"]) :
+        dump(observed_value)==dump(test["expected"]);
+    if (diagnostic || ((native || boxed || json) && !same))
       write(work / "observations.json",observed);
     check(bytes(data / "input") == raw &&
           (refuse ? result.status == 1 && bytes(data / "output") == "prior" :
-           result.status == 0 && (native ? differences.empty() : dump(observed_value) == dump(test["expected"]))) &&
+           result.status == 0 && same) &&
           (!diagnostic || !refuse || result.err == test["refusal_reason"].asString() + "\n"),
           "Bulk output or input preservation differs from independent observation at case " + std::to_string(n-1));
   }
@@ -423,7 +439,12 @@ J exercise(const J &candidate,const J &direct,const Path &parent,const Path &out
   const bool gsl=candidate["profile"]["id"]==gsl_bulk_profile;
   const auto payload=complex || stdlib || gsl ? inspect_native_payload(executable,runtimes,stdlib || gsl,gsl) : J{};
   const Path module=gsl ? runtimes["libgsl.so.28"]["path"].asString() : "";
-  const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false,module);
+  const Path boxed=candidate["profile"]["id"]==boxed_profile ? boxed_runtime_directory(runtimes["boxed-gnumeric"]) : Path{};
+  const Path json=candidate["profile"]["id"]==json_program_profile ? json_program_runtime(candidate) : Path{};
+  if (!boxed.empty())
+    write(out/"ordinary-launch.json",object({{"program_sha256",digest(executable)},{"runtime",runtimes["boxed-gnumeric"]}}));
+  const auto observed=exercise_cases(executable,direct["cases"],out / "case-data",false,module,boxed,json,
+      candidate["materialization"]["file_service"]["sha256"].asString());
   auto receipt=object({{"row",row},{"ordinary_complete",1},{"exact_removal_complete",0},{"observations",observed},
       {"header_sha256",sha(header)},{"program_sha256",digest(executable)}});
   if (complex || stdlib || gsl)
@@ -455,7 +476,10 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
   write(out / "probe-start.json",object({{"profile",candidate["profile"]["id"]},{"executable_sha256",digest(executable)}}));
   const auto &cases = candidate["cases"];
   const Path module=gsl ? runtimes["libgsl.so.28"]["path"].asString() : "";
-  const auto observed = exercise_cases(executable,cases,out / "direct-cases",true,module);
+  const Path boxed=candidate["profile"]["id"]==boxed_profile ? boxed_runtime_directory(runtimes["boxed-gnumeric"]) : Path{};
+  const Path json=candidate["profile"]["id"]==json_program_profile ? json_program_runtime(candidate) : Path{};
+  const auto observed = exercise_cases(executable,cases,out / "direct-cases",true,module,boxed,json,
+      candidate["materialization"]["file_service"]["sha256"].asString());
   // Compare observed input, return and refusal behavior without identities or planned output roles.
   auto behavior = array();
   for (const auto &row : observed)
@@ -636,27 +660,24 @@ void verify_bulk_dispatch(const J &batch,const Path &work) {
         "Bulk candidate set differs from the spent reservation");
 }
 
-void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,const Path &out) {
-  const auto preflight=work.parent_path() / "preflight.json";
-  const auto &worker=batch["freeze"]["environment"]["worker"];
-  check(digest(preflight) == batch["freeze"]["preflight_sha256"].asString() &&
-        digest("/proc/self/exe") == worker.asString(),"Bulk attempt crossed its pinned worker");
-  const auto &candidate=batch["candidates"][id];
-  const auto &runtimes=batch["freeze"]["runtime"];
+namespace {
+void qualify_candidate(const J &candidate,const J &runtimes,const Path &parent,const Path &out) {
   const auto &runtime=runtimes[candidate.get("runtime_id",candidate["family"]).asString()];
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
-  for (const auto &entry : batch["freeze"]["runtime"])
+  for (const auto &entry : runtimes)
     check(digest(entry["path"].asString()) == entry["sha256"].asString(),"Bulk worker runtime changed");
   const bool mpfr = candidate["profile"]["id"] == "mpfr-rounded";
   const bool native = candidate["profile"]["id"] == "native-abi-batch";
   const bool stdlib = candidate["profile"]["id"] == stdlib_bulk_profile;
   const bool gsl = candidate["profile"]["id"] == gsl_bulk_profile;
   const bool program = candidate["profile"]["id"] == corpus_program_profile;
-  const bool numeric = native || stdlib || gsl || mpfr || program || candidate["profile"]["id"] == "gmp-integer";
+  const bool boxed = candidate["profile"]["id"] == boxed_profile;
+  const bool json = candidate["profile"]["id"] == json_program_profile;
+  const bool numeric = native || stdlib || gsl || mpfr || program || boxed || json || candidate["profile"]["id"] == "gmp-integer";
   std::string header;
   if (numeric) {
-    check(batch["freeze"][native || stdlib || gsl ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
-    header = program ? corpus_program_header(candidate) :
+    header = boxed ? boxed_candidate_header(candidate) : json ? json_program_header(candidate) :
+             program ? corpus_program_header(candidate) :
              gsl ? gsl_candidate_header(candidate,runtimes) :
              stdlib ? stdlib_candidate_header(candidate) :
              native ? native_candidate_header(candidate,runtime) :
@@ -672,13 +693,42 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
     if (!numeric)
       header=candidate_header(candidate,runtime);
     save(out / "adapter.hpp",header);
-    const auto integration=exercise(candidate,direct,batch["parent"].asString(),out,header,{},runtimes);
+    const auto integration=exercise(candidate,direct,parent,out,header,{},runtimes);
     write(out / "integration.json",integration);
     result["ordinary_qualified"]=true;
     result["disposition"]="ordinary-qualified";
     result["behavior_sha256"]=direct["behavior_sha256"];
   }
   write(out / "result.json",result);
+}
+} // namespace
+
+void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,const Path &out) {
+  const auto preflight=work.parent_path() / "preflight.json";
+  const auto &worker=batch["freeze"]["environment"]["worker"];
+  check(digest(preflight) == batch["freeze"]["preflight_sha256"].asString() &&
+        digest("/proc/self/exe") == worker.asString(),"Bulk attempt crossed its pinned worker");
+  const auto &candidate=batch["candidates"][id], &profile=candidate["profile"]["id"];
+  const bool native=profile=="native-abi-batch" || profile==stdlib_bulk_profile || profile==gsl_bulk_profile;
+  const bool numeric=native || profile=="mpfr-rounded" || profile=="gmp-integer" ||
+      profile==corpus_program_profile || profile==boxed_profile || profile==json_program_profile;
+  check(!numeric || batch["freeze"][native ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
+  qualify_candidate(candidate,batch["freeze"]["runtime"],batch["parent"].asString(),out);
+}
+
+J exercise_boxed_development(const J &candidate,const J &runtime,const Path &parent,const Path &out) {
+  check(candidate["profile"]["id"]==boxed_profile,"Development hook only accepts a boxed worker");
+  const auto origin=fs::current_path();
+  fs::current_path(out);
+  try {
+    qualify_candidate(candidate,object({{"boxed-gnumeric",runtime}}),parent,out);
+    fs::current_path(origin);
+    fs::remove_all(out/".test-programs");
+    return load(out/"result.json");
+  } catch (...) {
+    fs::current_path(origin);
+    throw;
+  }
 }
 
 namespace {
