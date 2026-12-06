@@ -2,6 +2,7 @@
 #include "boxed_qualification.hpp"
 #include "json_program.hpp"
 #include "standard_program_reference.hpp"
+#include "native_file_program.hpp"
 #include "sqlite_projection.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
@@ -825,54 +826,87 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   const auto compared=comparisons(plan,covered);
   for (const auto &r : plan["reserved_evidence"]) reserve_known(r,covered);
   auto runtime=object({{"cpp17-source",pin(v5_root()/adapter)}});
+  if (plan.isMember("native_file_header_stage")) {
+    (void)native_file_header_stage(plan["native_file_header_stage"]);
+    runtime["native-file-header-stage"]=plan["native_file_header_stage"];
+  }
   auto jobs=object(), all=array(), source_receipts=array(), counts=object();
   unsigned scanned=0;
   std::uintmax_t scheduled_bytes=0;
   const auto keyring=pinned_projection_input(plan["source_keyring"],8*1024*1024);
+  const auto enroll_program_files=[&](const J &census,const char *runtime_id,const char *duplicate) {
+    source_receipts.append(census["report"]);
+    if (!census["runtime"].isNull())
+      runtime[runtime_id]=census["runtime"];
+    for (auto row : census["records"]) {
+      auto state=row["status"].asString();
+      if (row.isMember("job")) {
+        const auto job=row["job"].asString();
+        const auto &candidate=census["jobs"][job];
+        const auto name=normalized(candidate["operation"].asString());
+        const auto member=normalized(candidate["declaration"]["symbol"].asString());
+        const auto group=normalized(candidate["semantics"]["operation"].asString());
+        const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
+        if (candidate["profile"]["id"]==native_file_profile && !runtime.isMember("native-file-header-stage"))
+          state="ordinary_native_header_staging_pending";
+        else if (covered.contains(name) || fresh.contains(name) || covered.contains(member) ||
+            covered.contains(group)) state=duplicate;
+        else if (jobs.size()>=cap) state="cohort_attempt_cap";
+        else if (scheduled_bytes+bytes>12*1024*1024) state="cohort_materialization_byte_cap";
+        else {
+          check(!jobs.isMember(job),"Native program qualification job identity repeated");
+          jobs[job]=candidate;
+          fresh.insert(name);
+          scheduled_bytes+=bytes;
+          state="enrolled";
+        }
+        row["status"]=state;
+        if (state!="enrolled") row.removeMember("job");
+      }
+      all.append(row);
+      counts[state]=counts[state].asUInt()+1;
+    }
+    scanned+=census["records"].size();
+  };
 
   for (const auto &source : targets) {
     const auto package=source["package"].asString();
+    if (source["kind"]=="native_file_programs") {
+      static const std::regex package_name("[a-z0-9][a-z0-9_.+-]{0,80}");
+      const auto &verifier=source["verifier"];
+      check(std::regex_match(package,package_name) && source_ids.insert(package).second &&
+            verifier.isString() && !verifier.asString().empty() && verifier.asString().size()<=80,
+            "Native file source has no distinct package or verifier");
+      const auto evidence=load(pinned_projection_input(source["manifest"],manifest_limit));
+      const auto &declarations=evidence["declarations"];
+      check(evidence["schema"]=="unllm.native-file-program-source/1" &&
+            evidence["source"]["package"]==package && evidence["independent"].isObject() &&
+            declarations.isArray() && declarations.size()<=4096,
+            "Native file source evidence crossed the package or manifest schema");
+      constexpr auto state="native_file_family_evidence_verifier_pending";
+      std::set<std::string> identities;
+      for (const auto &row : declarations) {
+        const auto &identity=row["identity"];
+        const auto id=sha(dump(array({package,identity}),false));
+        check(identity.isObject() && !identity.empty() && identities.insert(id).second,
+              "Native file source repeated or omitted a declaration identity");
+        all.append(object({{"source",package},{"passive_id",id},{"entry",identity},{"status",state}}));
+      }
+      scanned+=declarations.size();
+      counts[state]=counts[state].asUInt()+declarations.size();
+      source_receipts.append(object({{"id",package},{"manifest",source["manifest"]},{"verifier",verifier},
+          {"disposition",state},{"declared",declarations.size()},{"qualified",0},{"candidate_attempts",0}}));
+      continue;
+    }
     if (source["kind"]=="standard_program_reference") {
       check(package=="ecl" && source_ids.insert(package).second,"Repeated standard program source");
-      const auto census=standard_program_reference_census(source,keyring);
-      source_receipts.append(census["report"]);
-      for (const auto &row : census["records"]) {
-        all.append(row);
-        const auto status=row["status"].asString();
-        counts[status]=counts[status].asUInt()+1;
-      }
-      scanned+=census["records"].size();
+      enroll_program_files(standard_program_reference_census(source,keyring),"ecl-standard-runtime",
+                           "existing_or_equivalent_standard_behavior");
       continue;
     }
     if (source["kind"]=="jq_program_parts") {
       check(package=="jq" && source_ids.insert(package).second,"Repeated JSON program source");
-      const auto census=json_program_census(source,keyring);
-      source_receipts.append(census["report"]);
-      runtime["jq-program"]=census["runtime"];
-      for (auto row : census["records"]) {
-        auto state=row["status"].asString();
-        if (row.isMember("job")) {
-          const auto job=row["job"].asString();
-          const auto &candidate=census["jobs"][job];
-          const auto name=candidate["operation"].asString();
-          const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
-          if (covered.contains(name) || fresh.contains(name)) state="existing_or_equivalent_json_behavior";
-          else if (jobs.size()>=cap) state="cohort_attempt_cap";
-          else if (scheduled_bytes+bytes>12*1024*1024) state="cohort_materialization_byte_cap";
-          else {
-            check(!jobs.isMember(job),"JSON program qualification job identity repeated");
-            jobs[job]=candidate;
-            fresh.insert(name);
-            scheduled_bytes+=bytes;
-            state="enrolled";
-          }
-          row["status"]=state;
-          if (state!="enrolled") row.removeMember("job");
-        }
-        all.append(row);
-        counts[state]=counts[state].asUInt()+1;
-      }
-      scanned+=census["records"].size();
+      enroll_program_files(json_program_census(source,keyring),"jq-program","existing_or_equivalent_json_behavior");
       continue;
     }
     if (source["kind"]=="gnumeric_boxed_source" || source["kind"]=="program_source_census") {

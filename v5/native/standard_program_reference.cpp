@@ -1,6 +1,7 @@
 #include "standard_program_reference.hpp"
 #include "sqlite_projection.hpp"
 #include "bulk_qualification.hpp"
+#include "native_file_program.hpp"
 #include <algorithm>
 #include <cmath>
 #include <regex>
@@ -152,6 +153,8 @@ ReferenceObservations verify_observations(const J &reference,const Path &keyring
   const auto &batches=reference["oracle_batches"];
   const auto &origin=reference["provider"]["archive"]["artifact"]["sha256"];
   const auto &oracle=reference["oracle"]["implementation"];
+  const auto domain=reference.isMember("source_inference") ? "unllm.standard-source-derived-case/1" :
+                                                           "unllm.standard-program-case/1";
   check(requests.isArray() && requests.size()<=4500 &&
         reference["counts"]["oracle_attempts"].asUInt()==requests.size() &&
         batches.isArray() && batches.size()<=25 && hash(origin) &&
@@ -177,7 +180,7 @@ ReferenceObservations verify_observations(const J &reference,const Path &keyring
     const auto id=request["id"].asString();
     const auto &source=request["source"];
     check(request["name"].isString() && request["arguments"].isArray() && located(source) &&
-          id==sha(dump(array({"unllm.standard-program-case/1",origin,request["name"],request["arguments"]}),false)) &&
+          id==sha(dump(array({domain,origin,request["name"],request["arguments"]}),false)) &&
           result.requests.emplace(id,request).second,"standard_independent_request_crossed_or_repeated");
     wanted.insert(prefix+source["member"].asString());
   }
@@ -216,7 +219,8 @@ void verify_observed_case(const J &declaration,const J &trial,const ReferenceObs
   const auto request=ledger.requests.find(id), response=ledger.responses.find(id);
   check(request!=ledger.requests.end() && response!=ledger.responses.end() &&
         request->second["name"]==declaration["name"] && request->second["source"]==trial["source"] &&
-        request->second["origin"]==trial["origin"] && dump(request->second["arguments"],false)==dump(trial["arguments"],false) &&
+        request->second["origin"]==trial["origin"] && request->second["derivation"]==trial["derivation"] &&
+        dump(request->second["arguments"],false)==dump(trial["arguments"],false) &&
         response->second["status"]=="observed" && dump(response->second["values"],false)==dump(trial["values"],false),
         "standard_case_crosses_pinned_independent_observation");
   if (trial["origin"]!="sbcl_variation") {
@@ -304,6 +308,149 @@ J verify_link(const J &part,const J &reference,const TrustedParts &trusted) {
   return object({{"service",part["service"]},{"library",part["library"]},{"arity",part["arity"]},
       {"soname",pieces["soname"]},{"signature_symbol",part["symbol"]}});
 }
+
+class SourcePredicates {
+  const J &reference_;
+  std::string prefix_;
+  Files signed_source_;
+
+  std::string located_line(const J &proof) const {
+    const auto found=signed_source_.find(prefix_+proof["member"].asString());
+    check(located(proof) && found!=signed_source_.end() && sha(found->second)==proof["sha256"].asString(),
+          "standard_source_claim_crossed_archive_member");
+    std::size_t offset=0;
+    for (unsigned line=1;line<proof["line"].asUInt();++line) {
+      offset=found->second.find('\n',offset);
+      check(offset!=std::string::npos,"standard_source_claim_crossed_source_line");
+      ++offset;
+    }
+    return found->second.substr(offset,std::min<std::size_t>(4096,found->second.size()-offset));
+  }
+
+public:
+  explicit SourcePredicates(const J &reference,const J &parts) : reference_(reference) {
+    if (!reference.isMember("source_inference") || parts.isNull()) return;
+    prefix_=reference["provider"]["archive_root"].asString()+"/";
+    std::set<std::string> wanted{prefix_+"COPYING",prefix_+"LICENSE"};
+    for (const auto &row : reference["declarations"]) {
+      const auto &proof=row["implementation"];
+      if (row["disposition"]!="prepared_independent_reference" ||
+          !proof["predicate_shape"].asBool() || proof["closure"].size()!=1) continue;
+      wanted.insert(prefix_+proof["closure"][0u]["member"].asString());
+      for (const auto &doc : proof["standard_documents"])
+        wanted.insert(prefix_+doc["entry"]["member"].asString());
+      for (const auto &primitive : proof["abi_primitives"])
+        wanted.insert(prefix_+primitive["declaration"]["member"].asString());
+    }
+    const auto archive=pinned_projection_input(parts["source"],96*1024*1024);
+    signed_source_=corpus_archive_members(archive,wanted);
+  }
+
+  J admit(const J &row,const J &verified,const J &link) const {
+    if (signed_source_.empty() || link.isNull()) return {};
+    const auto &proof=row["implementation"], &closure=proof["closure"];
+    check(proof["status"]=="bounded_source_closure" && proof["predicate_shape"].asBool() &&
+          closure.size()==1 && closure[0u]["symbol"]==row["registration"]["symbol"] &&
+          closure[0u]["parameters"].size()==1 && closure[0u]["value_fields"].empty() &&
+          row["registration"]["fixed_arity"]==J(1) && proof["standard_documents"].size()==1,
+          "standard_source_supported_domain_pending");
+    const auto &node=closure[0u], &doc=proof["standard_documents"][0u], &abi=proof["abi_primitives"];
+    const auto parameter=node["parameters"][0u].asString(), symbol=node["symbol"].asString();
+    const auto source=located_line(node);
+    check(located_line(doc["entry"]).starts_with(doc["signed_declaration"].asString()) &&
+          doc["signed_declaration"].asString().find(" "+symbol+"(")!=std::string::npos,
+          "standard_signed_document_does_not_name_callable");
+    static const std::regex identifier("[A-Za-z_][A-Za-z_0-9]*");
+    check(std::regex_match(symbol,identifier) && std::regex_match(parameter,identifier) &&
+          source.starts_with(symbol+"(cl_object "+parameter+")\n{"),
+          "standard_source_definition_shape_not_supported");
+    const auto end=source.find("\n}");
+    check(end!=source.npos,"standard_source_definition_body_exceeds_bound");
+    auto body=source.substr(source.find('{')+1,end-source.find('{')-1);
+    std::erase_if(body,[](unsigned char c){return std::isspace(c);});
+    const bool enum_read=body.starts_with("cl_typet=ecl_t_of("+parameter+");");
+    if (enum_read)
+      body.erase(0,std::string("cl_typet=ecl_t_of("+parameter+");").size());
+    check(body.starts_with("@(return") && body.ends_with("?ECL_T:ECL_NIL));"),
+          "standard_source_not_simple_total_predicate");
+    auto expression=body.substr(8,body.size()-8-std::string("?ECL_T:ECL_NIL));").size());
+    const std::string arg=enum_read ? "t" : parameter;
+    // The class policy covers reads of the reviewed ECL representation.
+    // It never uses callable names to choose which registrations to enroll.
+    static const std::set<std::string> type_reads{"Null","CONSP","ECL_SYMBOLP","ECL_ATOM",
+        "ECL_COMPLEXP","ECL_CHARACTERP","ECL_NUMBER_TYPE_P","ECL_REAL_TYPE_P","ECL_STRINGP",
+        "ECL_ARRAYP","ECL_VECTORP","ECL_BIT_VECTOR_P","ECL_BASE_STRING_P","ECL_BASE_CHAR_P",
+        "ECL_FIXNUMP","ecl_t_of"};
+    auto used=std::set<std::string>{};
+    if (enum_read) used.insert("ecl_t_of");
+    for (const auto &name : abi.getMemberNames()) {
+      check(abi[name]["role"]=="type_read" && type_reads.contains(name) &&
+            located_line(abi[name]["declaration"]).find(name)!=std::string::npos,
+            "standard_source_predicate_has_unproved_primitive");
+      if (expression.find(name+"("+arg+")")==expression.npos) continue;
+      expression=replace(expression,name+"("+arg+")","1");
+      used.insert(name);
+    }
+    if (enum_read)
+      expression=std::regex_replace(expression,std::regex("t==t_[a-z0-9_]+"),"1");
+    std::erase(expression,'(');
+    std::erase(expression,')');
+    check(!expression.empty() && used.size()==abi.size() &&
+          std::regex_match(expression,std::regex("!?1(?:(?:\\|\\||&&)!?1)*")),
+          "standard_source_predicate_condition_not_supported");
+
+    const auto &donor=reference_["provider"];
+    const auto kinds=array({"nil","truth","text","number","integer","list","vector","bits","char","symbol","keyword","pair","ratio","complex"});
+    auto cases=array();
+    const auto &expected=verified["expected"];
+    bool nil=false,truth=false;
+    for (const auto &out : expected["rows"]) {
+      const auto &values=out["values"];
+      check(values.size()==1 && (values[0u].isNull() || values[0u]==true),
+            "standard_predicate_has_crossed_output_shape");
+      nil|=values[0u].isNull();
+      truth|=values[0u]==true;
+    }
+    check(nil && truth,"standard_predicate_missing_independent_true_or_false");
+    cases.append(object({{"bytes",dump(verified["input"])},{"expected",expected}}));
+    for (bool present : {true,false}) {
+      cases.append(object({{"bytes",dump(object({{"schema","unllm.standard-arguments/1"},
+          {"rows",array({object({{"id","invalid_arity"},{"arguments",array()}})})}}))},{"refuse",true},
+          {"existing_destination",present},{"refusal_reason","Standard service refused the file"}}));
+    }
+    auto operation=row["operation_group"].asString();
+    for (char &c : operation)
+      if (!std::isalnum(static_cast<unsigned char>(c))) c='_';
+    operation="mined_standard_"+operation;
+    const auto signature=object({{"arguments",array({kinds})},{"values",array({array({"nil","truth"})})},
+       {"required",1},{"nonzero_arguments",array()},{"input_limits",object({
+           {"numeric_magnitude",4096},{"sequence_length",128},{"tree_nodes",512},{"depth",14},
+           {"text_bytes",1024},{"id_bytes",96},{"tagged_integers",false}})}});
+    const auto soname=link["soname"].asString();
+    const auto files=object({{"part.so",link["service"]},{soname,link["library"]}});
+    const auto runtime=object({{"entry","part.so"},{"files",object({{"part.so",link["service"]["sha256"]},
+        {soname,link["library"]["sha256"]}})}});
+    const auto declaration=object({{"symbol",symbol},{"member",prefix_+node["member"].asString()},
+      {"line",node["line"]},{"member_sha256",node["sha256"]},{"candidate_id",row["operation_group"]}});
+    auto candidate=object({{"family","ecl"},{"runtime_id","ecl-standard-runtime"},{"operation",operation},
+        {"description",row["meaning"]["standard_name"].asString()+" over bounded Common Lisp values."},
+        {"profile",object({{"id",native_file_profile},{"method","program_source"},{"from","application/json"},
+          {"scope","One inert Common Lisp value per row, one canonical truth value out. The signed implementation reads only type tags."}})},
+        {"standard_program",object({{"operation",row["meaning"]["standard_name"]},
+          {"standard_anchor",doc["standard_document"]},{"standard_sha256",doc["entry"]["sha256"]},
+          {"signature",signature},{"effects",array({"bounded_value_only"})},{"runtime",runtime}})},
+        {"semantics",object({{"operation",row["operation_group"]},{"input_role","ordered neutral Common Lisp values"},
+          {"output_role","ordered canonical Lisp truth values"}})},
+        {"materialization",object({{"files",files}})},{"declaration",declaration},
+        {"source_claim",object({{"definition",node},{"standard",doc},{"closure",proof["normalized_closure_sha256"]},{"type_reads",abi}})},
+        {"source",object({{"package","ecl"},{"version",donor["release"]["version"]},{"archive",donor["archive"]["artifact"]},
+          {"signer",donor["signer"]},{"licenses",donor["release"]["licenses"]},
+          {"notice_members",array({prefix_+"COPYING",prefix_+"LICENSE"})}})},
+        {"adapter_sha256",sha(native_file_header_bytes())},{"cases",cases}});
+    (void)native_file_artifacts(candidate);
+    return candidate;
+  }
+};
 } // namespace
 
 J standard_program_reference_census(const J &source,const Path &keyring) {
@@ -326,12 +473,13 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
           parts.manifest["package"]==frozen["provider"]["binary"]["artifact"],
           "standard_reference_crosses_the_signed_native_donor");
   }
+  const SourcePredicates domains(frozen,parts.manifest);
   std::map<std::string,J> linked;
   for (const auto &part : parts.manifest["declarations"])
     if (part["disposition"]=="linked_native_component")
       check(linked.emplace(part["name"].asString(),part).second,"standard_native_service_repeated");
   std::set<std::string> names;
-  auto records=array(), counts=object();
+  auto records=array(), counts=object(), jobs=object();
   unsigned projected=0, proved_links=0, joined_cases=0;
   for (const auto &entry : decls) {
     const auto &registration=entry["registration"];
@@ -363,6 +511,17 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
         disposition=entry["domain"]["kind"]=="finite_witnesses" ? "standard_source_supported_domain_pending" :
             !frozen.isMember("requests") ? "standard_independent_observation_ledger_pending" :
             row.isMember("native_service") ? "standard_runtime_execution_scope_pending" : "standard_native_service_join_pending";
+        if (frozen.isMember("source_inference") && row.isMember("native_service")) {
+          const auto candidate=domains.admit(entry,verified,row["native_service"]);
+          if (!candidate.isNull()) {
+            const auto job="family-bulk-"+sha(dump(array({entry["operation_group"],entry["registration"],
+                candidate["standard_program"]["signature"]}),false)).substr(0,24);
+            check(!jobs.isMember(job),"standard_ordinary_job_identity_repeated");
+            jobs[job]=candidate;
+            row["job"]=job;
+            disposition="source_domain_and_native_service_verified";
+          }
+        }
       } catch (const std::exception &error) {
         disposition=error.what();
       }
@@ -372,10 +531,10 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
     records.append(row);
   }
   check(linked.empty(),"standard_native_service_is_unmatched");
-  return object({{"records",records},{"report",object({{"id","ecl"},{"reference",source["reference"]},
+  return object({{"records",records},{"jobs",jobs},{"runtime",parts.manifest["runtime"]},{"report",object({{"id","ecl"},{"reference",source["reference"]},
       {"reference_counts",frozen["counts"]},{"all_declarations",decls.size()},{"typed_fixture_projections",projected},
       {"native_parts",source["parts"]},{"verified_native_service_links",proved_links},
       {"verified_independent_case_joins",joined_cases},
-      {"dispositions",counts},{"ordinary_eligible",0},{"candidate_attempts",0}})}});
+      {"dispositions",counts},{"ordinary_eligible",jobs.size()},{"candidate_attempts",0}})}});
 }
 } // namespace v5

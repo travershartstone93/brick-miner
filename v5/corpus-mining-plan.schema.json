@@ -10,6 +10,7 @@
     "reserved_evidence": { "$ref": "#/$defs/evidence" },
     "compiler": { "$ref": "#/$defs/pin" },
     "source_keyring": { "$ref": "#/$defs/pin" },
+    "native_file_header_stage": { "$ref": "#/$defs/pin" },
     "sources": {
       "type": "array",
       "maxItems": 64,
@@ -18,7 +19,8 @@
         { "$ref": "#/$defs/census" },
         { "$ref": "#/$defs/boxed" },
         { "$ref": "#/$defs/jsonProgram" },
-        { "$ref": "#/$defs/standardProgram" }
+        { "$ref": "#/$defs/standardProgram" },
+        { "$ref": "#/$defs/nativeFileProgram" }
       ] }
     },
     "limits": {
@@ -111,6 +113,16 @@
         "reference": { "$ref": "#/$defs/pin" },
         "parts": { "$ref": "#/$defs/pin" },
         "native_build": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "nativeFileProgram": {
+      "type": "object",
+      "required": ["kind", "package", "verifier", "manifest"],
+      "properties": {
+        "kind": { "const": "native_file_programs" },
+        "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.+-]{0,80}$" },
+        "verifier": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "manifest": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {

@@ -9,6 +9,7 @@
 #include "bulk_qualification.hpp"
 #include "boxed_qualification.hpp"
 #include "json_program.hpp"
+#include "native_file_program.hpp"
 #include "upstream_documentation.hpp"
 #include "sqlite_projection.hpp"
 #include "regular_release.hpp"
@@ -636,6 +637,8 @@ J expected_manifest(const Batch &batch, const std::string &bundle_pin, bool hist
   views["category_coverage"] = qualified_category_interface(historical_coverage);
   if (batch.overlay.contains("boxed-formulas.json"))
     views["boxed_formulas"]=object({{"version","unllm.boxed-formula-bindings/1"},{"records","boxed-formulas.json"}});
+  if (batch.overlay.contains("standard-programs.json"))
+    views["standard_programs"]=object({{"version","unllm.standard-program-bindings/1"},{"records","standard-programs.json"}});
   if (!batch.current_import.isNull()) {
     views["current_contract_import"] = object({{"version",batch.current_import["schema"]},
         {"parent_sha256",batch.current_import["requested_scope"]["parent_sha256"]},
@@ -2462,6 +2465,25 @@ J bulk_source_row(const J &source) {
       {"signer",source["signer"]},{"license",source["licenses"]},{"scope","isolated signed corpus batch"}});
 }
 
+J standard_program_rows(const Path &package) {
+  if (!fs::is_regular_file(package/"standard-programs.json")) return array();
+  const auto projection=load(package/"standard-programs.json");
+  check(projection["schema"]=="unllm.standard-program-bindings/1" && projection["bindings"].isArray(),
+        "Expected standard program binding projection");
+  return projection["bindings"];
+}
+
+J standard_program_row(const J &candidate,const J &binding) {
+  auto row=candidate["standard_program"];
+  for (const auto *key : {"logical_id","binding_sha256","contract_sha256"})
+    row[key]=binding[key];
+  return row;
+}
+
+std::string standard_runtime_path(const J &candidate) {
+  return "bundle/runtime/standard-programs/"+candidate["standard_program"]["runtime"]["files"]["part.so"].asString()+"/";
+}
+
 J bulk_contract(const J &candidate,const J &identity,const J &record,const J &direct,
                 const Path &proof,const std::string &file) {
   auto claims=object();
@@ -2476,7 +2498,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
   const bool stdlib=candidate["profile"]["id"] == stdlib_bulk_profile;
   const bool gsl=candidate["profile"]["id"] == gsl_bulk_profile;
   const bool boxed=candidate["profile"]["id"] == boxed_profile;
-  const bool program=boxed || candidate["profile"]["id"] == json_program_profile ||
+  const bool native_file=candidate["profile"]["id"] == native_file_profile;
+  const bool program=boxed || native_file || candidate["profile"]["id"] == json_program_profile ||
       candidate["profile"]["id"] == corpus_program_profile;
   const bool native=candidate["profile"]["id"] == "native-abi-batch" || stdlib || gsl;
   const bool numeric=mpfr || candidate["profile"]["id"] == "gmp-integer";
@@ -2526,7 +2549,8 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
         unicode ? "One Unicode scalar as a JSON integer, at most 64 input bytes." :
         "At most 4096 input bytes with a fixed checksum seed.",array({"scope.json"}));
   claim("postconditions","observed",candidate["description"],array({"standalone.json","integration.json"}));
-  claim("refinements","observed",boxed ? "The signed program descriptor matched independent typed rows with a bounded binary64 comparison." :
+  claim("refinements","observed",native_file ? "Ordered output values matched the independently pinned native file cases." :
+        boxed ? "The signed program descriptor matched independent typed rows with a bounded binary64 comparison." :
         program ? "The extracted entry matched the independently pinned byte relation on the measured inputs." :
         stdlib ? "The frozen signed assertions cover these ordered projections: "+stdlib_observations+"." :
         gsl ? "Returns finite binary64 values as exact bit strings. The scored tuples match the independent "
@@ -2648,6 +2672,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   auto boxed_rows=fs::is_regular_file(parent/"boxed-formulas.json") ?
       load(parent/"boxed-formulas.json")["bindings"] : array();
   const auto inherited_boxed=boxed_rows.size();
+  auto standard_rows=standard_program_rows(parent);
+  const auto inherited_standard=standard_rows.size();
   Files headers;
   for (const auto &member : selected) {
     const auto job=member["job"].asString(), id=member["result"]["candidate"]["operation"].asString();
@@ -2655,6 +2681,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto row=load(work / job / "integration.json")["row"];
     auto task=object({{"id",id},{"call",row["call"]},{"from",row["from"]},{"to",row["to"]},
         {"meaning",candidate["description"]},{"packages",array({"Qt6Core"})}});
+    if (profile["id"]==native_file_profile)
+      task=native_file_task(candidate);
     if (profile["id"]==corpus_program_profile || profile["id"]==boxed_profile ||
         profile["id"]==json_program_profile)
       task["origin"]="mined_application";
@@ -2693,7 +2721,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const auto &decl = candidate["declaration"];
     const bool boxed=candidate["profile"]["id"]==boxed_profile;
     const bool json=candidate["profile"]["id"]==json_program_profile;
-    const bool program=boxed || json || candidate["profile"]["id"]==corpus_program_profile;
+    const bool native_file=candidate["profile"]["id"]==native_file_profile;
+    const bool program=boxed || json || native_file || candidate["profile"]["id"]==corpus_program_profile;
     std::set<std::string> notices{pkg == "gmp" || pkg == "mpfr" ? decl["header"]["member"].asString() : decl["member"].asString()};
     if (pkg == "gmp")
       notices.insert(decl["manual"]["member"].asString());
@@ -2706,7 +2735,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     if (!stdlib_run)
       for (const auto &row : source["notice_members"])
         notices.insert(row.asString());
-    if (program && !boxed && !json) {
+    if (program && !boxed && !json && !native_file) {
       notices.insert(candidate["input_domain"]["source"]["member"].asString());
       for (const auto *key : {"original_members","semantic_evidence"})
         for (const auto &row : candidate["materialized"][key]) notices.insert(row["member"].asString());
@@ -2715,7 +2744,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     const Path source_archive=source["archive"]["path"].asString();
     const auto rights=program ? corpus_archive_members(source_archive,notices) :
                                  packaged_evidence_members(source_archive,notices);
-    if (program && !boxed && !json) {
+    if (program && !boxed && !json && !native_file) {
       check(source["archive"]["sha256"]==digest(source_archive),"Program archive changed before publication");
       for (const auto *key : {"original_members","semantic_evidence"})
         for (const auto &row : candidate["materialized"][key])
@@ -2740,6 +2769,16 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
       const auto identity=candidate["materialization"]["file_service"]["sha256"].asString();
       for (const auto *member : {"file-part.so","libjq.so.1"})
         batch.overlay["bundle/runtime/json-parts/"+identity+"/"+member]=bytes(project_file(runtime,member));
+    }
+    if (native_file) {
+      check(source["archive"]["sha256"]==digest(source_archive) &&
+            decl["member_sha256"]==sha(rights.at(decl["member"].asString())) &&
+            direct["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"] &&
+            observed["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"],
+            "Native file stage crossed its signed definition or measured runtime");
+      const auto directory=standard_runtime_path(candidate);
+      for (const auto &[name,path] : native_file_artifacts(candidate))
+        batch.overlay[directory+name]=bytes(path);
     }
     for (const auto &[name,bytes] : rights)
       save(proof / "upstream" / name,bytes);
@@ -2792,6 +2831,8 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
           {"logical_id",identity["logical_id"]},{"binding_sha256",identity["binding_sha256"]},
           {"contract_sha256",identity["contract_sha256"]}}));
     }
+    if (native_file)
+      standard_rows.append(standard_program_row(candidate,identity));
     const auto entry=seal_exact_archive(proof,batch,identity,object({{"catalog_sha256",parent_pin},{"scope","bulk ordinary qualification"},
         {"source_stage_sha256",queue["freeze_sha256"]}}));
     batch.exact_document["records"].append(entry);
@@ -2818,6 +2859,11 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     batch.overlay["bundle/runtime/boxed-formulas/runtime.json"]=dump(manifest);
     batch.overlay["bundle/headers/boxed_formula_transport.h"]=transport;
     batch.overlay["boxed-formulas.json"]=dump(object({{"schema","unllm.boxed-formula-bindings/1"},{"bindings",boxed_rows}}));
+  }
+  if (standard_rows.size()>inherited_standard) {
+    batch.overlay["standard-programs.json"]=dump(object({
+        {"schema","unllm.standard-program-bindings/1"},{"bindings",standard_rows}}));
+    batch.overlay["bundle/headers/standard_program_transport.h"]=native_file_transport_bytes();
   }
   batch.overlay[qualified_registry]=dump(registry);
   batch.overlay[qualified_records]=dump(batch.exact_document);
@@ -2889,6 +2935,7 @@ J verify_bulk_catalog(const Path &package,const J &manifest) {
   for (const auto &row : load(parent / "class-contracts.json"))
     ids.append(row["provider_id"]);
   const auto defs=load(package / definitions);
+  auto standard_rows=standard_program_rows(parent);
   for (const auto &entry : review["members"]) {
     const auto &binding=entry["binding"];
     const auto id=binding["key"]["binding_id"];
@@ -2898,8 +2945,28 @@ J verify_bulk_catalog(const Path &package,const J &manifest) {
     identity["qualification"]="ordinary-emission-tested";
     check(identity == binding,"Bulk exact binding differs from its staged proof");
     verify_binding_records(file.parent_path(),array({binding}));
+    const auto candidate=load(file.parent_path()/"scope.json")["candidate"];
+    if (candidate["profile"]["id"]==native_file_profile) {
+      check(binding["call"]==native_file_call && binding["header"]==native_file_header &&
+            binding["header_sha256"]==candidate["adapter_sha256"],
+            "Native file row crossed its ordinary callable");
+      const auto &runtime=candidate["standard_program"]["runtime"]["files"];
+      const auto directory=standard_runtime_path(candidate);
+      check(runtime.isObject() && runtime.isMember("part.so"),"Native file row has no pinned service");
+      for (const auto &name : runtime.getMemberNames())
+        check(manifest["files"][directory+name]==runtime[name] &&
+              digest(project_file(package,directory+name))==runtime[name].asString(),
+              "Native file stage runtime differs from measurement");
+      standard_rows.append(standard_program_row(candidate,binding));
+    }
     exact["records"].append(entry);
     ids.append(id);
+  }
+  if (!standard_rows.empty()) {
+    check(manifest["interfaces"]["standard_programs"]==
+        object({{"version","unllm.standard-program-bindings/1"},{"records","standard-programs.json"}}) &&
+        dump(standard_program_rows(package))==dump(standard_rows),
+        "Native file projection changed an inherited or measured row");
   }
   check(dump(exact) == dump(load(package / qualified_records)),"Bulk catalog changed the inherited qualified binding set");
   auto rows=array();
