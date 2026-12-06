@@ -120,6 +120,106 @@ J materialize(J entry, const J &spec, const Path &dir) {
   entry["parts"] = record;
   return entry;
 }
+J discovery_identity(const J &report) {
+  J items = array();
+  for (const auto &project : report["projects"]) {
+    const auto &src = project["source"];
+    J rec = object({{"row", project["row"]}, {"status", project["status"]}});
+    if (src.isObject())
+      for (const auto field : {"archive", "binary", "signature", "recipe",
+                               "release", "signer", "archive_root"})
+        rec[field] = src[field];
+    items.append(rec);
+  }
+  return object({{"policy", report["plan"]},
+                 {"selected", items},
+                 {"fragment", report["mine_corpus_sources"]}});
+}
+J run_phase(const Path &dir, const std::string &slot, const Path &tool,
+            const J &input, const std::string &result_name) {
+  const auto out = dir / slot, manifest = out / result_name,
+             seal = dir / (slot + "-seal.json");
+  const auto artifact = checked(input, 128 * 1024 * 1024);
+  const auto provenance = object({{"tool", pin(tool)}, {"input", input}});
+  if (fs::exists(seal)) {
+    auto old = load(seal);
+    check(old["origin"] == provenance && old["output"] == pin(manifest),
+          "Crossed or changed campaign phase " + slot);
+    return old["output"];
+  }
+  if (fs::exists(out)) {
+    check(fs::is_directory(out) && !fs::is_symlink(out),
+          "Invalid interrupted preparation");
+    auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+    fs::rename(out,
+               dir / ("interrupted-" + slot + "-" + std::to_string(stamp)));
+  }
+  RunOptions opts;
+  opts.wall_ms = 3600000;
+  opts.seconds = 3600;
+  opts.own_process_group = true;
+  opts.max_output_bytes = 4 * 1024 * 1024;
+  auto child = execute({tool, artifact, input["sha256"].asString(), out}, opts);
+  publish(dir / (slot + "-latest.stderr"), child.err, false);
+  check(child.status == 0 && !child.timed_out && !child.output_exhausted,
+        "Source preparation failed at " + slot + "; inspect its saved stderr");
+  auto output = pin(manifest);
+  publish(seal, dump(object({{"origin", provenance}, {"output", output}})));
+  return output;
+}
+J relational_sources(const J &recipe, const Path &dir,
+                     const Path &frozen_registry) {
+  const auto registry = pin(frozen_registry);
+  const auto census = run_phase(
+      dir, "relational-census",
+      companion(recipe["census_tool"], "v5-relational-program-census"),
+      registry, "census.json");
+  const auto sites = load(checked(census));
+  check(sites["schema"] == "unllm.native-relational-program-census/1" &&
+            sites["discovery"] == registry,
+        "Crossed relational discovery");
+  auto material_plan = recipe["build_policy"];
+  check(material_plan.isObject() && !material_plan.isMember("census") &&
+            !material_plan.isMember("projects"),
+        "Materialization policy cannot supply a roster");
+  material_plan["census"] = census;
+  auto buildfile = dir / "relational-build-policy.json";
+  publish(buildfile, dump(material_plan));
+  auto parts =
+      run_phase(dir, "relational-parts",
+                companion(recipe["builder"], "v5-build-relational-parts"),
+                pin(buildfile), "parts.json");
+  auto built = load(checked(parts));
+  check(built["schema"] == "unllm.native-sql-materialization/1" &&
+            built["census"] == census && built["qualification_credit"] == 0,
+        "Crossed relational parts");
+  J entries = array();
+  for (const auto &project : sites["projects"]) {
+    auto package = project["package"].asString();
+    check(std::regex_match(package, std::regex("[a-z][a-z0-9+.-]{0,79}")),
+          "Invalid source package name");
+    auto ref = recipe["reference_policy"];
+    check(ref.isObject() && !ref.isMember("package") &&
+              !ref.isMember("registry") && !ref.isMember("census") &&
+              !ref.isMember("declarations"),
+          "Reference policy cannot supply a roster");
+    ref["registry"] = registry;
+    ref["census"] = census;
+    ref["package"] = package;
+    auto reffile = dir / ("relational-" + package + "-reference-policy.json");
+    publish(reffile, dump(ref));
+    auto evidence = run_phase(
+        dir, "relational-" + package + "-reference",
+        companion(recipe["reference_tool"], "v5-relational-source-evidence"),
+        pin(reffile), "source.json");
+    entries.append(object({{"kind", "native_relational_census"},
+                           {"package", package},
+                           {"manifest", census},
+                           {"materialization", parts},
+                           {"source_reference", evidence}}));
+  }
+  return entries;
+}
 } // namespace
 std::pair<Path, std::string> prepare_source_campaign(const Path &file,
                                                      const std::string &digest,
@@ -171,6 +271,8 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   const auto source_receipt = directory / "discovery-first.json";
   if (!fs::exists(source_receipt))
     publish(source_receipt, child.out);
+  check(discovery_identity(load(source_receipt)) == discovery_identity(report),
+        "Source discovery changed since first preparation");
   publish(directory / "discovery-latest.json", child.out, false);
   J selected = array(), dispositions = array();
   for (auto entry : sources) {
@@ -207,6 +309,17 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
     dispositions.append(object(
         {{"kind", kind}, {"package", entry["package"]}, {"action", action}}));
     selected.append(entry);
+  }
+  if (spec.isMember("native_relational")) {
+    for (const auto &entry : relational_sources(spec["native_relational"],
+                                                directory, source_receipt)) {
+      selected.append(entry);
+      dispositions.append(
+          object({{"kind", entry["kind"]},
+                  {"package", entry["package"]},
+                  {"action",
+                   "native_relational_source_evidence_and_parts_generated"}}));
+    }
   }
   plan["sources"] = selected;
   const auto derived = directory / "qualification-plan.json";

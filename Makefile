@@ -27,6 +27,18 @@ $(BUILD_DIR)/v5-relational-program-census: v5/relational/catalog.cpp v5/program/
 $(BUILD_DIR)/v5-build-relational-parts: v5/relational/build_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
+$(BUILD_DIR)/v5-pg-program-census: v5/relational/pg_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-build-pg-native-parts: v5/relational/pg_build.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-document-check: v5/relational/pg_document_check.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-source-witnesses: v5/relational/pg_witness.cpp v5/relational/pg_literals.hpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
 $(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
 
