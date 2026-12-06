@@ -873,7 +873,10 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
         const auto directory=boxed_runtime_directory(source["runtime"]);
         capsule=load(directory/"runtime.json");
         const auto &report=census["report"];
-        check(capsule["source_archive"]==report["signed_binary"] &&
+        // A cold source resolver stores the verified package under its digest.
+        // Check the retained package too, so relocation cannot conceal changed bytes.
+        (void)pinned_projection_input(capsule["source_archive"],64*1024*1024);
+        check(capsule["source_archive"]["sha256"]==report["signed_binary"]["sha256"] &&
               report["host_package_matches"].asUInt()==report["host_dependencies"].size() &&
               report["host_unavailable_needed"].empty(),"Boxed runtime lease crosses the signed source or host");
         for (const auto &name : report["signed_dependency_members"].getMemberNames())
