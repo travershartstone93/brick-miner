@@ -930,6 +930,32 @@ std::map<std::string,J> relational_materialization(const J &input,const J &censu
   return by_name;
 }
 
+std::pair<Path,Path> signed_relational_release(const J &registry_pin,const J &source,
+                                             const std::string &package,const Path &keyring) {
+  const auto registry=load(pinned_projection_input(registry_pin,manifest_limit));
+  unsigned matches=0;
+  for (const auto &p : registry["projects"])
+    if (p["row"]["package"]==package && p["source"]==source) ++matches;
+  const auto algorithm=source["archive"]["algorithm"].asString();
+  check(matches==1 && source["release"]["package"]==package && source["keyring"]==pin(keyring) &&
+        (algorithm=="sha512" || algorithm=="b2"),"Relational source crosses the signed release");
+  const auto binary=archive_input(source["binary"]["artifact"],128*1024*1024);
+  const auto archive=archive_input(source["archive"]["artifact"],512*1024*1024);
+  const auto recipe=bytes(pinned_projection_input(source["recipe"]["artifact"],1024*1024));
+  signed_source(source,keyring,binary);
+  const auto build=corpus_archive_members(binary,{".BUILDINFO",".PKGINFO"});
+  const auto version=source["release"]["version"].asString();
+  const auto &pkginfo=build.at(".PKGINFO");
+  const auto expected=source["archive"]["expected"].asString();
+  const auto checksum=run({"/usr/bin/"+algorithm+"sum",archive},{.seconds=30,.max_output_bytes=4096});
+  check(!version.empty() && pkginfo.find("pkgname = "+package+"\n")!=std::string::npos &&
+        pkginfo.find("pkgver = "+version+"\n")!=std::string::npos &&
+        build.at(".BUILDINFO").find("\npkgbuild_sha256sum = "+sha(recipe)+"\n")!=std::string::npos &&
+        expected.size()==128 && hex(expected) && recipe.find("'"+expected+"'")!=std::string::npos &&
+        checksum.starts_with(expected+" "),"Relational distribution recipe or source checksum differs");
+  return {binary,archive};
+}
+
 J relational_source_census(const J &input,const J &materialization,const J &reference,
                            const std::string &package,const Path &keyring) {
   const auto evidence=load(pinned_projection_input(input,manifest_limit));
@@ -939,29 +965,9 @@ J relational_source_census(const J &input,const J &materialization,const J &refe
         projects.isArray() && projects.size()==1 && projects[0]["package"]==package,
         "Invalid passive relational source census");
   const auto &project=projects[0], &source=project["source"], &declarations=project["declarations"];
-  const auto registry=load(pinned_projection_input(evidence["discovery"],manifest_limit));
-  unsigned matches=0;
-  for (const auto &p : registry["projects"])
-    if (p["row"]["package"]==package && p["source"]==source) ++matches;
-  check(matches==1 && source["release"]["package"]==package &&
-        source["keyring"]==pin(keyring) && source["archive"]["algorithm"]=="sha512" &&
-        source["archive_root"]=="" && declarations.isArray() && !declarations.empty() &&
-        declarations.size()<=4096,"Relational source crosses the signed release or census scope");
-  const auto binary=archive_input(source["binary"]["artifact"],128*1024*1024);
-  const auto archive=archive_input(source["archive"]["artifact"],512*1024*1024);
-  const auto recipe=bytes(pinned_projection_input(source["recipe"]["artifact"],1024*1024));
-  signed_source(source,keyring,binary);
-  const auto build=corpus_archive_members(binary,{".BUILDINFO",".PKGINFO"});
-  const auto version=source["release"]["version"].asString();
-  const auto &pkginfo=build.at(".PKGINFO");
-  const auto expected=source["archive"]["expected"].asString();
-  const auto checksum=run({"/usr/bin/sha512sum",archive},{.seconds=30,.max_output_bytes=4096});
-  check(!version.empty() && pkginfo.find("pkgname = "+package+"\n")!=std::string::npos &&
-        pkginfo.find("pkgver = "+version+"\n")!=std::string::npos &&
-        build.at(".BUILDINFO").find("\npkgbuild_sha256sum = "+sha(recipe)+"\n")!=std::string::npos &&
-        expected.size()==128 && hex(expected) && recipe.find("'"+expected+"'")!=std::string::npos &&
-        checksum.starts_with(expected+" "),"Relational distribution recipe or source checksum differs");
-
+  check(source["archive_root"]=="" && declarations.isArray() && !declarations.empty() && declarations.size()<=4096,
+        "Relational census exceeds its archive or declaration scope");
+  const auto [binary,archive]=signed_relational_release(evidence["discovery"],source,package,keyring);
   std::set<std::string> wanted{"LICENSE"};
   for (const auto &row : declarations) {
     wanted.insert(row["source"]["member"].asString());
@@ -1070,6 +1076,150 @@ J relational_source_census(const J &input,const J &materialization,const J &refe
       {"verified_archive_members",static_cast<unsigned>(contents.size())},{"dispositions",counts},
       {"candidate_attempts",0},{"qualified",0}})},{"records",records}});
 }
+
+std::map<std::string,J> postgres_materialization(const J &registration,const J &source) {
+  std::map<std::string,J> parts;
+  if (registration["materialization"].isNull()) return parts;
+  const auto materialized=load(pinned_projection_input(registration["materialization"],manifest_limit));
+  check(materialized["schema"]=="unllm.native-postgres-materialization/1" &&
+        materialized["candidate_executions"]==0 && materialized["qualification_credit"]==0 &&
+        materialized["source"]==source && materialized["census"]==registration["manifest"] &&
+        materialized["parts"].isArray() && materialized["parts"].size()<=1100,
+        "PostgreSQL service manifest crosses its signed census");
+  const auto plan=load(pinned_projection_input(materialized["plan"]));
+  const auto seed=plan["ranking_seed"].asString();
+  check(plan["schema"]=="unllm.materialize-native-postgresql/1" && plan["census"]==registration["manifest"] &&
+        seed.size()<=128 && !seed.empty() && plan["budget"].isUInt() &&
+        materialized["parts"].size()<=plan["budget"].asUInt(),"PostgreSQL service build exceeded scope");
+  static const std::regex identifier("[A-Za-z_][A-Za-z_0-9]*");
+  std::set<std::string> ids;
+  for (const auto &part : materialized["parts"]) {
+    const auto symbol=part["prosrc"].asString(), oid=part["oid"].asString();
+    const auto id=sha(dump(array({"unllm.postgres-native-closure/1",source["archive"]["artifact"]["sha256"],
+        symbol,part["args"],part["prorettype"]}),false));
+    const auto service=pinned_projection_input(part["service"],32*1024*1024);
+    check(std::regex_match(symbol,identifier) && !oid.empty() && part["id"]==id && part["rank"]==sha(id+seed) &&
+          part["linkage"]=="signed_llvm_globaldce_strong_direct_reference" && part["runtime"]==object() &&
+          ids.insert(id).second && service.filename()=="part.so" &&
+          service.parent_path().filename().string()==id.substr(0,26),"PostgreSQL native binding identity differs");
+    const auto exports=run({"/usr/bin/nm","-D","--defined-only",service},{.seconds=5,.max_output_bytes=65536});
+    constexpr auto invoke="_Z12v5_pg_invokeP24FunctionCallInfoBaseDataPm";
+    const auto disassembly=run({"/usr/bin/objdump",std::string("--disassemble=")+invoke,
+        "--no-show-raw-insn",service},{.seconds=5,.max_output_bytes=65536});
+    const std::regex direct_call("\\bcallq?\\s+[0-9a-f]+ <"+symbol+">");
+    check(exports.find(" T unllm_standard_file_1\n")!=exports.npos &&
+          std::regex_search(disassembly,direct_call) && parts.emplace(oid,part).second,
+          "PostgreSQL service lacks its direct source call: "+oid);
+  }
+  return parts;
+}
+
+J postgres_source_census(const J &registration,const Path &keyring) {
+  const auto evidence=load(pinned_projection_input(registration["manifest"],manifest_limit));
+  const auto &source=evidence["source"], &declarations=evidence["declarations"];
+  check(evidence["schema"]=="unllm.pg-native-parts/1" && evidence["package"]=="postgresql" &&
+        evidence["candidate_executions"]==0 && declarations.isArray() && declarations.size()<=4096,
+        "PostgreSQL census is outside passive source scope");
+  const auto [binary,archive]=signed_relational_release(registration["registry"],source,"postgresql",keyring);
+  const auto services=postgres_materialization(registration,source);
+  const auto base=source["archive_root"].asString()+"/";
+  const auto catalog=base+"src/include/catalog/pg_proc.dat", notice=base+"COPYRIGHT";
+  std::set<std::string> wanted{catalog,notice,base+"src/include/catalog/pg_proc.h"}, modules;
+  for (const auto &row : declarations) {
+    const auto &part=row["materialization"];
+    if (row["disposition"]=="extracted_native_closure") {
+      wanted.insert(base+part["source_member"].asString());
+      modules.insert(part["module"].asString());
+    }
+  }
+  check(base.starts_with("postgresql-") && std::ranges::all_of(wanted,member_name) &&
+        std::ranges::all_of(modules,member_name) && !modules.empty(),"PostgreSQL source member is invalid");
+  const auto files=corpus_archive_members(archive,wanted,2*1024*1024);
+  const auto bitcode=corpus_archive_members_bounded(binary,modules,8*1024*1024,64*1024*1024);
+  std::map<std::string,std::string> hashes, module_hashes;
+  for (const auto &[file,content] : files) hashes[file]=sha(content);
+  for (const auto &[file,content] : bitcode) module_hashes[file]=sha(content);
+  const auto &defaults=files.at(base+"src/include/catalog/pg_proc.h");
+  check(evidence["source_catalog_sha256"]==hashes.at(catalog) &&
+        defaults.find("provolatile BKI_DEFAULT(i)")!=defaults.npos &&
+        defaults.find("proisstrict BKI_DEFAULT(t)")!=defaults.npos,
+        "PostgreSQL catalog defaults or pivot differs from signed source");
+  std::map<unsigned,J> entries;
+  std::istringstream lines(files.at(catalog));
+  static const std::regex field(R"pg(\b([a-z_][a-z_0-9]*)\s*=>\s*'((?:[^'\\]|\\.)*)')pg");
+  unsigned n=0, start=0;
+  std::string text;
+  for (std::string line;std::getline(lines,line);) {
+    ++n;
+    if (line.starts_with('{')) {
+      start=n;
+      text.clear();
+    }
+    if (start==0) continue;
+    text+=line+'\n';
+    if (!trim_sql_line(line).ends_with("},") && !trim_sql_line(line).ends_with("}")) continue;
+    auto row=object();
+    for (std::sregex_iterator i(text.begin(),text.end(),field),end;i!=end;++i)
+      row[(*i)[1]]=(*i)[2].str();
+    if (row.isMember("oid")) entries.emplace(start,row);
+    start=0;
+  }
+  auto records=array(), counts=object(), original_counts=object();
+  unsigned linked=0;
+  std::set<std::string> identities;
+  std::set<std::pair<std::string,std::string>> verified_parts;
+  for (const auto &row : declarations) {
+    const auto source_entry=entries.find(row["line"].asUInt());
+    const auto oid=row["oid"].asString(), name=row["proname"].asString();
+    check(source_entry!=entries.end() && row["line"].isUInt() && identities.insert(oid).second,
+          "PostgreSQL census repeats or loses a signed OID");
+    const auto &entry=source_entry->second;
+    for (const auto *field : {"oid","proname","prosrc","proargtypes","prorettype"})
+      check(entry[field]==row[field],"PostgreSQL census changed its signed field: "+oid+" "+field);
+    const auto original=row["disposition"].asString();
+    auto state=original;
+    if (original=="extracted_native_closure") {
+      const auto &part=row["materialization"];
+      const auto member=base+part["source_member"].asString(), module=part["module"].asString();
+      check(part["source_sha256"]==hashes.at(member) && part["module_sha256"]==module_hashes.at(module) &&
+            entry.get("provolatile","i")=="i" && entry.get("proisstrict","t")=="t" &&
+            entry.get("prolang","internal")=="internal" && entry.get("proretset","f")=="f" &&
+            entry.get("prokind","f")=="f","PostgreSQL extracted closure differs from a strict, immutable signed definition: "+oid);
+      const auto &asset=part["part"];
+      if (verified_parts.emplace(asset["path"].asString(),asset["sha256"].asString()).second)
+        (void)pinned_projection_input(asset,8*1024*1024);
+      state="postgres_native_service_and_reference_pending";
+    }
+    const auto service=services.find(oid);
+    if (service!=services.end()) {
+      auto part=service->second;
+      for (const auto *field : {"id","rank","service","driver","runtime","linkage"}) part.removeMember(field);
+      check(part==row && original=="extracted_native_closure",
+            "PostgreSQL service crosses its signed overload or extracted bitcode");
+      ++linked;
+      state="postgres_independent_reference_pending";
+    }
+    original_counts[original]=original_counts[original].asUInt()+1;
+    counts[state]=counts[state].asUInt()+1;
+    auto record=object({{"source","postgresql"},{"meaning",name},{"status",state},
+        {"passive_id",sha(dump(array({"postgresql",source["archive"]["artifact"]["sha256"],oid}),false))},
+        {"entry",object({{"oid",oid},{"line",row["line"]},{"member",catalog},{"sha256",evidence["source_catalog_sha256"]}})},
+        {"declaration",row}});
+    if (service!=services.end())
+      record["materialization"]=object({{"id",service->second["id"]},{"service",service->second["service"]},
+          {"runtime",service->second["runtime"]}});
+    records.append(record);
+  }
+  check(records.size()==entries.size() && dump(original_counts)==dump(evidence["counts"]) && linked==services.size(),
+        "PostgreSQL census does not account for the complete signed catalog");
+  return object({{"report",object({{"id","postgresql"},{"manifest",registration["manifest"]},
+      {"registry",registration["registry"]},{"dispositions",counts},
+      {"materialization",registration["materialization"]},{"linked_services",linked},
+      {"signed_binary",source["binary"]["artifact"]},{"source_archive",source["archive"]["artifact"]},
+      {"notice",object({{"member",notice},{"sha256",hashes.at(notice)}})},
+      {"signed_modules",static_cast<unsigned>(modules.size())},{"native_closures",static_cast<unsigned>(verified_parts.size())},
+      {"candidate_attempts",0},{"qualified",0}})},{"records",records}});
+}
 Files corpus_archive_members_bounded(const Path &path,const std::set<std::string> &wanted,std::size_t max_member,
                                      std::size_t max_total) {
   check(!wanted.empty() && wanted.size()<=8192 && max_member<=max_total && max_total<=64*1024*1024,
@@ -1077,6 +1227,7 @@ Files corpus_archive_members_bounded(const Path &path,const std::set<std::string
   using Reader=std::unique_ptr<archive,decltype(&archive_read_free)>;
   Reader reader(archive_read_new(),archive_read_free);
   check(reader && archive_read_support_filter_gzip(reader.get())==ARCHIVE_OK &&
+        archive_read_support_filter_bzip2(reader.get())==ARCHIVE_OK &&
         archive_read_support_filter_xz(reader.get())==ARCHIVE_OK &&
         archive_read_support_filter_zstd(reader.get())==ARCHIVE_OK &&
         archive_read_support_format_tar(reader.get())==ARCHIVE_OK &&
@@ -1215,6 +1366,13 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
 
   for (const auto &source : targets) {
     const auto package=source["package"].asString();
+    if (source["kind"]=="native_postgres_parts") {
+      check(package=="postgresql" && source_ids.insert(package).second,
+            "Unsupported or repeated PostgreSQL source");
+      enroll_program_files(postgres_source_census(source,keyring),"postgresql",
+                           "existing_or_equivalent_relational_behavior");
+      continue;
+    }
     if (source["kind"]=="native_relational_census") {
       check(package=="duckdb" && source_ids.insert(package).second,
             "Unsupported or repeated relational source");

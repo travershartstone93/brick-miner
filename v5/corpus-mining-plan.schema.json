@@ -22,7 +22,8 @@
         { "$ref": "#/$defs/jsonProgram" },
         { "$ref": "#/$defs/standardProgram" },
         { "$ref": "#/$defs/nativeFileProgram" },
-        { "$ref": "#/$defs/nativeRelationalCensus" }
+        { "$ref": "#/$defs/nativeRelationalCensus" },
+        { "$ref": "#/$defs/postgresParts" }
       ] }
     },
     "limits": {
@@ -136,6 +137,17 @@
         "manifest": { "$ref": "#/$defs/pin" },
         "materialization": { "$ref": "#/$defs/pin" },
         "source_reference": { "$ref": "#/$defs/pin" }
+      }
+    },
+    "postgresParts": {
+      "type": "object",
+      "required": ["kind", "package", "manifest", "registry"],
+      "properties": {
+        "kind": { "const": "native_postgres_parts" },
+        "package": { "const": "postgresql" },
+        "manifest": { "$ref": "#/$defs/pin" },
+        "registry": { "$ref": "#/$defs/pin" },
+        "materialization": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
