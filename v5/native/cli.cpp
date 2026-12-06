@@ -1,4 +1,5 @@
 #include "queue.hpp"
+#include "../standard/program_campaign.hpp"
 #include "family_batch.hpp"
 #include "gap_batch.hpp"
 #include "digest_qualification.hpp"
@@ -24,7 +25,7 @@ int main(int argc, char **argv) try {
                  "export-reviewed-record-digests PARENT QUALIFICATION SHA256 [PACKAGE SHA256] | "
                  "qualify-frame-ordinary DECISION SHA256 [--preflight] | "
                  "qualify-bulk BATCH SHA256 DISCOVERY_MANIFEST SHA256 [--preflight] | "
-                 "mine-corpus PLAN SHA256 [--preflight] | "
+                 "mine-programs CAMPAIGN SHA256 [--preflight] [--offline] | mine-corpus PLAN SHA256 [--preflight] | "
                  "boxed-development DECISION SHA256 | "
                  "export-measured-bulk QUEUE ORIGINAL_WORKER | "
                  "publish-bulk-frame-union PROPOSAL SHA256 | "
@@ -47,14 +48,23 @@ int main(int argc, char **argv) try {
     std::cout << dump(verify(fs::canonical(argv[2]), argv[3]));
     return 0;
   }
-  if (cmd == "mine-corpus") {
-    check(argc==4 || (argc==5 && std::string_view(argv[4])=="--preflight"),"Expected a pinned corpus plan");
-    const auto file=fs::canonical(argv[2]);
-    if (argc==5) {
-      std::cout << dump(corpus_preflight_envelope(file,argv[3]));
+  if (cmd == "mine-corpus" || cmd == "mine-programs") {
+    const bool campaign=cmd=="mine-programs";
+    check(argc>=4 && argc<=(campaign?6:5),"Expected a pinned corpus or source campaign plan");
+    bool preflight=false,offline=false;
+    for(int i=4;i<argc;++i) {
+      const std::string_view option=argv[i];
+      if(option=="--preflight" && !preflight) preflight=true;
+      else if(campaign && option=="--offline" && !offline) offline=true;
+      else throw std::runtime_error("Unknown or repeated corpus option");
+    }
+    auto file=fs::canonical(argv[2]);std::string pin=argv[3];
+    if(campaign)std::tie(file,pin)=miner::prepare_source_campaign(file,pin,offline);
+    if(preflight) {
+      std::cout << dump(corpus_preflight_envelope(file,pin));
       return 0;
     }
-    const auto work=reserve_bulk_qualification(file,argv[3],file,argv[3]);
+    const auto work=reserve_bulk_qualification(file,pin,file,pin);
     std::cout << work.string() << std::endl;
     advance(work,std::numeric_limits<unsigned>::max());
     std::cout << dump(finish_bulk_qualification(work));

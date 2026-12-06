@@ -14,6 +14,10 @@ $(BUILD_DIR)/brick-scan: src/project_scan.cpp
 
 HOST_FLAGS := $(shell pkg-config --cflags Qt6Core jsoncpp)
 HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
+$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
+
 $(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
 
@@ -42,6 +46,7 @@ $(BUILD_DIR)/package-pilot: project-input/package.cpp $(addprefix $(BUILD_DIR)/h
 
 V5_OBJECTS = acquisition integration pilot_api projections retained_import qualified_bindings category_coverage category_discovery database worker queue latch fifo measures xxhash sequences prefix file_qualification binding_identity archive_names decoded_text backfill digest_nomination declaration_rank upstream_documentation gap_admission gap_batch adapter_assessment measurement_discovery exploratory registered_source_pass utc_family family_batch family_preflight sqlite_family_dispatch family_profile family_semantics family_stage reviewed_batch cli
 V5_LIBS = $(HOST_LIBS) -lsqlite3 -larchive
+V5_OBJECTS += program_campaign
 V5_OBJECTS += sqlite_projection sqlite_projection_emission
 V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regular_release frame_ordinary png_qualification
 V5_OBJECTS += bulk_qualification bulk_gmp bulk_mpfr bulk_eligibility bulk_native
