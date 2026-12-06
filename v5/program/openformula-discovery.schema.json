@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unllm:miner:program-openformula-discovery:1",
+  "title": "Boxed OpenFormula source and reference evidence",
+  "type": "object",
+  "required": ["schema", "phase", "input_sha256", "source_archive_sha256", "runtime_outline", "standard", "oracle", "declarations", "counts"],
+  "properties": {
+    "schema": {"const": "unllm.program-openformula-discovery/1"},
+    "phase": {"enum": ["development", "holdout", "full"]},
+    "input_sha256": {"$ref": "#/$defs/sha"},
+    "source_archive_sha256": {"$ref": "#/$defs/sha"},
+    "runtime_outline": {"type": "object", "required": ["modules", "spreadsheet_host", "scope"]},
+    "declarations": {"type": "array", "items": {"$ref": "#/$defs/declaration"}},
+    "counts": {
+      "type": "object",
+      "required": ["sites_scanned", "normative_joins", "independent_requests", "ordinary_eligible", "target_executions"],
+      "properties": {"ordinary_eligible": {"const": 0}, "target_executions": {"const": 0}},
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    }
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "location": {
+      "type": "object",
+      "required": ["member", "sha256"],
+      "properties": {"member": {"type": "string"}, "sha256": {"$ref": "#/$defs/sha"}, "line": {"type": "integer", "minimum": 1}}
+    },
+    "declaration": {
+      "type": "object",
+      "required": ["candidate_id", "registered_name", "entry", "registration", "definition", "abi_header",
+                   "plugin", "descriptor_symbol", "callback", "callback_mode", "argument_abi", "disposition",
+                   "signed_descriptor_exported"],
+      "properties": {
+        "candidate_id": {"$ref": "#/$defs/sha"},
+        "entry": {"$ref": "#/$defs/location"},
+        "registration": {"$ref": "#/$defs/location"},
+        "definition": {"anyOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]},
+        "abi_header": {"$ref": "#/$defs/location"},
+        "callback_mode": {"enum": ["boxed_values", "expression_nodes"]},
+        "signed_descriptor_exported": {"type": "boolean"},
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "arguments", "expected"],
+            "properties": {
+              "id": {"$ref": "#/$defs/sha"},
+              "arguments": {"type": "array"},
+              "expected": {"type": ["number", "boolean", "string", "object", "null"]}
+            }
+          }
+        }
+      },
+      "allOf": [{
+        "if": {"properties": {"disposition": {"const": "independent_reference_prepared_runtime_and_semantic_review_pending"}}},
+        "then": {
+          "required": ["runtime_module", "standard", "cases", "distinguishing_cases"],
+          "properties": {
+            "signed_descriptor_exported": {"const": true},
+            "standard": {"type": "object", "required": ["operation", "section", "line", "sha256", "syntax"]},
+            "distinguishing_cases": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/sha"}}
+          }
+        }
+      }]
+    }
+  }
+}

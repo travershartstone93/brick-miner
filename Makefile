@@ -14,6 +14,9 @@ $(BUILD_DIR)/brick-scan: src/project_scan.cpp
 
 HOST_FLAGS := $(shell pkg-config --cflags Qt6Core jsoncpp)
 HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
+$(BUILD_DIR)/v5-jq-program-parts: v5/reference/jq_program_parts.cpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra $(HOST_FLAGS) -Isrc/host $^ -o "$@" $(HOST_LIBS) $(shell pkg-config --cflags --libs libarchive yaml-cpp)
+
 $(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
@@ -30,6 +33,19 @@ $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 HOST_OBJECTS = common link probes project bundle publication
 $(BUILD_DIR)/project-miner: $(addprefix $(BUILD_DIR)/host/,$(addsuffix .o,$(HOST_OBJECTS) cli))
 	$(CXX) $^ $(HOST_LIBS) -o "$@"
+
+PROGRAM_EVIDENCE = v5/program/main.cpp v5/program/archive.cpp v5/program/import.cpp v5/program/literal.cpp v5/program/table.cpp v5/program/media.cpp v5/program/registry.cpp
+$(BUILD_DIR)/v5-program-source-evidence: $(PROGRAM_EVIDENCE) v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+FORMULA_INTAKE = v5/program/formula_main.cpp v5/program/formula_standard.cpp v5/program/formula_intake.cpp v5/program/archive.cpp
+STANDARD_PROGRAM = v5/program/standard_program.cpp v5/program/standard_lisp.cpp v5/program/standard_oracle.cpp
+FOLLOWTHROUGH = v5/program/followthrough_main.cpp v5/program/followthrough_source.cpp v5/program/registry.cpp $(STANDARD_PROGRAM) $(filter-out v5/program/formula_main.cpp,$(FORMULA_INTAKE))
+$(BUILD_DIR)/v5-program-source-followthrough: $(FOLLOWTHROUGH) v5/program/followthrough.hpp v5/program/formula.hpp v5/program/evidence.hpp v5/program/standard_program.hpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/v5-jq-program-parts
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags libxml-2.0) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --libs libxml-2.0) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-openformula-intake: $(FORMULA_INTAKE) v5/program/formula.hpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags libxml-2.0) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --libs libxml-2.0) -larchive -o "$@"
 
 $(BUILD_DIR)/project-regression: tests/project/regression.cpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/project-miner $(BUILD_DIR)/brick-scan
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
