@@ -63,8 +63,17 @@ Value native_value(const J &v, unsigned depth) {
     return Value(s);
   }
   need(v.isObject() && v.size() == 1, "typed input");
-  if (v.isMember("list")) {
-    const auto &items = v["list"];
+  if (v.isMember("blob")) {
+    auto hex = v["blob"].asString();
+    need(v["blob"].isString() && hex.size() <= 2048 && hex.size() % 2 == 0 &&
+             hex.find_first_not_of("0123456789abcdefABCDEF") == hex.npos,
+         "invalid binary string");
+    const auto bytes = QByteArray::fromHex(QByteArray::fromStdString(hex));
+    return Value::BLOB_RAW(bytes.toStdString());
+  }
+  if (v.isMember("list") || v.isMember("array")) {
+    const bool fixed = v.isMember("array");
+    const auto &items = fixed ? v["array"] : v["list"];
     need(items.isArray() && items.size() > 0 && items.size() <= 32,
          "list arity");
     vector<Value> members;
@@ -73,7 +82,8 @@ Value native_value(const J &v, unsigned depth) {
     const auto kind = members.front().type();
     for (const auto &item : members)
       need(item.type() == kind, "mixed list types");
-    return Value::LIST(kind, std::move(members));
+    return fixed ? Value::ARRAY(kind, std::move(members))
+                 : Value::LIST(kind, std::move(members));
   }
   const auto key = v.getMemberNames().front();
   const auto &datum = v[key];
@@ -86,6 +96,54 @@ Value native_value(const J &v, unsigned depth) {
   need(cast != casts.end() && datum.isString() && datum.asString().size() <= 64,
        "unsupported input type");
   return Value(datum.asString()).DefaultCastAs(cast->second, true);
+}
+std::string statement(const J &arguments, bool aggregate,
+                      vector<Value> &values) {
+  std::string sql = "SELECT " + std::string(local_name) + "(";
+  std::vector<const J *> columns;
+  unsigned length = 0;
+  for (Json::ArrayIndex i = 0; i < arguments.size(); ++i) {
+    if (i)
+      sql += ",";
+    const auto &arg = arguments[i];
+    if (aggregate && arg.isObject() && arg.isMember("series")) {
+      need(arg.size() == 1 && arg["series"].isArray() &&
+               !arg["series"].empty() && arg["series"].size() <= 64,
+           "aggregate series arity");
+      auto n = arg["series"].size();
+      need(columns.empty() || length == n, "aggregate series lengths differ");
+      length = n;
+      sql += "v.c" + std::to_string(columns.size());
+      columns.push_back(&arg["series"]);
+    } else {
+      sql += "?";
+      values.push_back(native_value(arg, 0));
+    }
+  }
+  sql += ")";
+  if (!aggregate)
+    return sql;
+  need(!columns.empty(), "aggregate needs a nonempty input series");
+  sql += " FROM (VALUES ";
+  for (unsigned i = 0; i < length; ++i) {
+    if (i)
+      sql += ",";
+    sql += "(";
+    for (std::size_t j = 0; j < columns.size(); ++j) {
+      if (j)
+        sql += ",";
+      sql += "?";
+      values.push_back(native_value((*columns[j])[i], 0));
+    }
+    sql += ")";
+  }
+  sql += ") AS v(";
+  for (std::size_t j = 0; j < columns.size(); ++j) {
+    if (j)
+      sql += ",";
+    sql += "c" + std::to_string(j);
+  }
+  return sql + ")";
 }
 J neutral_result(const Value &v, unsigned depth) {
   need(depth <= 4, "result nesting");
@@ -111,19 +169,29 @@ J neutral_result(const Value &v, unsigned depth) {
     need(std::isfinite(n), "nonfinite output");
     return n;
   }
+  case LogicalTypeId::BLOB: {
+    const auto &raw = StringValue::Get(v);
+    need(raw.size() <= 8192, "binary result size");
+    J out;
+    out["blob"] = QByteArray(raw.data(), raw.size()).toHex().toStdString();
+    return out;
+  }
   case LogicalTypeId::VARCHAR: {
     auto s = v.GetValue<std::string>();
     need(s.size() <= 8192, "output size");
     return s;
   }
-  case LogicalTypeId::LIST: {
-    auto &items = ListValue::GetChildren(v);
+  case LogicalTypeId::LIST:
+  case LogicalTypeId::ARRAY: {
+    const bool fixed = type.id() == LogicalTypeId::ARRAY;
+    auto &items =
+        fixed ? ArrayValue::GetChildren(v) : ListValue::GetChildren(v);
     need(items.size() <= 512, "list result size");
     J list(Json::arrayValue);
     for (const auto &item : items)
       list.append(neutral_result(item, depth + 1));
     J box;
-    box["list"] = list;
+    box[fixed ? "array" : "list"] = list;
     return box;
   }
   default:
@@ -147,7 +215,7 @@ J neutral_result(const Value &v, unsigned depth) {
 
 // The generated selector constructs the original factory through a direct ELF
 // reference.
-duckdb::ScalarFunctionSet v5_selected_factory();
+bool install_v5_factory(duckdb::ClientContext &, const char *);
 extern "C" int unllm_standard_file_1(const char *input, const char *output) {
   using namespace duckdb;
   try {
@@ -165,15 +233,7 @@ extern "C" int unllm_standard_file_1(const char *input, const char *output) {
     cfg.SetOptionByName("max_temp_directory_size", Value("0B"));
     DuckDB db(nullptr, &cfg);
     Connection connection(db);
-    auto functions = v5_selected_factory();
-    need(!functions.functions.empty(), "empty factory");
-    functions.SetName(local_name);
-    for (auto &fn : functions.functions) {
-      need(fn.stability == FunctionStability::CONSISTENT, "stateful function");
-      fn.name = local_name;
-    }
-    CreateScalarFunctionInfo info(std::move(functions));
-    connection.context->RegisterFunction(info);
+    const bool aggregate = install_v5_factory(*connection.context, local_name);
     J resultRows(Json::arrayValue);
     for (const auto &row : rows) {
       need(row.isObject() && row.size() == 2 && row["id"].isString() &&
@@ -181,14 +241,8 @@ extern "C" int unllm_standard_file_1(const char *input, const char *output) {
                row["arguments"].isArray() && row["arguments"].size() <= 8,
            "malformed argument row");
       vector<Value> args;
-      std::string sql = "SELECT " + std::string(local_name) + "(";
-      for (const auto &v : row["arguments"]) {
-        if (!args.empty())
-          sql += ",";
-        sql += "?";
-        args.push_back(native_value(v, 0));
-      }
-      auto stmt = connection.Prepare(sql + ")");
+      auto sql = statement(row["arguments"], aggregate, args);
+      auto stmt = connection.Prepare(sql);
       need(!stmt->HasError(), "no matching argument shape");
       auto result = stmt->Execute(args, false);
       need(!result->HasError() && result->ColumnCount() == 1,

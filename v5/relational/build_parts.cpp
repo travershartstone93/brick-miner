@@ -34,8 +34,8 @@ void sdk(const Path &package, const Path &dst) {
     if (archive_entry_filetype(e) != AE_IFREG || archive_entry_hardlink(e))
       continue;
     std::string f = archive_entry_pathname(e);
-    if (f != "usr/lib/libduckdb.so" && f != "usr/include/duckdb.hpp" && f != "usr/include/duckdb.h" &&
-        !f.starts_with("usr/include/duckdb/") &&
+    if (f != "usr/lib/libduckdb.so" && f != "usr/include/duckdb.hpp" &&
+        f != "usr/include/duckdb.h" && !f.starts_with("usr/include/duckdb/") &&
         !f.starts_with("usr/share/licenses/"))
       continue;
     Path rel(f);
@@ -62,7 +62,8 @@ void sdk(const Path &package, const Path &dst) {
         "SQL library missing from release");
 }
 bool scoped(const J &d) {
-  if (d["status"] != "native_scalar_part")
+  if (d["status"] != "native_scalar_part" &&
+      d["status"] != "native_aggregate_part")
     return false;
   const auto category =
       Path(d["source"]["member"].asString()).parent_path().filename().string();
@@ -70,7 +71,7 @@ bool scoped(const J &d) {
       "array",  "bit",    "blob",  "date",   "enum",     "geometry",
       "list",   "map",    "math",  "nested", "operator", "operators",
       "string", "struct", "union", "variant"};
-  if (!groups.contains(category))
+  if (d["status"] != "native_aggregate_part" && !groups.contains(category))
     return false;
   const auto &e = d["metadata"];
   return e["description"].isString() && !e["description"].asString().empty() &&
@@ -140,7 +141,8 @@ int main(int argc, char **argv) {
         if (kind == "T" || kind == "W")
           strong.insert(symbol);
       const auto common = work / "service.o", main = work / "driver.o",
-                 single = work / "single.o", set = work / "set.o";
+                 single = work / "single.o", set = work / "set.o",
+                 agg = work / "aggregate.o", aggset = work / "aggregate-set.o";
       auto compile = [&](const Path &input, const Path &output, Strings extra) {
         Strings cmd{
             cc,   "-std=c++20", "-O1", "-g0", "-fPIC", "-I" + inc.string(),
@@ -152,6 +154,9 @@ int main(int argc, char **argv) {
       compile(main_src, main, {});
       compile(thunk_src, single, {});
       compile(thunk_src, set, {"-DUNLLM_SQL_OVERLOAD_SET"});
+      compile(thunk_src, agg, {"-DUNLLM_SQL_AGGREGATE"});
+      compile(thunk_src, aggset,
+              {"-DUNLLM_SQL_AGGREGATE", "-DUNLLM_SQL_OVERLOAD_SET"});
       J holds = array(), parts = array();
       std::map<std::string, J> ranked;
       for (const auto &row : project["declarations"]) {
@@ -188,7 +193,10 @@ int main(int argc, char **argv) {
         const auto sym = row["elf_symbol"].asString();
         const auto obj = d / "native.o";
         const auto template_obj =
-            row["declaration"]["method"] == "GetFunction" ? single : set;
+            row["status"] == "native_aggregate_part"
+                ? (row["declaration"]["method"] == "GetFunction" ? agg : aggset)
+                : (row["declaration"]["method"] == "GetFunction" ? single
+                                                                 : set);
         run({copy, "--redefine-sym", "unllm_source_factory=" + sym,
              template_obj, obj});
         const Path slot = d / "part.so", linked = d / "libduckdb.so",
@@ -212,6 +220,7 @@ int main(int argc, char **argv) {
         parts.append(object(
             {{"id", row["id"]},
              {"rank", rank},
+             {"kind", row["status"]},
              {"name", row["name"]},
              {"elf_symbol", sym},
              {"implementation", row["implementation"]},
