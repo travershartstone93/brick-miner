@@ -69,7 +69,14 @@ void bindings(Module &unit) {
   for (const auto outer:children(ts_tree_root_node(unit.tree.get()))) {
     const auto tag=kind(outer);
     if (tag=="import_statement" || tag=="import_from_statement") {
-      read_import(unit,unit.text,outer,unit.imports);
+      if (std::ranges::any_of(children(outer),[](Node entry){return kind(entry)=="wildcard_import";}))
+        unit.wildcard_import=true;
+      Bindings incoming;
+      read_import(unit,unit.text,outer,incoming);
+      for (const auto &[name,target]:incoming) {
+        if (unit.definitions.contains(name) || unit.imports.contains(name)) unit.uncertain.insert(name);
+        unit.imports[name]=target;
+      }
       continue;
     }
     const auto node=tag=="decorated_definition"?field(outer,"definition"):outer;
@@ -226,7 +233,7 @@ Resolution SourceIndex::resolve(Ref ref) const {
   std::set<Ref> seen;
   while (seen.size()<16 && !ref.name.empty() && seen.insert(ref).second && modules_.contains(ref.module)) {
     const auto &mod=module(ref);
-    if (mod.uncertain.contains(ref.name)) break;
+    if (mod.wildcard_import || mod.uncertain.contains(ref.name)) break;
     if (mod.definitions.contains(ref.name)) {
       out.definition=&mod.definitions.at(ref.name);
       return out;

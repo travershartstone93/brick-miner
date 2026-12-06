@@ -30,7 +30,7 @@ J source_pin(const J &capsule,const J &src) {
     check(!map.isMember(name) || map[name]==digest,"Conflicting runtime module "+name);
     map[name]=digest;
   }
-  check(map.isMember("isympy.py"),"Signed capsule does not contain the discovery entry");
+  check(!map.empty(),"Signed capsule does not contain source modules for the selected provider");
   return map;
 }
 
@@ -45,9 +45,10 @@ struct Catalogs {
         const auto s=it->asString();
         if (field=="behavior_id" || field=="operation_id" || field=="capability" || field=="capability_id" ||
             field=="binding_id" || field=="canonical_id") explicit_ids.insert(s);
-        if (field=="qualified_symbol" || field=="symbol" || field=="source_symbol" || field=="api")
+        if (field=="qualified_symbol" || field=="symbol" || field=="source_symbol" || field=="api" || field=="call")
           explicit_symbols.insert(s);
-        if (field=="closure_sha256" || field=="formula_sha256") formula_digests.insert(s);
+        if (field=="closure_sha256" || field=="formula_sha256" || field=="normalized_formula_sha256")
+          formula_digests.insert(s);
         if (field=="probe_signature_sha256") equivalent_probes.insert(s);
       }
       scan(*it);
@@ -232,6 +233,84 @@ J unique_values(const J &obj) {
   return out;
 }
 
+J decode_atom(const J &encoded,unsigned depth=0) {
+  check(depth<=8 && encoded.isObject() && encoded["type"].isString(),"Unsupported atom");
+  const auto type=encoded["type"].asString();
+  if (type=="integer") {
+    check(encoded.size()==2 && encoded["value"].isString(),"Invalid integer atom");
+    const auto digits=encoded["value"].asString();
+    check(!digits.empty() && digits.size()<=4,"Integer atom out of scope");
+    const auto n=std::stoll(digits);
+    check(n>=-128 && n<=128 && digits==std::to_string(n),"Integer atom out of scope");
+    return J(Json::Int64(n));
+  }
+  if (type=="bool") {
+    check(encoded.size()==2 && encoded["value"].isBool(),"Invalid Boolean atom");
+    return encoded["value"];
+  }
+  if (type=="none") {
+    check(encoded.size()==1,"Invalid null atom");
+    return J();
+  }
+  check((type=="List" || type=="Tuple") && encoded.size()==2 && encoded["items"].isArray() &&
+        encoded["items"].size()<=8,"Invalid ordered collection atom");
+  auto parts=array();
+  for (const auto &item:encoded["items"]) parts.append(decode_atom(item,depth+1));
+  return object({{type=="List"?"list":"tuple",parts}});
+}
+
+J decode_case(const J &row) {
+  check(row.isObject() && row.size()==2 && row["id"].isString() && row["arguments"].isArray() &&
+      row["arguments"].size()<=9,"Invalid argument row");
+  auto args=array();
+  for (const auto &arg:row["arguments"]) args.append(decode_atom(arg));
+  return args;
+}
+
+J preflight(const J &manifest) {
+  check(manifest["schema"]=="unllm.native-file-program-source/1" &&
+        manifest["independent"]["target_executions"]==0,"Unexpected numerical source evidence");
+  std::set<std::string> identities,formulas;
+  unsigned positive=0,refusals=0;
+  for (const auto &row:manifest["declarations"]) {
+    if (row["disposition"]!="prepared_source_fragment_pending_materialization") continue;
+    const auto &identity=row["identity"],&cases=row["cases"];
+    const auto id=identity["canonical_id"].asString();
+    check(identities.insert(id).second && formulas.insert(identity["normalized_formula_sha256"].asString()).second,
+          "Repeated prepared identity "+id);
+    check(row["materialization"].isNull() && cases.isArray() && cases.size()==2 && cases[0]["kind"]=="positive" &&
+        cases[1]["kind"]=="refusal","Unexpected case layout for "+id);
+    const auto proof=pinned_json(row["claim"]["closed_formula"]);
+    check(identity["closure_sha256"]==sha(dump(proof,false)) &&
+        identity["normalized_formula_sha256"]==formula_identity(proof),"Mismatched formula for "+id);
+    const auto &test=cases[0];
+    const auto sent=pinned_json(test["input"]),received=pinned_json(test["expected"]),ledger=pinned_json(test["join"]);
+    const auto &in=sent["rows"],&out=received["rows"];
+    check(sent["schema"]=="unllm.standard-arguments/1" && received["schema"]=="unllm.standard-results/1" &&
+        in.isArray() && !in.empty() && out.isArray() && ledger.isArray() &&
+        in.size()==ledger.size() && in.size()==out.size(),"Unmatched case envelope for "+id);
+    std::set<std::string> row_ids;
+    for (unsigned i=0;i<in.size();++i) {
+      const auto args=decode_case(in[i]);
+      const auto result=expected_value(proof,args);
+      const auto name=in[i]["id"].asString();
+      check(row_ids.insert(name).second && out[i]["id"]==name && ledger[i]["id"]==name &&
+          dump(args,false)==dump(ledger[i]["raw_arguments"],false) && result &&
+          dump(out[i]["values"],false)==dump(array({*result}),false) &&
+          dump(*result,false)==dump(ledger[i]["expected"],false),"Source case mismatch for "+id+" row "+name);
+      ++positive;
+    }
+    const auto refused=pinned_json(cases[1]["input"]);
+    check(refused["schema"]=="unllm.standard-arguments/1" && refused["rows"].isArray() && refused["rows"].size()==1 &&
+        !expected_value(proof,decode_case(refused["rows"][0])),"Reference accepted the arity refusal for "+id);
+    ++refusals;
+  }
+  check(positive>0 && refusals==manifest["counts"]["prepared_source_fragment_pending_materialization"].asUInt(),
+        "Prepared source count does not match the case manifest");
+  return object({{"preflight","passed"},{"prepared_source_fragments",refusals},{"positive_rows",positive},
+      {"reference_refusal_controls",refusals},{"service_executions",0}});
+}
+
 J prepare(const J &design,const J &design_pin,const Path &folder,const Path &tool) {
   const auto census=pinned_json(design["census"]);
   const auto capsule=pinned_json(design["capsule"]);
@@ -256,12 +335,29 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
   auto declarations=array(), counts=object(), families=object();
   std::set<Ref> considered;
   std::set<std::string> closures;
-
+  auto leads=array();
   for (const auto &project:census["projects"]) {
     if (project["project"]!=source["package"]) continue;
-    for (const auto &lead:project["declarations"]) {
+    for (auto lead:project["declarations"]) {
+      const Ref id{lead["module"].asString(),lead["name"].asString()};
+      check(considered.insert(id).second,"Duplicate provisional census identity");
+      lead["intake"]="provisional_census";
+      leads.append(lead);
+    }
+  }
+  const auto census_count=considered.size();
+  if (design.get("include_source_discoveries",false).asBool()) {
+    for (const auto &[id,witnesses]:samples) {
+      if (witnesses.empty() || id.name.starts_with("_") || !considered.insert(id).second) continue;
+      const auto joined=index.resolve(id);
+      if (!joined.definition || !joined.definition->runtime_match ||
+          joined.definition->location.member.find("/tests/")!=std::string::npos) continue;
+      leads.append(object({{"module",id.module},{"name",id.name},{"file",joined.definition->location.member},
+          {"line",joined.definition->location.line},{"intake","signed_typed_source_witness"}}));
+    }
+  }
+  for (const auto &lead:leads) {
       const Ref provisional{lead["module"].asString(),lead["name"].asString()};
-      check(considered.insert(provisional).second,"Duplicate provisional census identity");
       const auto joined=index.resolve(provisional);
       const auto *def=joined.definition;
       const auto id=def?def->id:provisional;
@@ -271,7 +367,7 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
       const auto family=id.module.substr(0,id.module.find('.',id.module.find('.')+1));
       auto row=object({{"identity",object({{"canonical_id",canonical_id},{"symbol",id.name},{"qualified_symbol",symbol},
           {"provisional_module",provisional.module},{"member",lead["file"]},{"line",lead["line"]}})},
-          {"split",split},{"family",family},{"materialization",J()},{"cases",array()}});
+          {"split",split},{"family",family},{"intake",lead["intake"]},{"materialization",J()},{"cases",array()}});
       const auto finalize=[&](const std::string &status) {
         row["disposition"]=status;
         count(counts,status);
@@ -325,11 +421,21 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
         finalize("insufficient_discriminating_variations");
         continue;
       }
-      const auto probe_digest=sha(dump(observed.ledger,false));
-      const auto overlap=catalogs.overlap(canonical_id,symbol,id.name,closure,probe_digest);
+      const auto formula=formula_identity(supported.proof);
+      identity["normalized_formula_sha256"]=formula;
+      auto behavior=object();
+      for (const auto &observation:observed.ledger)
+        behavior[dump(observation["raw_arguments"],false)]=observation["expected"];
+      const auto probe_digest=sha(dump(behavior,false));
+      identity["probe_signature_sha256"]=probe_digest;
+      const auto overlap=catalogs.overlap(canonical_id,symbol,id.name,formula,probe_digest);
       row["catalog_comparison"]=overlap;
-      if (overlap!="no_exact_match_in_pinned_catalogs_semantic_equivalence_unmeasured" || !closures.insert(closure).second) {
-        finalize("overlap_or_alias_excluded");
+      if (overlap!="no_exact_match_in_pinned_catalogs_semantic_equivalence_unmeasured") {
+        finalize("pinned_catalog_overlap_held_for_review");
+        continue;
+      }
+      if (!closures.insert(formula).second) {
+        finalize("normalized_formula_alias_excluded");
         continue;
       }
       auto changed=object();
@@ -364,8 +470,7 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
               {"destination","absent_or_unchanged"}})});
       finalize("prepared_source_fragment_pending_materialization");
     }
-  }
-  check(considered.size()>0,"No provisional numerical declarations found");
+  check(census_count>0,"No provisional numerical declarations found");
   source["capsule"]=design["capsule"];
   source["runtime_member_manifest"]=capsule["manifest"];
   source["runtime_module_archive"]=capsule["modules"];
@@ -375,7 +480,8 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
       {"independent",object({{"tool",pin(tool)},{"inputs",design_pin},{"reference","first-party C++ exact arithmetic and ordered value formula; cross-checked with signed, statically joined upstream assertions"},
           {"target_executions",0},{"catalog_comparisons",catalogs.identities}})},
       {"phase",phase.name},{"counts",counts},{"counts_by_source_family",families},
-      {"inventory",object({{"provisional_names",static_cast<unsigned>(considered.size())},
+      {"inventory",object({{"provisional_names",static_cast<unsigned>(census_count)},
+          {"new_signed_witness_callable_names",static_cast<unsigned>(leads.size()-census_count)},
           {"signed_source_files_considered",static_cast<unsigned>(read_count)},{"parsed_source_modules",static_cast<unsigned>(index.modules().size())},
           {"runtime_modules_matching_signed_source",static_cast<unsigned>(matched)},{"signed_runtime_modules",installed.size()},
           {"source_joined_callable_sample_sets",static_cast<unsigned>(samples.size())}})},
@@ -387,7 +493,13 @@ J prepare(const J &design,const J &design_pin,const Path &folder,const Path &too
 int main(int argc,char **argv) {
   using namespace numeric_parts::evidence;
   try {
-    check(argc==4,"usage: v5-numeric-source-evidence PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY");
+    check(argc==4,"usage: v5-numeric-source-evidence PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY\n"
+        "       v5-numeric-source-evidence --preflight MANIFEST MANIFEST_SHA256");
+    if (std::string_view(argv[1])=="--preflight") {
+      const auto manifest=object({{"path",fs::absolute(argv[2]).string()},{"sha256",argv[3]}});
+      std::cout<<dump(preflight(pinned_json(manifest)));
+      return 0;
+    }
     const auto plan=object({{"path",fs::absolute(argv[1]).string()},{"sha256",argv[2]}});
     const auto design=pinned_json(plan);
     check(design["schema"]=="unllm.numeric-source-evidence-plan/1","Unsupported numerical source evidence plan");

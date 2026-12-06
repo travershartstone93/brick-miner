@@ -72,6 +72,7 @@ struct Module {
   std::map<std::string,Binding> imports;
   std::map<std::string,Definition> definitions;
   std::set<std::string> uncertain;
+  bool wildcard_import=false;
 };
 
 struct Resolution {
@@ -115,6 +116,7 @@ struct Supported {
   std::string refusal;
 };
 Supported derive(const SourceIndex &index,const Definition &candidate);
+std::string formula_identity(const J &proof);
 std::optional<J> expected_value(const J &proof,const J &arguments);
 J variation_cases(const J &seed);
 }
