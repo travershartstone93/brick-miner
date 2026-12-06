@@ -46,6 +46,15 @@ $(BUILD_DIR)/v5-pg-source-witnesses: v5/relational/pg_witness.cpp v5/relational/
 $(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
 RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+ORIGINAL_TYPES = v5/relational/original/types.cpp
+ORIGINAL_PRODUCER = v5/relational/original/main.cpp v5/relational/original/portable.cpp v5/relational/original/inputs.cpp v5/relational/original/grid.cpp $(ORIGINAL_TYPES) v5/relational/source.cpp
+$(BUILD_DIR)/v5-relational-original: $(ORIGINAL_PRODUCER) v5/relational/original/types.hpp v5/relational/original/portable.hpp v5/relational/original/inputs.hpp v5/relational/original/profile.hpp v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --cflags --libs sqlite3) -ldl -larchive -o "$@"
+
+$(BUILD_DIR)/v5-duckdb-original-worker: v5/relational/original/worker.cpp $(ORIGINAL_TYPES) v5/relational/original/types.hpp
+	mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host -isystem "$(DUCKDB_ORIGINAL_SDK)/usr/include" $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(shell pkg-config --libs jsoncpp) -L"$(DUCKDB_ORIGINAL_SDK)/usr/lib" -lduckdb -o "$@"
+
 $(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
