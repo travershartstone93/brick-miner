@@ -1,0 +1,227 @@
+#include "program_campaign.hpp"
+#include <QLockFile>
+#include <QSaveFile>
+#include <chrono>
+#include <iostream>
+#include <regex>
+
+namespace miner {
+namespace {
+J pin(const Path &p) {
+  return object({{"path", p.string()}, {"sha256", sha(bytes(p))}});
+}
+Path checked(const J &record, std::uintmax_t max = 96 * 1024 * 1024) {
+  Path path = record["path"].asString();
+  check(path.is_absolute() && fs::is_regular_file(path) &&
+            fs::file_size(path) <= max && pin(path) == record,
+        "Missing or crossed campaign artifact: " + path.string());
+  return path;
+}
+Path companion(const J &ref, const std::string &name) {
+  const auto file = fs::canonical("/proc/self/exe").parent_path() / name;
+  check(fs::is_regular_file(file) && !fs::is_symlink(file) &&
+            pin(file)["sha256"] == ref["sha256"],
+        "Missing or altered installed companion: " + name);
+  return file;
+}
+void require_discovery_scope(const J &source) {
+  const auto registry = root / "v5" / "family-launch-authorities.json";
+  check(fs::is_regular_file(registry) && !fs::is_symlink(registry),
+        "Missing trusted source registry");
+  const auto entry =
+      load(registry)["approvals"][source["policy"]["sha256"].asString()];
+  check(entry["kind"] == "program-source-discovery" &&
+            entry["resolver_sha256"] == source["tool"]["sha256"],
+        "Source discovery policy and installed resolver have no matching "
+        "authorization");
+}
+void publish(const Path &path, const std::string &data, bool immutable = true) {
+  check(!fs::is_symlink(path), "Refusing a symlinked campaign receipt");
+  if (immutable && fs::exists(path)) {
+    check(fs::is_regular_file(path) && bytes(path) == data,
+          "Existing campaign output changed: " + path.string());
+    return;
+  }
+  QSaveFile file(QString::fromStdString(path.string()));
+  file.setDirectWriteFallback(false);
+  check(file.open(QIODevice::WriteOnly) &&
+            file.write(data.data(), data.size()) ==
+                static_cast<qint64>(data.size()) &&
+            file.commit(),
+        "Cannot commit campaign evidence: " + path.string());
+}
+J materialize(J entry, const J &spec, const Path &dir) {
+  const auto reference = checked(entry["reference"]);
+  const auto params = checked(entry["native_build"]);
+  J build = load(params);
+  check(build["schema"] == "unllm.standard-native-build/1" &&
+            build["reference"] == entry["reference"],
+        "Crossed source-derived standard reference");
+  for (const auto field : {"file_transport", "selector", "file_main"}) {
+    check(!build.isMember(field) || build[field] == spec["assets"][field],
+          "Source attempted to replace transport");
+    const std::map<std::string, std::string> files{
+        {"file_transport", "native_file.cpp"},
+        {"selector", "native_selector.cpp"},
+        {"file_main", "file_main.cpp"}};
+    const auto asset = root / "v5" / "standard" / files.at(field);
+    check(pin(asset)["sha256"] == spec["assets"][field]["sha256"],
+          "Transport differs from installed native source");
+    (void)checked(spec["assets"][field]);
+    build[field] = spec["assets"][field];
+  }
+  const auto build_file = dir / "native-build.json";
+  publish(build_file, dump(build));
+  entry["native_build"] = pin(build_file);
+  const auto builder = companion(spec["tool"], "v5-standard-native-parts");
+  const Path output = dir / "parts", manifest = output / "parts.json",
+             seal = dir / "parts-seal.json";
+  if (!fs::exists(seal)) {
+    if (fs::exists(output)) {
+      check(fs::is_directory(output) && !fs::is_symlink(output),
+            "Invalid partial native build");
+      const auto stamp =
+          std::chrono::system_clock::now().time_since_epoch().count();
+      fs::rename(output, dir / ("interrupted-parts-" + std::to_string(stamp)));
+    }
+    RunOptions opts;
+    opts.wall_ms = 1800000;
+    opts.seconds = 1800;
+    opts.max_output_bytes = 1048576;
+    auto child = execute({builder, build_file,
+                          entry["native_build"]["sha256"].asString(), output},
+                         opts);
+    publish(dir / "last-native-build.stderr", child.err, false);
+    check(child.status == 0 && !child.timed_out,
+          "Source-native materialization failed; see " +
+              (dir / "last-native-build.stderr").string());
+  }
+  const auto record = pin(manifest);
+  if (fs::exists(seal))
+    check(load(seal) == record, "Native materialization receipt changed");
+  const auto parts = load(manifest);
+  check(parts["schema"] == "unllm.standard-native-parts/1" &&
+            parts["plan_sha256"] == entry["native_build"]["sha256"] &&
+            parts["reference"] == entry["reference"] &&
+            parts["candidate_executions"] == 0,
+        "Native source or ABI crossed the campaign");
+  std::set<std::string> libraries;
+  for (const auto &row : parts["declarations"])
+    if (row["disposition"] == "linked_native_component") {
+      (void)checked(row["program"]);
+      (void)checked(row["service"]);
+      // Every published library path is checked, including forward-linked
+      // files.
+      const auto path = row["library"]["path"].asString();
+      if (libraries.insert(path).second)
+        (void)checked(row["library"]);
+    }
+  publish(seal, dump(record));
+  entry["parts"] = record;
+  return entry;
+}
+} // namespace
+std::pair<Path, std::string> prepare_source_campaign(const Path &file,
+                                                     const std::string &digest,
+                                                     bool offline) {
+  check(fs::is_regular_file(file) && fs::file_size(file) <= 4 * 1024 * 1024 &&
+            sha(bytes(file)) == digest,
+        "Campaign plan pin mismatch");
+  const auto spec = load(file);
+  check(spec["schema"] == "unllm.source-campaign/1" &&
+            spec["production_activation"] == false,
+        "Unsupported campaign");
+  auto plan = spec["qualification"];
+  check(plan["schema"] == "unllm.corpus-mining-plan/1" &&
+            !plan.isMember("sources") &&
+            plan["acceptance"]["production_activation"] == false,
+        "Campaign must discover its source roster");
+  require_discovery_scope(spec["discovery"]);
+  const auto resolver = companion(spec["discovery"]["tool"],
+                                  "v5-program-source-followthrough"),
+             policy = checked(spec["discovery"]["policy"]);
+  const auto directory = runs / ("v5-source-campaign-" + digest);
+  check_corpus(directory);
+  fs::create_directories(directory);
+  QLockFile lock(QString::fromStdString((directory / ".source.lock").string()));
+  lock.setStaleLockTime(0);
+  check(lock.tryLock(3000), "Another process owns the source campaign");
+  const auto cache = directory / "release-cache";
+  Strings argv{resolver, policy,
+               spec["discovery"]["policy"]["sha256"].asString(), cache};
+  if (offline)
+    argv.push_back("--offline");
+  RunOptions opts;
+  opts.wall_ms = 3600000;
+  opts.seconds = 3600;
+  opts.max_output_bytes = 32 * 1024 * 1024;
+  auto child = execute(argv, opts);
+  publish(directory / "last-discovery.stderr", child.err, false);
+  check((child.status == 0 || child.status == 2) && !child.timed_out &&
+            !child.output_exhausted && !child.out.empty(),
+        "Release discovery failed; see " +
+            (directory / "last-discovery.stderr").string());
+  const auto report = parse(child.out);
+  check(report["target_executions"] == 0 && report["qualified"] == 0 &&
+            report["projects"].isArray(),
+        "Unexpected source discovery receipt");
+  const auto fragment = checked(report["mine_corpus_sources"]);
+  auto sources = load(fragment);
+  check(sources.isArray() && sources.size() <= 64, "Invalid source fragment");
+  const auto source_receipt = directory / "discovery-first.json";
+  if (!fs::exists(source_receipt))
+    publish(source_receipt, child.out);
+  publish(directory / "discovery-latest.json", child.out, false);
+  J selected = array(), dispositions = array();
+  for (auto entry : sources) {
+    const std::string kind = entry["kind"].asString();
+    std::string action = "source_profile_forwarded";
+    if (kind == "standard_program_reference" &&
+        spec.isMember("standard_native")) {
+      const auto native_dir =
+          directory / ("native-" + entry["reference"]["sha256"].asString());
+      check(std::regex_match(entry["reference"]["sha256"].asString(),
+                             std::regex("[0-9a-f]{64}")),
+            "Invalid derived reference identity");
+      fs::create_directories(native_dir);
+      entry = materialize(entry, spec["standard_native"], native_dir);
+      action = "source_native_parts_built";
+    }
+    if (kind == "gnumeric_boxed_source" && !entry.isMember("runtime") &&
+        spec.isMember("runtime_capsules")) {
+      const auto opportunity = load(checked(entry["opportunity"]));
+      const auto source_hash = opportunity["source"]["sha256"].asString();
+      const auto reference = load(checked(entry["reference_handoff"]));
+      check(source_hash.size() == 64 &&
+                reference["source_archive_sha256"] == source_hash,
+            "Boxed source/reference mismatch");
+      for (const auto &capsule : spec["runtime_capsules"])
+        if (capsule["source_sha256"] == source_hash) {
+          check(!entry.isMember("runtime"), "Ambiguous runtime capsule");
+          (void)checked(capsule["runtime"]);
+          entry["runtime"] = capsule["runtime"];
+          entry["dependency_archives"] = capsule["dependency_archives"];
+          action = "signed_runtime_reused_by_exact_source";
+        }
+    }
+    dispositions.append(object(
+        {{"kind", kind}, {"package", entry["package"]}, {"action", action}}));
+    selected.append(entry);
+  }
+  plan["sources"] = selected;
+  const auto derived = directory / "qualification-plan.json";
+  publish(derived, dump(plan));
+  publish(directory / "preparation.json",
+          dump(object({{"schema", "unllm.source-campaign-preparation/1"},
+                       {"campaign_sha256", digest},
+                       {"registry_policy", spec["discovery"]["policy"]},
+                       {"source_fragment", pin(fragment)},
+                       {"derived_plan", pin(derived)},
+                       {"dispositions", dispositions},
+                       {"candidate_attempts", 0},
+                       {"production_activation", false}})));
+  std::cerr << "Source campaign prepared " << derived << " "
+            << sha(bytes(derived)) << "\n";
+  return {derived, sha(bytes(derived))};
+}
+} // namespace miner
