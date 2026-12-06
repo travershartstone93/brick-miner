@@ -1114,6 +1114,98 @@ std::map<std::string,J> postgres_materialization(const J &registration,const J &
   return parts;
 }
 
+bool postgres_quote(const J &witness,const std::vector<std::string> &lines) {
+  const auto &origin=witness["origin"];
+  const auto first=origin["line"].asUInt()-1;
+  if (first>=lines.size()) return false;
+  const auto text=witness["raw_expression"].asString(), answer=witness["raw_expected"].asString();
+  if (origin["member"]=="doc/src/sgml/func.sgml") {
+    if (lines[first].find("<literal>")==std::string::npos) return false;
+    std::string fragment;
+    for (auto i=first;i<lines.size() && i<=first+12;++i) {
+      fragment+=lines[i]+'\n';
+      if (fragment.find("</returnvalue>")!=fragment.npos) break;
+    }
+    static const std::regex pair(R"(<literal>([^<>]{1,1200})</literal>\s*<returnvalue>([^<>]{1,1200})</returnvalue>)");
+    const auto clean=[](const std::string &value) {
+      auto result=QString::fromStdString(value);
+      result.replace("&lt;","<").replace("&gt;",">").replace("&apos;","'").replace("&quot;","\"")
+            .replace("&nbsp;"," ").replace("&amp;","&");
+      return result.trimmed().toStdString();
+    };
+    std::smatch match;
+    return std::regex_search(fragment,match,pair) &&
+           static_cast<std::size_t>(match.position())<lines[first].size() &&
+           clean(match[1])==text && clean(match[2])==answer;
+  }
+  auto i=first;
+  std::string statement(trim_sql_line(lines[i]));
+  for (;!statement.ends_with(';') && i<first+5 && i+1<lines.size() && statement.size()<1200;)
+    statement+=" "+std::string(trim_sql_line(lines[++i]));
+  static const std::regex query(R"(^\s*select\s+(.*?)\s*;\s*$)",std::regex::icase);
+  static const std::regex alias(R"(\s+as\s+(?:"[^"]{1,80}"|[a-zA-Z_][a-zA-Z_0-9]*)$)",std::regex::icase);
+  static const std::regex separator("-{1,200}");
+  std::smatch match;
+  return i+4<lines.size() && std::regex_match(statement,match,query) &&
+    trim_sql_line(std::regex_replace(match[1].str(),alias,""))==text &&
+    std::regex_match(std::string(trim_sql_line(lines[i+2])),separator) &&
+    trim_sql_line(lines[i+3])==answer && trim_sql_line(lines[i+4])=="(1 row)";
+}
+
+std::map<std::string,J> postgres_witnesses(const J &registration,const J &source,const Path &archive,
+                                          const std::map<std::string,J> &services) {
+  std::map<std::string,J> by_oid;
+  if (registration["source_witnesses"].isNull()) return by_oid;
+  const auto evidence=load(pinned_projection_input(registration["source_witnesses"],manifest_limit));
+  const auto plan=load(pinned_projection_input(evidence["plan"]));
+  check(evidence["schema"]=="unllm.pg-signed-literal-witnesses/1" && evidence["partition"]=="public" &&
+        evidence["candidate_executions"]==0 && evidence["source"]==source["archive"]["artifact"] &&
+        evidence["materialization"]==registration["materialization"] && !services.empty() &&
+        plan["schema"]=="unllm.pg-source-witness-plan/1" && plan["phase"]=="public" &&
+        plan["materialization"]==registration["materialization"] &&
+        evidence["witnesses"].isArray() && evidence["witnesses"].size()<=8192 &&
+        evidence["dispositions"]["signed_literal_witness"].asUInt()==evidence["witnesses"].size(),
+        "PostgreSQL signed examples cross their public scope or materialization");
+  std::map<std::string,std::string> member_hashes;
+  for (const auto &row : evidence["members"])
+    check(member_name(row["member"].asString()) && digest_value(row["sha256"]) &&
+          member_hashes.emplace(row["member"].asString(),row["sha256"].asString()).second,
+          "PostgreSQL witness member is invalid or repeated");
+  const auto root=source["archive_root"].asString()+"/";
+  std::set<std::string> keys, wanted;
+  for (const auto &w : evidence["witnesses"]) {
+    const auto oid=w["oid"].asString(), name=w["origin"]["member"].asString();
+    const auto source_member=member_hashes.find(name);
+    const auto service=services.find(oid);
+    check(service!=services.end() && w["id"]==service->second["id"] &&
+          w["input_types"]==service->second["args"] && w["output_type"]==service->second["prorettype"] &&
+          w["arguments"].isArray() && w["arguments"].size()==w["input_types"].size() && !w["expected"].isNull() &&
+          w["origin"]["line"].isUInt() && w["origin"]["line"].asUInt()>0 &&
+          (name=="doc/src/sgml/func.sgml" || (name.starts_with("src/test/regress/expected/") && name.ends_with(".out"))) &&
+          source_member!=member_hashes.end() && w["origin"]["sha256"]==source_member->second &&
+          keys.insert(dump(array({w["id"],w["arguments"],w["expected"]}),false)).second,
+          "PostgreSQL example changed binding, signature or source: "+oid);
+    if (!by_oid.contains(oid)) by_oid.emplace(oid,array());
+    by_oid.at(oid).append(w);
+    wanted.insert(root+name);
+  }
+  if (wanted.empty()) return by_oid;
+  const auto contents=corpus_archive_members(archive,wanted,4*1024*1024);
+  std::map<std::string,Strings> source_lines;
+  for (const auto &[file,content] : contents) {
+    const auto name=file.substr(root.size());
+    check(sha(content)==member_hashes.at(name),"PostgreSQL witness member differs from signed bytes");
+    auto [it,unused]=source_lines.emplace(name,Strings{});
+    std::istringstream lines(content);
+    for (std::string line;std::getline(lines,line);) it->second.push_back(line);
+  }
+  for (const auto &[oid,rows] : by_oid)
+    for (const auto &w : rows)
+      check(postgres_quote(w,source_lines.at(w["origin"]["member"].asString())),
+            "PostgreSQL example expression or result differs from the signed source line: "+oid);
+  return by_oid;
+}
+
 J postgres_source_census(const J &registration,const Path &keyring) {
   const auto evidence=load(pinned_projection_input(registration["manifest"],manifest_limit));
   const auto &source=evidence["source"], &declarations=evidence["declarations"];
@@ -1122,6 +1214,7 @@ J postgres_source_census(const J &registration,const Path &keyring) {
         "PostgreSQL census is outside passive source scope");
   const auto [binary,archive]=signed_relational_release(registration["registry"],source,"postgresql",keyring);
   const auto services=postgres_materialization(registration,source);
+  const auto witnesses=postgres_witnesses(registration,source,archive,services);
   const auto base=source["archive_root"].asString()+"/";
   const auto catalog=base+"src/include/catalog/pg_proc.dat", notice=base+"COPYRIGHT";
   std::set<std::string> wanted{catalog,notice,base+"src/include/catalog/pg_proc.h"}, modules;
@@ -1165,7 +1258,7 @@ J postgres_source_census(const J &registration,const Path &keyring) {
     start=0;
   }
   auto records=array(), counts=object(), original_counts=object();
-  unsigned linked=0;
+  unsigned linked=0, observations=0;
   std::set<std::string> identities;
   std::set<std::pair<std::string,std::string>> verified_parts;
   for (const auto &row : declarations) {
@@ -1197,7 +1290,8 @@ J postgres_source_census(const J &registration,const Path &keyring) {
       check(part==row && original=="extracted_native_closure",
             "PostgreSQL service crosses its signed overload or extracted bitcode");
       ++linked;
-      state="postgres_independent_reference_pending";
+      state=witnesses.contains(oid) ? "postgres_source_cases_joined_review_pending" :
+                                     "postgres_independent_reference_pending";
     }
     original_counts[original]=original_counts[original].asUInt()+1;
     counts[state]=counts[state].asUInt()+1;
@@ -1208,6 +1302,10 @@ J postgres_source_census(const J &registration,const Path &keyring) {
     if (service!=services.end())
       record["materialization"]=object({{"id",service->second["id"]},{"service",service->second["service"]},
           {"runtime",service->second["runtime"]}});
+    if (const auto cases=witnesses.find(oid);cases!=witnesses.end()) {
+      record["source_witnesses"]=cases->second;
+      observations+=cases->second.size();
+    }
     records.append(record);
   }
   check(records.size()==entries.size() && dump(original_counts)==dump(evidence["counts"]) && linked==services.size(),
@@ -1215,6 +1313,8 @@ J postgres_source_census(const J &registration,const Path &keyring) {
   return object({{"report",object({{"id","postgresql"},{"manifest",registration["manifest"]},
       {"registry",registration["registry"]},{"dispositions",counts},
       {"materialization",registration["materialization"]},{"linked_services",linked},
+      {"source_witnesses",registration["source_witnesses"]},
+      {"linked_with_source_cases",static_cast<unsigned>(witnesses.size())},{"source_observations",observations},
       {"signed_binary",source["binary"]["artifact"]},{"source_archive",source["archive"]["artifact"]},
       {"notice",object({{"member",notice},{"sha256",hashes.at(notice)}})},
       {"signed_modules",static_cast<unsigned>(modules.size())},{"native_closures",static_cast<unsigned>(verified_parts.size())},
