@@ -2,16 +2,20 @@
 #include "pg_abi.hpp"
 #include <QByteArray>
 #include <QDate>
+#include <arpa/inet.h>
 #include <cmath>
 #include <cstring>
 #include <json/json.h>
 #include <limits>
 #include <regex>
 #include <stdexcept>
+#include <vector>
 extern "C" {
 #include <datatype/timestamp.h>
 #include <utils/geo_decls.h>
+#include <utils/inet.h>
 #include <utils/uuid.h>
+#include <utils/varbit.h>
 #include <varatt.h>
 }
 namespace pgfiles {
@@ -99,6 +103,7 @@ inline std::string time_text(std::int64_t us) {
     s.pop_back();
   return s;
 }
+#include "pg_extended.hpp"
 inline Datum datum(const std::string &t, const J &v) {
   if (t == "bool") {
     need(v.isBool(), "boolean required");
@@ -150,7 +155,13 @@ inline Datum datum(const std::string &t, const J &v) {
     return Int64GetDatum(date(x.substr(0, 10)) * USECS_PER_DAY +
                          time(x.substr(11)));
   }
+  if (t == "numeric")
+    return decimal_value(field(v, "decimal").asString());
   const auto &a = field(v, t);
+  if (t == "inet" || t == "cidr")
+    return network_value(t, a.asString());
+  if (t == "bit" || t == "varbit")
+    return bits_value(a.asString());
   if (t == "point") {
     auto *x = owned<Point>();
     *x = point(a);
@@ -211,6 +222,12 @@ inline Datum datum(const std::string &t, const J &v) {
   throw std::runtime_error("unsupported native argument");
 }
 inline J result(const std::string &t, Datum d) {
+  if (t == "numeric")
+    return decimal_output(d);
+  if (t == "inet" || t == "cidr")
+    return network_output(t, d);
+  if (t == "bit" || t == "varbit")
+    return bits_output(t, d);
   if (t == "bool")
     return DatumGetBool(d);
   if (t == "int2")

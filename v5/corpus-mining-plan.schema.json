@@ -147,7 +147,8 @@
         "package": { "const": "postgresql" },
         "manifest": { "$ref": "#/$defs/pin" },
         "registry": { "$ref": "#/$defs/pin" },
-        "materialization": { "$ref": "#/$defs/pin" }
+        "materialization": { "$ref": "#/$defs/pin" },
+        "source_witnesses": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {

@@ -1,5 +1,5 @@
+#include "../program/evidence.hpp"
 #include "common.hpp"
-#include "evidence.hpp"
 #include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
@@ -151,6 +151,16 @@ int main(int argc, char **argv) {
               "Unverified target ABI catalog defaults");
       select_members(program::verify_pin(rel["binary"]["artifact"], 96), "",
                      sdk, true);
+      const auto &layout = docs.at("src/backend/utils/adt/numeric.c");
+      const std::regex base(
+          R"(#if 1\s*#define NBASE\s+10000[\s\S]{0,600}typedef int16 NumericDigit;)");
+      check(std::regex_search(layout, base),
+            "Unknown PostgreSQL packed decimal base");
+      for (const auto &marker :
+           {"struct NumericShort", "struct NumericLong", "NUMERIC_NEG",
+            "NUMERIC_SHORT_WEIGHT_SIGN_MASK", "NUMERIC_SHORT_DSCALE_SHIFT"})
+        check(layout.find(marker) != layout.npos,
+              "Unknown PostgreSQL numeric representation");
       std::map<std::string, std::vector<J>> ops;
       for (auto &op : records(docs.at("src/include/catalog/pg_operator.dat")))
         ops[op["oprcode"].asString()].push_back(op);
@@ -233,9 +243,18 @@ int main(int argc, char **argv) {
           d["materialization"] = cached.at(sym);
           d["args"] = arg;
           d["ops"] = array();
-          if (ops.contains(d["proname"].asString()))
-            for (const auto &op : ops.at(d["proname"].asString()))
-              d["ops"].append(op);
+          if (ops.contains(d["proname"].asString())) {
+            for (const auto &op : ops.at(d["proname"].asString())) {
+              auto types = array();
+              for (const auto field : {"oprleft", "oprright"}) {
+                auto name = op[field].asString();
+                if (!name.empty() && name != "0")
+                  types.append(name);
+              }
+              if (types == arg && op["oprresult"] == d["prorettype"])
+                d["ops"].append(op);
+            }
+          }
           status = cached.at(sym).isMember("part") ? "extracted_native_closure"
                                                    : "llvm_closure_failed";
         }
@@ -251,6 +270,9 @@ int main(int argc, char **argv) {
                     {"package", pr["row"]["package"]},
                     {"source", rel},
                     {"source_catalog_sha256", sha(docs.at(procfile))},
+                    {"decimal_layout_source",
+                     object({{"member", "src/backend/utils/adt/numeric.c"},
+                             {"sha256", sha(layout)}})},
                     {"declarations", report},
                     {"counts", counts},
                     {"candidate_executions", 0}}));

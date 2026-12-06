@@ -1,7 +1,9 @@
+#include "../program/evidence.hpp"
 #include "common.hpp"
-#include "evidence.hpp"
 #include <QCryptographicHash>
 #include <QFile>
+#include <archive.h>
+#include <archive_entry.h>
 #include <iostream>
 #include <regex>
 #include <sstream>
@@ -16,16 +18,67 @@ J pin(const Path &path) {
   return object({{"path", path.string()},
                  {"sha256", hash.result().toHex().toStdString()}});
 }
+std::map<std::string, std::string> toolkit(const J &source, const Path &sdk) {
+  const auto pkg = program::verify_pin(source["binary"]["artifact"], 96);
+  using A = std::unique_ptr<archive, decltype(&archive_read_free)>;
+  A a(archive_read_new(), archive_read_free);
+  archive_read_support_filter_all(a.get());
+  archive_read_support_format_tar(a.get());
+  check(archive_read_open_filename(a.get(), pkg.c_str(), 65536) == ARCHIVE_OK,
+        "Invalid PostgreSQL package");
+  archive_entry *e = nullptr;
+  int status = 0;
+  std::map<std::string, std::string> files;
+  std::uint64_t total = 0;
+  while ((status = archive_read_next_header(a.get(), &e)) == ARCHIVE_OK) {
+    std::string name = archive_entry_pathname(e);
+    if (archive_entry_filetype(e) != AE_IFREG || archive_entry_hardlink(e) ||
+        (!name.starts_with("usr/include/postgresql/server/") &&
+         !(name.starts_with("usr/lib/postgresql/bitcode/postgres/utils/adt/") &&
+           name.ends_with(".bc"))))
+      continue;
+    auto n = archive_entry_size(e);
+    check(n >= 0 && n <= 8 * 1024 * 1024 && (total += n) <= 180 * 1024 * 1024,
+          "PostgreSQL SDK bounds");
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char buf[32768];
+    la_ssize_t got;
+    size_t seen = 0;
+    while ((got = archive_read_data(a.get(), buf, sizeof(buf))) > 0) {
+      hash.addData(QByteArrayView(buf, got));
+      seen += got;
+    }
+    std::string h = hash.result().toHex().toStdString();
+    Path path = sdk / name;
+    check(got == 0 && seen == static_cast<size_t>(n) &&
+              fs::canonical(path) == path && pin(path)["sha256"] == h &&
+              files.emplace(name, h).second,
+          "Signed SDK member changed");
+  }
+  check(status == ARCHIVE_EOF && files.size() > 100,
+        "Incomplete PostgreSQL SDK");
+  for (const auto &entry : fs::recursive_directory_iterator(
+           sdk / "usr/include/postgresql/server")) {
+    check(!entry.is_symlink() &&
+              (entry.is_directory() ||
+               files.contains(fs::relative(entry.path(), sdk).string())),
+          "Unsigned include in PostgreSQL SDK");
+  }
+  return files;
+}
 bool eligible(const J &d) {
   static const std::set<std::string> tags{
-      "bool",      "int2",        "int4",     "int8",  "float4",
-      "float8",    "text",        "bytea",    "date",  "time",
-      "timestamp", "timestamptz", "interval", "point", "lseg",
-      "box",       "circle",      "line",     "uuid"};
+      "bool",     "int2",  "int4", "int8", "float4",    "float8",
+      "text",     "bytea", "date", "time", "timestamp", "timestamptz",
+      "interval", "point", "lseg", "box",  "circle",    "line",
+      "uuid",     "inet",  "cidr", "bit",  "varbit",    "numeric"};
   // Only local computation and the narrow memory/error ABI implemented by
   // pg_memory.cpp.
   static const std::set<std::string> externals{"palloc",
                                                "palloc0",
+                                               "palloc_mul",
+                                               "palloc0_mul",
+                                               "repalloc_mul",
                                                "pfree",
                                                "repalloc",
                                                "pg_detoast_datum",
@@ -132,8 +185,8 @@ int main(int argc, char **argv) {
     check(plan["schema"] == "unllm.materialize-native-postgresql/1" &&
               plan["budget"].isUInt() && plan["budget"].asUInt() <= 1100,
           "Build scope");
-    for (const auto &name :
-         {"pg_abi.hpp", "pg_values.hpp", "pg_memory.cpp", "pg_file.cpp"})
+    for (const auto &name : {"pg_abi.hpp", "pg_values.hpp", "pg_extended.hpp",
+                             "pg_memory.cpp", "pg_file.cpp"})
       check(plan["sources"][name] == pin(src / name)["sha256"],
             "Changed PG ABI source");
     auto tool = [&](const std::string &n, const Path &p) {
@@ -149,7 +202,10 @@ int main(int argc, char **argv) {
     check(report["schema"] == "unllm.pg-native-parts/1" &&
               report["candidate_executions"] == 0,
           "Wrong source census");
-    auto header = census.parent_path() / "sdk/usr/include/postgresql/server";
+    const auto sdk = census.parent_path() / "sdk";
+    const auto signed_sdk = toolkit(report["source"], sdk);
+    const auto opt = tool("opt", "/usr/bin/opt");
+    auto header = sdk / "usr/include/postgresql/server";
     const auto inc = "-isystem" + header.string();
     const auto flags = command_args(object(
         {{"command",
@@ -206,6 +262,16 @@ int main(int argc, char **argv) {
       auto obj = slot / "native.o", thunk = slot / "entry.o",
            meta = slot / "metadata.o", service = slot / "part.so",
            exe = slot / "program";
+      const auto mod = d["materialization"]["module"].asString();
+      check(signed_sdk.contains(mod) &&
+                signed_sdk.at(mod) ==
+                    d["materialization"]["module_sha256"].asString(),
+            "Crossed signed LLVM module");
+      const auto rebuilt = slot / "closure.bc";
+      run({opt, "-passes=internalize,globaldce",
+           "-internalize-public-api-list=" + sym, sdk / mod, "-o", rebuilt});
+      check(pin(rebuilt)["sha256"] == d["materialization"]["part"]["sha256"],
+            "Source-extracted bitcode differs from clean signed replay");
       run({llc, "-O=1", "-filetype=obj", "-relocation-model=pic", bc, "-o",
            obj});
       run({copy, "--redefine-sym", "v5_pg_source=" + sym, memory, thunk});

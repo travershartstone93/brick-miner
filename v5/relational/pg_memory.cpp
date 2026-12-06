@@ -93,6 +93,16 @@ void *repalloc(void *p, Size n) {
   pfree(p);
   return dst;
 }
+Size v5_checked_size(Size n, Size w) {
+  if (w && n > (4u * 1024u * 1024u) / w)
+    refused();
+  return n * w;
+}
+void *palloc_mul(Size n, Size w) { return palloc(v5_checked_size(n, w)); }
+void *palloc0_mul(Size n, Size w) { return palloc0(v5_checked_size(n, w)); }
+void *repalloc_mul(void *p, Size n, Size w) {
+  return repalloc(p, v5_checked_size(n, w));
+}
 struct varlena *pg_detoast_datum(struct varlena *p) {
   if (!v5_pg_contains(p, VARHDRSZ) || !VARATT_IS_4B_U(p) ||
       VARSIZE(p) < VARHDRSZ || !v5_pg_contains(p, VARSIZE(p)))

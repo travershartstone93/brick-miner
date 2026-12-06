@@ -12,6 +12,7 @@ constexpr auto bind_pending="typed_cases_pending_native_bind_resolution";
 struct Phase {
   J plan;
   J rules;
+  std::set<std::string> excluded;
 
   bool held(const std::string &name) const {
     for (const auto &prefix:rules["transfer_prefixes"])
@@ -21,6 +22,7 @@ struct Phase {
   }
 
   bool include(const std::string &name) const {
+    if (excluded.contains(sha(name))) return false;
     const auto phase=plan["phase"].asString();
     return phase=="full" || ((phase=="held_out")==held(name));
   }
@@ -422,7 +424,18 @@ J generate(const J &plan,const J &plan_pin,const Path &output) {
       rules["bucket"].asUInt()<rules["modulo"].asUInt() &&
       (plan["phase"]=="development" || plan["phase"]=="held_out" || plan["phase"]=="full"),
       "Unsupported source partition");
-  const Phase phase{plan,rules};
+  Phase phase{plan,rules,{}};
+  if (plan.isMember("reserved_members")) {
+    const auto exclusions=load(pinned(plan["reserved_members"]));
+    check(exclusions["schema"]=="unllm.held-regression-member-commitments/1" &&
+          exclusions["identity"]=="sha256(archive-relative UTF-8 path)" &&
+          exclusions["excluded"].isArray(),"Unsupported held-member commitment");
+    for(const auto &hash:exclusions["excluded"]) {
+      const auto key=hash.asString();
+      check(key.size()==64 && key.find_first_not_of("0123456789abcdef")==key.npos && phase.excluded.insert(key).second,
+            "Invalid or duplicate held-member commitment");
+    }
+  }
   const auto input=authenticate(plan);
   std::vector<Factory> factories;
   Index names;

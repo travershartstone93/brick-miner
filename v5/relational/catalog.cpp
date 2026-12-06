@@ -1,5 +1,5 @@
 #include "common.hpp"
-#include "evidence.hpp"
+#include "../program/evidence.hpp"
 #include <QCryptographicHash>
 #include <QFile>
 #include <archive.h>

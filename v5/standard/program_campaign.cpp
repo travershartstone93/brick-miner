@@ -28,8 +28,12 @@ void require_discovery_scope(const J &source) {
   const auto registry = root / "v5" / "family-launch-authorities.json";
   check(fs::is_regular_file(registry) && !fs::is_symlink(registry),
         "Missing trusted source registry");
+  const auto approvals = load(registry)["approvals"];
+  const auto policy = source["policy"]["sha256"].asString();
+  const auto resolver = source["tool"]["sha256"].asString();
+  const auto pair = sha("source-discovery/1 " + policy + " " + resolver);
   const auto entry =
-      load(registry)["approvals"][source["policy"]["sha256"].asString()];
+      approvals.isMember(pair) ? approvals[pair] : approvals[policy];
   check(entry["kind"] == "program-source-discovery" &&
             entry["resolver_sha256"] == source["tool"]["sha256"],
         "Source discovery policy and installed resolver have no matching "
@@ -220,6 +224,58 @@ J relational_sources(const J &recipe, const Path &dir,
   }
   return entries;
 }
+J postgres_sources(const J &recipe, const Path &dir,
+                   const Path &frozen_registry) {
+  auto registry = pin(frozen_registry);
+  auto census =
+      run_phase(dir, "postgres-census",
+                companion(recipe["census_tool"], "v5-pg-program-census"),
+                registry, "census.json");
+  auto report = load(checked(census));
+  check(report["schema"] == "unllm.pg-source-materialization/1" &&
+            report["registry_sha256"] == registry["sha256"],
+        "PostgreSQL discovery crossed the source registry");
+  J entries = array();
+  for (const auto &evidence : report["projects"]) {
+    auto pass =
+        object({{"path", evidence["path"]}, {"sha256", evidence["sha256"]}});
+    auto source = load(checked(pass));
+    auto package = source["package"].asString();
+    check(std::regex_match(package, std::regex("[a-z][a-z0-9+.-]{0,79}")),
+          "Invalid native package");
+    auto build = recipe["build_policy"];
+    check(build.isObject() && !build.isMember("census") &&
+              !build.isMember("declarations"),
+          "Native build policy cannot supply a roster");
+    build["census"] = pass;
+    const auto prefix = "postgres-" + package;
+    auto build_plan = dir / (prefix + "-native-policy.json");
+    publish(build_plan, dump(build));
+    auto material =
+        run_phase(dir, prefix + "-parts",
+                  companion(recipe["builder"], "v5-build-pg-native-parts"),
+                  pin(build_plan), "parts.json");
+    auto native = load(checked(material));
+    check(native["census"] == pass && native["source"] == source["source"],
+          "Crossed native program release");
+    auto witness = object({{"schema", "unllm.pg-source-witness-plan/1"},
+                           {"phase", "public"},
+                           {"materialization", material}});
+    auto witness_plan = dir / (prefix + "-witness-policy.json");
+    publish(witness_plan, dump(witness));
+    auto cases =
+        run_phase(dir, prefix + "-source-cases",
+                  companion(recipe["witness_tool"], "v5-pg-source-witnesses"),
+                  pin(witness_plan), "witnesses.json");
+    entries.append(object({{"kind", "native_postgres_parts"},
+                           {"package", package},
+                           {"registry", registry},
+                           {"manifest", pass},
+                           {"materialization", material},
+                           {"source_witnesses", cases}}));
+  }
+  return entries;
+}
 } // namespace
 std::pair<Path, std::string> prepare_source_campaign(const Path &file,
                                                      const std::string &digest,
@@ -246,7 +302,13 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   QLockFile lock(QString::fromStdString((directory / ".source.lock").string()));
   lock.setStaleLockTime(0);
   check(lock.tryLock(3000), "Another process owns the source campaign");
-  const auto cache = directory / "release-cache";
+  const auto cache = spec["discovery"].isMember("cache_root")
+                         ? Path(spec["discovery"]["cache_root"].asString())
+                         : directory / "release-cache";
+  check(cache.is_absolute() && !fs::is_symlink(cache) &&
+            fs::weakly_canonical(cache) == cache,
+        "Source object cache needs a canonical directory");
+  check_corpus(cache);
   Strings argv{resolver, policy,
                spec["discovery"]["policy"]["sha256"].asString(), cache};
   if (offline)
@@ -319,6 +381,16 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
                   {"package", entry["package"]},
                   {"action",
                    "native_relational_source_evidence_and_parts_generated"}}));
+    }
+  }
+  if (spec.isMember("native_postgresql")) {
+    for (const auto &entry : postgres_sources(spec["native_postgresql"],
+                                              directory, source_receipt)) {
+      selected.append(entry);
+      dispositions.append(object(
+          {{"kind", entry["kind"]},
+           {"package", entry["package"]},
+           {"action", "signed_bitcode_parts_and_source_witnesses_generated"}}));
     }
   }
   plan["sources"] = selected;

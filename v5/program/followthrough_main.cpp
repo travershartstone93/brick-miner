@@ -273,13 +273,13 @@ std::string profile(const Release &release) {
   return "passive_source_inventory";
 }
 
-void artifact_tree(const J &value, std::set<std::string> &checked) {
+void artifact_tree(const J &value, std::set<std::string> &checked, unsigned limit_mib) {
   if (value.isObject() && value["path"].isString() && value["sha256"].isString()) {
     const auto id = value["path"].asString() + " " + value["sha256"].asString();
-    if (checked.insert(id).second) verify_pin(value, 96);
+    if (checked.insert(id).second) verify_pin(value, limit_mib);
   }
   if (value.isArray() || value.isObject())
-    for (const auto &child : value) artifact_tree(child, checked);
+    for (const auto &child : value) artifact_tree(child, checked, limit_mib);
 }
 
 J reconcile_slot(Cache &cache, const J &row, const J &screen, const J &plan, const J &authority,
@@ -295,9 +295,10 @@ J reconcile_slot(Cache &cache, const J &row, const J &screen, const J &plan, con
           (result["status"] == "prepared" || result["status"] == "source_verified_adapter_unavailable"),
           "Completed release slot no longer matches selection: " + row["package"].asString());
     std::set<std::string> checked;
-    artifact_tree(result, checked);
+    const unsigned limit_mib = cache.download_limit >= 1024*mib && cache.scratch_limit >= 3072*mib ? 768 : 96;
+    artifact_tree(result, checked, limit_mib);
     for (const auto *name : {"manifest", "repeat", "independent_decisions"})
-      if (!result["dispatch"][name].isNull()) artifact_tree(pinned_json(result["dispatch"][name], 8), checked);
+      if (!result["dispatch"][name].isNull()) artifact_tree(pinned_json(result["dispatch"][name], 8), checked, limit_mib);
     ++reused;
     return result;
   }

@@ -29,6 +29,8 @@ inline S typename_of(S t) {
                                 {"boolean", "bool"},
                                 {"character varying", "text"},
                                 {"varchar", "text"},
+                                {"bit varying", "varbit"},
+                                {"decimal", "numeric"},
                                 {"timestamp without time zone", "timestamp"},
                                 {"timestamp with time zone", "timestamptz"},
                                 {"time without time zone", "time"}};
@@ -64,6 +66,24 @@ inline std::optional<J> typed(S v, const S &t, bool expected) {
     if (!ok || !std::isfinite(n))
       return {};
     return J(n);
+  }
+  if (t == "bit" || t == "varbit") {
+    static const RX pattern("^[01]{0,512}$");
+    if (!pattern.match(v).hasMatch())
+      return {};
+    return tag(t, v.toStdString());
+  }
+  if (t == "numeric") {
+    static const RX number(R"(^-?[0-9]{1,64}(?:\.[0-9]{1,96})?$)");
+    if (!number.match(v).hasMatch())
+      return {};
+    return tag("decimal", v.toStdString());
+  }
+  if (t == "inet" || t == "cidr") {
+    static const RX address(R"(^[0-9A-Fa-f:.]{1,48}(?:/[0-9]{1,3})?$)");
+    if (!address.match(v).hasMatch())
+      return {};
+    return tag(t, v.toStdString());
   }
   if (t == "text") {
     if (v.size() > 1024 || v.toLatin1() != v.toUtf8() || v.contains(QChar(0)))
@@ -127,6 +147,10 @@ inline std::optional<Atom> atom(S arg) {
   static const RX num(
       R"(^([-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)(?:\s*::\s*([a-zA-Z][a-zA-Z0-9 ]{0,25}))?$)");
   arg = arg.trimmed();
+  static const RX bitliteral("^B'([01]{0,512})'$", RX::CaseInsensitiveOption);
+  auto bits = bitliteral.match(arg);
+  if (bits.hasMatch())
+    return Atom{"bit", bits.captured(1)};
   auto m = typedliteral.match(arg);
   if (m.hasMatch()) {
     auto a = typename_of(m.captured(1)), b = typename_of(m.captured(3));
@@ -215,6 +239,8 @@ inline std::optional<Call> expression(S expr) {
   return {};
 }
 inline int compatibility(const Atom &a, const S &t) {
+  if (a.type == "bit" && t == "varbit")
+    return 4;
   if (a.type == t)
     return 8;
   if (a.type.isEmpty())
@@ -235,6 +261,8 @@ inline int compatibility(const Atom &a, const S &t) {
       return 1;
   }
   if (a.type == "_number") {
+    if (t == "numeric")
+      return 5;
     if (t == "float8")
       return 3;
     if (t == "float4")
