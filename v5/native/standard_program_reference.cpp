@@ -1,8 +1,13 @@
 #include "standard_program_reference.hpp"
 #include "sqlite_projection.hpp"
+#include "bulk_qualification.hpp"
 #include <algorithm>
 #include <cmath>
 #include <regex>
+#include <sstream>
+
+#include <QList>
+#include <QString>
 
 namespace v5 {
 namespace {
@@ -39,6 +44,7 @@ unsigned verify_references(const J &value,unsigned depth=0) {
 }
 
 struct ValueBudget {
+  bool input;
   unsigned nodes=0;
 
   bool check(const J &value,unsigned depth=0) {
@@ -47,9 +53,15 @@ struct ValueBudget {
     if (value.isBool()) return value.asBool();
     if (value.isNumeric()) {
       const auto number=value.asDouble();
-      return std::isfinite(number) && std::abs(number)<=9007199254740991.0;
+      return std::isfinite(number) && (input ? std::abs(number)<=4096 :
+             value.type()==Json::realValue || std::abs(number)<=9007199254740991.0);
     }
-    if (value.isString()) return scalar_text(value,1024);
+    if (value.isString()) {
+      const auto text=value.asString();
+      const auto decoded=QString::fromUtf8(text);
+      return decoded.toUtf8().toStdString()==text &&
+             (input ? text.size()<=1024 : decoded.toUcs4().size()<=4096);
+    }
     if (!value.isObject() || value.size()!=1) return false;
     const auto tag=value.getMemberNames().front();
     const auto &body=value[tag];
@@ -59,19 +71,21 @@ struct ValueBudget {
       return point<=0x10ffff && (point<0xd800 || point>0xdfff);
     }
     if (tag=="bits") {
-      if (!scalar_text(body,512)) return false;
+      if (!scalar_text(body,128)) return false;
       return body.asString().find_first_not_of("01")==std::string::npos;
     }
     static const std::regex name("[A-Z0-9_-]{1,48}");
-    static const std::regex integer("0|-?[1-9][0-9]{0,127}");
-    if (tag=="symbol" || tag=="keyword") return body.isString() && std::regex_match(body.asString(),name);
-    if (tag=="integer") return body.isString() && std::regex_match(body.asString(),integer);
+    static const std::regex integer("0|-?[1-9][0-9]{0,4095}");
+    if (tag=="symbol" || tag=="keyword")
+      return body.isString() && (input ? std::regex_match(body.asString(),name) : scalar_text(body,1024));
+    if (tag=="integer") return !input && scalar_text(body,4096) && std::regex_match(body.asString(),integer);
     const bool pair=tag=="pair" || tag=="ratio" || tag=="complex";
-    if (!body.isArray() || (pair && body.size()!=2) || (tag=="list" && body.empty()) ||
+    if (!body.isArray() || body.size()>128 || (pair && body.size()!=2) || (tag=="list" && body.empty()) ||
         (!pair && tag!="list" && tag!="vector")) return false;
+    if (tag=="complex" && input && (!body[0u].isNumeric() || !body[1u].isNumeric())) return false;
     if (tag=="ratio") {
-      const auto valid=[](const J &v) {
-        return v.isInt64() || (v.isObject() && v.size()==1 && v["integer"].isString() &&
+      const auto valid=[&](const J &v) {
+        return v.isInt64() || (!input && v.isObject() && v.size()==1 && scalar_text(v["integer"],4096) &&
                               std::regex_match(v["integer"].asString(),integer));
       };
       if (!valid(body[0u]) || !valid(body[1u])) return false;
@@ -104,7 +118,7 @@ J checked_reference(const J &declaration) {
           arguments.size()<=arity["maximum"].asUInt() && values.isArray() && values.size()<=128 &&
           (origin=="ansi_literal_checked_in_sbcl" || origin=="ansi_projection_checked_in_sbcl" ||
            origin=="sbcl_variation") && located(trial["source"]),"standard_reference_crossed_case_identity_or_arity");
-    ValueBudget given, observed;
+    ValueBudget given{true}, observed{false};
     check(std::ranges::all_of(arguments,[&](const auto &v){return given.check(v);}) &&
           std::ranges::all_of(values,[&](const auto &v){return observed.check(v);}),
           "standard_reference_value_outside_bounded_algebra");
@@ -121,9 +135,93 @@ J checked_reference(const J &declaration) {
       {"distinct_arguments",static_cast<unsigned>(distinct_arguments.size())},
       {"distinct_values",static_cast<unsigned>(results.size())}});
 }
+
+struct TrustedParts {
+  J manifest;
+  std::vector<std::string> registrations;
+};
+
+TrustedParts verify_native_parts(const J &source,const Path &keyring) {
+  if (!source.isMember("parts")) return {};
+  const auto parts=load(pinned_projection_input(source["parts"],16*1024*1024));
+  const auto build=load(pinned_projection_input(source["native_build"]));
+  check(parts["schema"]=="unllm.standard-native-parts/1" &&
+        parts["plan_sha256"]==source["native_build"]["sha256"] &&
+        parts["reference"]==source["reference"] && build["reference"]==source["reference"] &&
+        build["schema"]=="unllm.standard-native-build/1" &&
+        parts["package"]==build["package"] && parts["source"]==build["source"] &&
+        parts["candidate_executions"].isUInt() && parts["candidate_executions"].asUInt()==0 &&
+        parts["declarations"].isArray() && parts["declarations"].size()<=4096,
+        "standard_native_parts_crossed_reference_or_build");
+  const auto package=pinned_projection_input(parts["package"],64*1024*1024);
+  const auto signature=pinned_projection_input(build["signature"]);
+  check(digest(keyring)==build["keyring"]["sha256"].asString(),"standard_native_provider_keyring_differs");
+  const auto signing=run({"/usr/bin/gpgv","--keyring",keyring,"--status-fd","1",signature,package},
+                         {.seconds=12,.max_output_bytes=32768});
+  check(signing.find("[GNUPG:] VALIDSIG ")!=signing.npos,"standard_native_provider_signer_missing");
+  const auto recipe=bytes(pinned_projection_input(build["recipe"]));
+  const auto archive=pinned_projection_input(parts["source"],96*1024*1024);
+  const auto build_info=corpus_archive_members(package,{".BUILDINFO"}).at(".BUILDINFO");
+  const auto sum=run({"/usr/bin/b2sum",archive},{.seconds=10,.max_output_bytes=2048}).substr(0,128);
+  check(build_info.find("\npkgbuild_sha256sum = "+sha(recipe)+"\n")!=build_info.npos &&
+        recipe.find("'"+sum+"'")!=recipe.npos,"standard_source_crossed_signed_recipe");
+  const auto runtime=pinned_projection_input(parts["runtime"],16*1024*1024);
+  const auto member="usr/lib/"+runtime.filename().string();
+  check(parts["runtime"]["sha256"]==sha(corpus_archive_members(package,{member},16*1024*1024).at(member)),
+        "standard_runtime_crossed_signed_archive");
+  static const std::regex soname("libecl\\.so\\.[0-9.]+");
+  const auto abi=run({"/usr/bin/readelf","-dW",runtime},{.seconds=6,.max_output_bytes=65536});
+  const auto name=parts["soname"].asString();
+  check(std::regex_match(name,soname) && abi.find("Library soname: ["+name+"]")!=abi.npos,
+        "standard_runtime_soname_is_unsupported");
+  const auto registry=parts["registry_member"].asString();
+  const auto original=corpus_archive_members(archive,{registry});
+  check(registry.ends_with("/src/c/symbols_list.h") && parts["registry_sha256"]==sha(original.at(registry)),
+        "standard_registry_digest_differs");
+  std::vector<std::string> lines;
+  std::istringstream file(original.at(registry));
+  for (std::string line; std::getline(file,line);)
+    lines.push_back(std::move(line));
+  return {parts,std::move(lines)};
+}
+
+J verify_link(const J &part,const J &reference,const TrustedParts &trusted) {
+  const auto &pieces=trusted.manifest;
+  const auto &registry=reference["registration"];
+  const auto line=registry["line"].asUInt();
+  const auto member=registry["member"].asString();
+  check(part["reference_group"]==reference["operation_group"] &&
+        part["reference_sha256"]==sha(dump(reference,false)) &&
+        part["symbol"]==registry["symbol"] && part["line"].asUInt()==line &&
+        (member==pieces["registry_member"].asString() || member=="src/c/symbols_list.h") &&
+        registry["sha256"]==pieces["registry_sha256"] &&
+        part["library"]["sha256"]==pieces["runtime"]["sha256"] &&
+        part["arity"].isInt() && part["arity"].asInt()>=-13 && part["arity"].asInt()<=12 &&
+        line>0 && line<=trusted.registrations.size(),
+        "standard_native_service_crossed_binding");
+  static const std::regex registration(
+      R"re(^\{"([^"]+)" ECL_FUN\("(cl_[A-Za-z0-9_]+)", (?:ECL_NAME\()?([A-Za-z0-9_]+)\)?, (-?[0-9]+)\) ECL_VAR\(CL_ORDINARY,)re");
+  std::smatch found;
+  const auto &declaration=trusted.registrations[line-1];
+  check(std::regex_search(declaration,found,registration) && found[1].str()==reference["name"].asString() &&
+        found[2].str()==part["symbol"].asString() && found[3].str()==found[2].str() &&
+        std::stoi(found[4].str())==part["arity"].asInt(),"standard_signed_registration_does_not_match");
+  const auto service=pinned_projection_input(part["service"],8*1024*1024);
+  const auto library=pinned_projection_input(part["library"],16*1024*1024);
+  check(service.parent_path()==library.parent_path() && service.filename()=="part.so" &&
+        library.filename()==pieces["soname"].asString(),"standard_service_runtime_layout_differs");
+  const auto dynamic=run({"/usr/bin/readelf","-dW",service},{.seconds=6,.max_output_bytes=65536});
+  const auto imports=run({"/usr/bin/nm","-D","--undefined-only",service},{.seconds=6,.max_output_bytes=65536});
+  const auto exports=run({"/usr/bin/nm","-D","--defined-only",service},{.seconds=6,.max_output_bytes=65536});
+  check(dynamic.find("["+pieces["soname"].asString()+"]")!=dynamic.npos &&
+        dynamic.find("[$ORIGIN]")!=dynamic.npos && imports.find(" "+part["symbol"].asString()+"\n")!=imports.npos &&
+        exports.find(" unllm_standard_file_1\n")!=exports.npos,"standard_service_lost_native_callable_or_abi");
+  return object({{"service",part["service"]},{"library",part["library"]},{"arity",part["arity"]},
+      {"soname",pieces["soname"]},{"signature_symbol",part["symbol"]}});
+}
 } // namespace
 
-J standard_program_reference_census(const J &source) {
+J standard_program_reference_census(const J &source,const Path &keyring) {
   const auto file=pinned_projection_input(source["reference"],16*1024*1024);
   const auto frozen=load(file);
   const auto &decls=frozen["declarations"];
@@ -136,9 +234,14 @@ J standard_program_reference_census(const J &source) {
   for (const auto *field : {"provider","oracle","suite"})
     check(verify_references(frozen[field])>0,"standard_reference_requires_pinned_"+std::string(field));
 
+  const auto parts=verify_native_parts(source,keyring);
+  std::map<std::string,J> linked;
+  for (const auto &part : parts.manifest["declarations"])
+    if (part["disposition"]=="linked_native_component")
+      check(linked.emplace(part["name"].asString(),part).second,"standard_native_service_repeated");
   std::set<std::string> names;
   auto records=array(), counts=object();
-  unsigned projected=0;
+  unsigned projected=0, proved_links=0;
   for (const auto &entry : decls) {
     const auto &registration=entry["registration"];
     const auto name=entry["name"].asString();
@@ -149,6 +252,11 @@ J standard_program_reference_census(const J &source) {
         {"passive_id",sha(dump(array({"unllm.standard-program-declaration/1",registration,name}),false))}});
     auto disposition=entry["disposition"].asString();
     if (disposition=="prepared_independent_reference") {
+      const auto service=linked.extract(name);
+      if (service) {
+        row["native_service"]=verify_link(service.mapped(),entry,parts);
+        ++proved_links;
+      }
       try {
         const auto verified=checked_reference(entry);
         row["reference_case_count"]=verified["case_count"];
@@ -156,8 +264,8 @@ J standard_program_reference_census(const J &source) {
         row["reference_output_sha256"]=sha(dump(verified["expected"],false));
         row["operation_group"]=entry["operation_group"];
         ++projected;
-        disposition=entry["domain"]["kind"]=="finite_witnesses" ?
-            "standard_source_supported_domain_pending" : "standard_native_service_join_pending";
+        disposition=entry["domain"]["kind"]=="finite_witnesses" ? "standard_source_supported_domain_pending" :
+            row.isMember("native_service") ? "standard_runtime_execution_scope_pending" : "standard_native_service_join_pending";
       } catch (const std::exception &error) {
         disposition=error.what();
       }
@@ -166,8 +274,10 @@ J standard_program_reference_census(const J &source) {
     counts[disposition]=counts[disposition].asUInt()+1;
     records.append(row);
   }
+  check(linked.empty(),"standard_native_service_is_unmatched");
   return object({{"records",records},{"report",object({{"id","ecl"},{"reference",source["reference"]},
       {"reference_counts",frozen["counts"]},{"all_declarations",decls.size()},{"typed_fixture_projections",projected},
+      {"native_parts",source["parts"]},{"verified_native_service_links",proved_links},
       {"dispositions",counts},{"ordinary_eligible",0},{"candidate_attempts",0}})}});
 }
 } // namespace v5

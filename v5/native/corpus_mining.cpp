@@ -750,8 +750,9 @@ J program_source_census(const J &input,std::set<std::string> &source_ids) {
 }
 } // namespace
 
-Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted) {
-  check(!wanted.empty() && wanted.size()<=8192,"Expected bounded program archive members");
+Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted,std::size_t max_member) {
+  check(!wanted.empty() && wanted.size()<=8192 && max_member<=16*1024*1024,
+        "Expected bounded program archive members");
   using Reader=std::unique_ptr<archive,decltype(&archive_read_free)>;
   Reader reader(archive_read_new(),archive_read_free);
   check(reader && archive_read_support_filter_gzip(reader.get())==ARCHIVE_OK &&
@@ -770,7 +771,8 @@ Files corpus_archive_members(const Path &path,const std::set<std::string> &wante
     if (!wanted.contains(name)) continue;
     const auto length=archive_entry_size(entry);
     check(member_name(name) && archive_entry_filetype(entry)==AE_IFREG && !archive_entry_hardlink(entry) &&
-          length>=0 && length<=512*1024 && !entries.contains(name),"Program evidence archive member is not a bounded regular file");
+          length>=0 && static_cast<std::uint64_t>(length)<=max_member && !entries.contains(name),
+          "Program evidence archive member is not a bounded regular file");
     std::string content;
     std::array<char,8192> chunk{};
     for (auto n=archive_read_data(reader.get(),chunk.data(),chunk.size()); n!=0;
@@ -832,7 +834,7 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     const auto package=source["package"].asString();
     if (source["kind"]=="standard_program_reference") {
       check(package=="ecl" && source_ids.insert(package).second,"Repeated standard program source");
-      const auto census=standard_program_reference_census(source);
+      const auto census=standard_program_reference_census(source,keyring);
       source_receipts.append(census["report"]);
       for (const auto &row : census["records"]) {
         all.append(row);

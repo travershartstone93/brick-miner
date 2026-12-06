@@ -108,7 +108,9 @@
       "properties": {
         "kind": { "const": "standard_program_reference" },
         "package": { "const": "ecl" },
-        "reference": { "$ref": "#/$defs/pin" }
+        "reference": { "$ref": "#/$defs/pin" },
+        "parts": { "$ref": "#/$defs/pin" },
+        "native_build": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
