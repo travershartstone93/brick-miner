@@ -340,8 +340,16 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
     if (!json_runtime.empty())
       for (const auto *asset : {"file-part.so","libjq.so.1"})
         args.insert(args.end()-1,{"--ro-bind",json_runtime/asset,Path(json_program_mount)/json_service/asset});
-    if (!file_service.isNull())
+    if (!file_service.isNull()) {
       bind_native_file(args,file_service);
+      const auto &limit=file_service["profile"]["output_file_limit_bytes"];
+      if (!limit.isNull()) {
+        check(limit.isUInt() && limit.asUInt()>0 && limit.asUInt()<=4*1024*1024,
+              "Native file output cap exceeds its sandbox");
+        const auto size=std::to_string(limit.asUInt());
+        args.insert(args.end()-1,{"/usr/bin/prlimit","--fsize="+size+":"+size,"--"});
+      }
+    }
     append(args,{"input","output"});
     const auto result=execute(args,{.seconds=boxed_runtime.empty() ? 4 : 12,.probe_limits=true,.max_output_bytes=65536});
     const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
