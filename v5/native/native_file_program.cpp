@@ -15,9 +15,6 @@ Path mount_path(const J &candidate) {
   return Path("/opt/brick-standard")/candidate["standard_program"]["runtime"]["files"]["part.so"].asString();
 }
 
-bool subprocess_service(const J &candidate) {
-  return candidate["materialization"]["layout"]=="signed-subprocess-file/1";
-}
 }
 
 std::string native_file_header_bytes() {
@@ -39,27 +36,15 @@ Path native_file_header_stage(const J &pin) {
 
 Files native_file_artifacts(const J &candidate) {
   const auto &pins=candidate["materialization"]["files"];
+  const auto layout=candidate["materialization"].get("layout","direct-elf-file/1");
   const auto &runtime=candidate["standard_program"]["runtime"];
-  check(candidate["profile"]["id"]==native_file_profile && pins.isObject() &&
+  check(layout=="direct-elf-file/1" &&
+        candidate["profile"]["id"]==native_file_profile && pins.isObject() &&
         !pins.empty() && pins.size()<=32 && pins.isMember("part.so") &&
         runtime["entry"]=="part.so" && runtime["files"].size()==pins.size(),
         "Native file materialization lacks a bounded entry and runtime");
   static const std::regex basename("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
   const auto directory=Path(pins["part.so"]["path"].asString()).parent_path();
-  if (subprocess_service(candidate)) {
-    const auto &host=candidate["materialization"]["host_libraries"];
-    check(pins.size()==5 && pins.isMember("worker") && pins.isMember("descriptor.json") &&
-          pins.isMember("definition.txt") && pins.isMember("signed-modules.zip") &&
-          host.isObject() && !host.empty() && host.size()<=16,
-          "Native subprocess part lacks its immutable files and signed host libraries");
-    for (const auto &name : host.getMemberNames()) {
-      const auto &pin=host[name];
-      const Path path=pin["path"].asString();
-      check(std::regex_match(name,basename) && path==Path("/usr/lib")/name &&
-            fs::is_regular_file(path) && fs::file_size(path)<=32*1024*1024 &&
-            digest(path)==pin["sha256"].asString(),"Native subprocess host runtime changed: "+name);
-    }
-  }
   Files files;
   for (const auto &name : pins.getMemberNames()) {
     const auto path=pinned_projection_input(pins[name],32*1024*1024);
@@ -67,12 +52,6 @@ Files native_file_artifacts(const J &candidate) {
           pins[name]["sha256"]==runtime["files"][name],
           "Native file artifact crossed the runtime layout");
     files.emplace(name,path.string());
-  }
-  if (subprocess_service(candidate)) {
-    const auto descriptor=load(files.at("descriptor.json"));
-    check(descriptor["part_sha256"]==pins["definition.txt"]["sha256"] &&
-          descriptor["archive_sha256"]==pins["signed-modules.zip"]["sha256"],
-          "Native subprocess crossed the signed definition or archive");
   }
   return files;
 }
@@ -100,18 +79,12 @@ J native_file_dependencies(const Path &executable,const J &candidate) {
   const auto service=run({"/usr/bin/readelf","-dW",assets.at("part.so")},{.seconds=6,.max_output_bytes=65536});
   const auto exports=run({"/usr/bin/nm","-D","--defined-only",assets.at("part.so")},{.seconds=6,.max_output_bytes=65536});
   check(exports.find(" T unllm_standard_file_1\n")!=exports.npos &&
-        (subprocess_service(candidate) || assets.size()==1 || service.find("[$ORIGIN]")!=service.npos),
+        (assets.size()==1 || service.find("[$ORIGIN]")!=service.npos),
         "Native service lost its strong ABI or private runpath");
-  if (subprocess_service(candidate)) {
-    const auto worker=run({"/usr/bin/readelf","-dW",assets.at("worker")},{.seconds=6,.max_output_bytes=65536});
-    for (const auto &name : candidate["materialization"]["host_libraries"].getMemberNames())
-      check(worker.find("Shared library: ["+name+"]")!=worker.npos,"Native subprocess lost a signed dependency: "+name);
-  } else {
-    for (const auto &[name,path] : assets)
-      if (name!="part.so")
-        check(service.find("Shared library: ["+name+"]")!=service.npos,
-              "Unexpected unreferenced runtime asset: "+name);
-  }
+  for (const auto &[name,path] : assets)
+    if (name!="part.so")
+      check(service.find("Shared library: ["+name+"]")!=service.npos,
+            "Unexpected unreferenced runtime asset: "+name);
   return object({{"abi","unllm_standard_file_1"},{"runtime",candidate["standard_program"]["runtime"]},
       {"program_sha256",digest(executable)}});
 }

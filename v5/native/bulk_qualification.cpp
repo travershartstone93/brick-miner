@@ -343,11 +343,7 @@ J exercise_cases(const Path &executable,const J &cases,const Path &work,bool dia
     if (!file_service.isNull())
       bind_native_file(args,file_service);
     append(args,{"input","output"});
-    const bool subprocess=file_service["materialization"]["layout"]=="signed-subprocess-file/1";
-    if (subprocess)
-      args.insert(args.begin(),{"/usr/bin/prlimit","--cpu=15","--as=805306368","--fsize=4194304","--core=0","--"});
-    const auto result=execute(args,{.seconds=subprocess ? 24 : boxed_runtime.empty() ? 4 : 12,
-                                   .probe_limits=!subprocess,.max_output_bytes=65536});
+    const auto result=execute(args,{.seconds=boxed_runtime.empty() ? 4 : 12,.probe_limits=true,.max_output_bytes=65536});
     const auto observed_value=refuse || !fs::exists(data / "output") ? J() : load(data / "output");
     const auto output_type=fs::symlink_status(data / "output").type();
     const bool preserved=refuse && (prior ? output_type==fs::file_type::regular && bytes(data / "output")=="prior" :
