@@ -141,6 +141,91 @@ struct TrustedParts {
   std::vector<std::string> registrations;
 };
 
+struct ReferenceObservations {
+  std::map<std::string,J> requests, responses;
+  Files suite;
+};
+
+ReferenceObservations verify_observations(const J &reference,const Path &keyring) {
+  if (!reference.isMember("oracle_batches") && !reference.isMember("requests")) return {};
+  const auto requests=load(pinned_projection_input(reference["requests"],16*1024*1024));
+  const auto &batches=reference["oracle_batches"];
+  const auto &origin=reference["provider"]["archive"]["artifact"]["sha256"];
+  const auto &oracle=reference["oracle"]["implementation"];
+  check(requests.isArray() && requests.size()<=4500 &&
+        reference["counts"]["oracle_attempts"].asUInt()==requests.size() &&
+        batches.isArray() && batches.size()<=25 && hash(origin) &&
+        oracle["binary"]["artifact"]["sha256"]!=reference["provider"]["binary"]["artifact"]["sha256"],
+        "standard_independent_observation_scope_differs");
+  const auto oracle_package=pinned_projection_input(oracle["binary"]["artifact"],96*1024*1024);
+  const auto signature=pinned_projection_input(oracle["signature"]);
+  check(digest(keyring)==oracle["keyring"]["sha256"].asString(),"standard_oracle_keyring_differs");
+  const auto signer=run({"/usr/bin/gpgv","--keyring",keyring,"--status-fd","1",signature,oracle_package},
+                        {.seconds=12,.max_output_bytes=32768});
+  check(signer.find("[GNUPG:] VALIDSIG ")!=signer.npos,"standard_independent_oracle_signer_missing");
+
+  const auto &suite=reference["suite"];
+  const auto tail=Path(suite["upstream"].asString()).filename();
+  const auto revision=suite["revision"].asString();
+  static const std::regex project("[A-Za-z0-9_-]+"), commit("[a-f0-9]{40}");
+  check(tail.extension()==".git" && std::regex_match(tail.stem().string(),project) &&
+        std::regex_match(revision,commit) && suite["read_as_data"]==true,"standard_suite_provenance_differs");
+  const std::string prefix=tail.stem().string()+"-"+revision+"/";
+  std::set<std::string> wanted{prefix+suite["license"]["member"].asString()};
+  ReferenceObservations result;
+  for (const auto &request : requests) {
+    const auto id=request["id"].asString();
+    const auto &source=request["source"];
+    check(request["name"].isString() && request["arguments"].isArray() && located(source) &&
+          id==sha(dump(array({"unllm.standard-program-case/1",origin,request["name"],request["arguments"]}),false)) &&
+          result.requests.emplace(id,request).second,"standard_independent_request_crossed_or_repeated");
+    wanted.insert(prefix+source["member"].asString());
+  }
+  const auto archive=pinned_projection_input(suite["archive"]["artifact"],16*1024*1024);
+  auto members=corpus_archive_members(archive,wanted);
+  for (auto &[name,data] : members)
+    result.suite.emplace(name.substr(prefix.size()),std::move(data));
+  check(located(suite["license"]) &&
+        sha(result.suite.at(suite["license"]["member"].asString()))==suite["license"]["sha256"].asString(),
+        "standard_suite_license_differs");
+  for (const auto &[id,request] : result.requests) {
+    const auto &site=request["source"];
+    const auto &data=result.suite.at(site["member"].asString());
+    check(sha(data)==site["sha256"].asString() && site["line"].asUInt()<=1+std::ranges::count(data,'\n'),
+          "standard_independent_suite_site_differs");
+  }
+  for (const auto &batch : batches) {
+    (void)pinned_projection_input(batch["program"]);
+    const auto file=pinned_projection_input(batch["responses"],3*1024*1024);
+    std::istringstream lines(bytes(file));
+    unsigned read=0;
+    for (std::string line; std::getline(lines,line); ++read) {
+      const auto row=parse(line);
+      const auto id=row["id"].asString();
+      check(result.requests.contains(id) && row["status"].isString() &&
+            result.responses.emplace(id,row).second,"standard_independent_response_crossed_or_repeated");
+    }
+    check(read==batch["attempts"].asUInt() && read<=180,"standard_independent_response_count_differs");
+  }
+  check(result.responses.size()==result.requests.size(),"standard_independent_response_is_missing");
+  return result;
+}
+
+void verify_observed_case(const J &declaration,const J &trial,const ReferenceObservations &ledger) {
+  const auto id=trial["id"].asString();
+  const auto request=ledger.requests.find(id), response=ledger.responses.find(id);
+  check(request!=ledger.requests.end() && response!=ledger.responses.end() &&
+        request->second["name"]==declaration["name"] && request->second["source"]==trial["source"] &&
+        request->second["origin"]==trial["origin"] && dump(request->second["arguments"],false)==dump(trial["arguments"],false) &&
+        response->second["status"]=="observed" && dump(response->second["values"],false)==dump(trial["values"],false),
+        "standard_case_crosses_pinned_independent_observation");
+  if (trial["origin"]!="sbcl_variation") {
+    const auto &values=trial["values"];
+    const auto comparison=request->second["projection"].asBool() && !values.empty() ? array({values[0u]}) : values;
+    check(dump(comparison,false)==dump(request->second["expected"],false),"standard_case_crosses_original_suite_assertion");
+  }
+}
+
 TrustedParts verify_native_parts(const J &source,const Path &keyring) {
   if (!source.isMember("parts")) return {};
   const auto parts=load(pinned_projection_input(source["parts"],16*1024*1024));
@@ -234,14 +319,20 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
   for (const auto *field : {"provider","oracle","suite"})
     check(verify_references(frozen[field])>0,"standard_reference_requires_pinned_"+std::string(field));
 
+  const auto ledger=verify_observations(frozen,keyring);
   const auto parts=verify_native_parts(source,keyring);
+  if (!parts.manifest.isNull()) {
+    check(parts.manifest["source"]==frozen["provider"]["archive"]["artifact"] &&
+          parts.manifest["package"]==frozen["provider"]["binary"]["artifact"],
+          "standard_reference_crosses_the_signed_native_donor");
+  }
   std::map<std::string,J> linked;
   for (const auto &part : parts.manifest["declarations"])
     if (part["disposition"]=="linked_native_component")
       check(linked.emplace(part["name"].asString(),part).second,"standard_native_service_repeated");
   std::set<std::string> names;
   auto records=array(), counts=object();
-  unsigned projected=0, proved_links=0;
+  unsigned projected=0, proved_links=0, joined_cases=0;
   for (const auto &entry : decls) {
     const auto &registration=entry["registration"];
     const auto name=entry["name"].asString();
@@ -252,6 +343,11 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
         {"passive_id",sha(dump(array({"unllm.standard-program-declaration/1",registration,name}),false))}});
     auto disposition=entry["disposition"].asString();
     if (disposition=="prepared_independent_reference") {
+      if (frozen.isMember("requests")) {
+        for (const auto &trial : entry["cases"])
+          verify_observed_case(entry,trial,ledger);
+        joined_cases+=entry["cases"].size();
+      }
       const auto service=linked.extract(name);
       if (service) {
         row["native_service"]=verify_link(service.mapped(),entry,parts);
@@ -265,6 +361,7 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
         row["operation_group"]=entry["operation_group"];
         ++projected;
         disposition=entry["domain"]["kind"]=="finite_witnesses" ? "standard_source_supported_domain_pending" :
+            !frozen.isMember("requests") ? "standard_independent_observation_ledger_pending" :
             row.isMember("native_service") ? "standard_runtime_execution_scope_pending" : "standard_native_service_join_pending";
       } catch (const std::exception &error) {
         disposition=error.what();
@@ -278,6 +375,7 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
   return object({{"records",records},{"report",object({{"id","ecl"},{"reference",source["reference"]},
       {"reference_counts",frozen["counts"]},{"all_declarations",decls.size()},{"typed_fixture_projections",projected},
       {"native_parts",source["parts"]},{"verified_native_service_links",proved_links},
+      {"verified_independent_case_joins",joined_cases},
       {"dispositions",counts},{"ordinary_eligible",0},{"candidate_attempts",0}})}});
 }
 } // namespace v5
