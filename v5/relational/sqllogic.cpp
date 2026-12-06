@@ -46,8 +46,8 @@ std::vector<SQLRecord> sql_records(const std::string &member,std::string_view co
     const auto header=trim(source[i++]);
     if (header.empty() || header.starts_with('#')) continue;
     std::istringstream tokenizer(header);
-    std::string command,argument,sort;
-    tokenizer>>command>>argument>>sort;
+    std::string command,argument,sort,label;
+    tokenizer>>command>>argument>>sort>>label;
     if (command=="halt") break;
     if (command=="foreach" || command=="loop" || command=="concurrentloop" || command=="concurrentforeach") {
       ++depth;
@@ -58,7 +58,8 @@ std::vector<SQLRecord> sql_records(const std::string &member,std::string_view co
       continue;
     }
     if (command=="skipif" || command=="onlyif") { conditional=true; continue; }
-    if (command=="require-env" || command=="test-env" || command=="load") { external=true; continue; }
+    if (command=="require-env" || command=="test-env" || command=="load" || command=="restart" ||
+        command=="reconnect" || command=="unzip") { external=true; continue; }
     if (command=="mode") { unsupported_mode=argument!="unskip"; continue; }
     if (command!="query" && command!="statement") continue;
     const auto first=i;
@@ -77,6 +78,10 @@ std::vector<SQLRecord> sql_records(const std::string &member,std::string_view co
       if (phrase.find("macro ")!=phrase.npos || phrase.find("function ")!=phrase.npos ||
           phrase.starts_with("attach") || phrase.starts_with("use ")) locally_shadowed=true;
     }
+    if (command=="statement" && argument=="ok" && phrase.starts_with("set ") &&
+        (phrase.find("search_path")!=phrase.npos || phrase.find("timezone")!=phrase.npos ||
+         phrase.find("default_collation")!=phrase.npos || phrase.find("calendar")!=phrase.npos))
+      locally_shadowed=true;
     if (command=="statement" && argument!="error") continue;
     count(losses,"query_or_refusal_records");
     if (depth || pending_condition || external || unsupported_mode || locally_shadowed) {
@@ -93,18 +98,19 @@ std::vector<SQLRecord> sql_records(const std::string &member,std::string_view co
       row.failure=join(raw,"\n");
       if (row.failure.empty()) { count(losses,"upstream_refusal_without_discriminator"); continue; }
     } else {
-      if (argument.empty() || argument.size()>32 ||
+      if (!label.empty() || (!sort.empty() && sort!="nosort" && sort!="rowsort" && sort!="valuesort") ||
+          argument.empty() || argument.size()>32 ||
           argument.find_first_not_of("IRT")!=argument.npos ||
           std::ranges::any_of(raw,hash_row) || raw.empty()) {
         count(losses,"unsupported_result_encoding");
         continue;
       }
-      if ((sort=="rowsort" || sort=="valuesort") && raw.size()>1) {
-        count(losses,"sorted_result_unpaired_inputs");
-        continue;
-      }
       if (!result_columns(raw,argument.size(),row.rows)) {
         count(losses,"result_columns_do_not_align");
+        continue;
+      }
+      if ((sort=="rowsort" && row.rows.size()>1) || (sort=="valuesort" && (row.rows.size()>1 || argument.size()>1))) {
+        count(losses,"sorted_result_unpaired_inputs");
         continue;
       }
     }

@@ -30,28 +30,71 @@ struct Match {
   const Signature *signature;
   J inputs;
   J input_types;
+  Type result;
+  bool needs_resolution;
 };
+
+using Parameters=std::map<std::string,Type>;
+bool unify(const Type &value,const Type &declared,Parameters &bindings,unsigned &cost) {
+  if (value==declared || value.base=="null") return true;
+  if (declared.base=="template" && declared.arguments.size()==1) {
+    const auto [pos,added]=bindings.try_emplace(declared.arguments[0].base,value);
+    ++cost;
+    return added || pos->second==value;
+  }
+  if (declared.base=="any") { cost+=3; return true; }
+  if (value.base=="list" && declared.base=="list" && value.arguments.size()==1 && declared.arguments.size()==1)
+    return unify(value.arguments[0],declared.arguments[0],bindings,cost);
+  const auto original=signed_width(value),target=signed_width(declared);
+  if (original && original<target) { cost+=16+target-original; return true; }
+  return false;
+}
+
+Type resolve(Type type,const Parameters &bindings) {
+  if (type.base=="template" && type.arguments.size()==1 && bindings.contains(type.arguments[0].base))
+    return bindings.at(type.arguments[0].base);
+  for (auto &arg:type.arguments) arg=resolve(std::move(arg),bindings);
+  return type;
+}
+
+Type concrete_input(const Type &value,const Type &overload) {
+  if (overload.base=="any") return value;
+  if (value.base=="list" && overload.base=="list" && value.arguments.size()==1 && overload.arguments.size()==1)
+    return {"list",{concrete_input(value.arguments[0],overload.arguments[0])}};
+  return overload;
+}
+
 std::optional<Match> match(const Factory &factory,const Invocation &call) {
-  std::vector<const Signature *> possible;
+  struct Choice { const Signature *signature; Parameters parameters; unsigned cost; };
+  std::vector<Choice> possible;
   for (const auto &signature:factory.signatures) {
     if (signature.arguments.size()!=call.arguments.size()) continue;
+    Parameters parameters;
+    unsigned cost=0;
     bool all=true;
     for (unsigned i=0;i<call.arguments.size();++i)
-      if (!accepts(call.arguments[i].type,signature.arguments[i])) all=false;
-    if (all) possible.push_back(&signature);
+      if (!unify(call.arguments[i].type,signature.arguments[i],parameters,cost)) all=false;
+    if (all) possible.push_back({&signature,std::move(parameters),cost});
   }
-  if (possible.size()!=1 || !transport_supported(possible.front()->result)) return {};
-  const auto &signature=*possible.front();
+  if (possible.empty()) return {};
+  std::ranges::sort(possible,{},&Choice::cost);
+  if (possible.size()>1 && possible[0].cost==possible[1].cost) return {};
+  const auto &choice=possible.front();
+  const auto &signature=*choice.signature;
+  const auto result=resolve(signature.result,choice.parameters);
+  if (!transport_supported(result)) return {};
   auto inputs=array(), types=array();
   for (unsigned i=0;i<call.arguments.size();++i) {
     const auto &arg=call.arguments[i];
-    const auto &concrete=arg.type.base=="null"?signature.arguments[i]:arg.type;
+    const auto concrete=concrete_input(arg.type,resolve(signature.arguments[i],choice.parameters));
     if (!transport_supported(concrete) || concrete.base=="null" ||
         (concrete.base=="list" && concrete.arguments[0].base=="null")) return {};
     inputs.append(arg.value);
     types.append(concrete.name());
   }
-  return Match{&signature,inputs,types};
+  const auto &markers=factory.effects["registration_markers"];
+  return Match{&signature,inputs,types,result,signature.has_bind || choice.cost>0 ||
+      std::ranges::any_of(markers,[](const auto &flag){return flag=="dynamic_binding";})};
 }
 
 J literals(const Invocation &call) {
@@ -132,9 +175,38 @@ struct Group {
 using Index=std::map<std::string,std::set<unsigned>>;
 struct Collected {
   std::map<std::string,Group> groups;
+  std::map<std::string,J> typed_refusals;
   std::map<unsigned,J> unresolved, refusals;
   J losses=object(), members=array();
 };
+
+std::optional<std::vector<unsigned>> align_rows(const std::vector<Projection> &calls,const SQLRecord &row) {
+  std::vector<unsigned> indexes;
+  if (calls.empty() || row.error) return indexes;
+  if (!calls.front().require_anchor) {
+    for (unsigned i=0;i<calls.size();++i) indexes.push_back(i);
+    return indexes;
+  }
+  std::set<unsigned> used;
+  for (const auto &record:calls) {
+    std::vector<unsigned> options;
+    for (unsigned i=0;i<row.rows.size();++i) {
+      bool equal=true;
+      unsigned checks=0;
+      for (unsigned c=0;c<record.anchors.size();++c) {
+        const auto &anchor=record.anchors[c];
+        if (!anchor || anchor->value.isNull() || !signed_width(anchor->type)) continue;
+        const auto expected=output_value(anchor->type,row.rows[i][c],row.format[c]);
+        equal=equal && expected && dump(*expected,false)==dump(anchor->value,false);
+        ++checks;
+      }
+      if (equal && checks) options.push_back(i);
+    }
+    if (options.size()!=1 || !used.insert(options.front()).second) return {};
+    indexes.push_back(options.front());
+  }
+  return indexes;
+}
 
 std::string group_key(const Factory &factory,const Match &matched) {
   return sha(dump(array({factory.census["declaration"]["class"],factory.census["declaration"]["method"],
@@ -150,13 +222,18 @@ void gather_record(Collected &out,const std::vector<Factory> &factories,const In
     count(out.losses,"literal_inputs_do_not_align_with_signed_outputs");
     return;
   }
+  const auto aligned=align_rows(*calls,record);
+  if (!aligned) { count(out.losses,"inline_rows_without_unique_integer_anchors"); return; }
   bool recognized=false;
   for (unsigned i=0;i<calls->size();++i) {
     for (unsigned c=0;c<(*calls)[i].calls.size();++c) {
       const auto &call=(*calls)[i].calls[c];
       if (!call || !names.contains(call->name)) continue;
       recognized=true;
-      const auto evidence=provenance(record,*call,partition,i,c);
+      const auto result_index=record.error?i:aligned->at(i);
+      auto evidence=provenance(record,*call,partition,result_index,c);
+      evidence["original_sql_arguments"]=literals(*call);
+      if (!record.error && (*calls)[i].require_anchor) evidence["alignment"]="unique_projected_integer_input_anchors";
       if (names.at(call->name).size()!=1) { count(out.losses,"ambiguous_registration_name"); continue; }
       const auto index=*names.at(call->name).begin();
       const auto &factory=factories[index];
@@ -164,21 +241,26 @@ void gather_record(Collected &out,const std::vector<Factory> &factories,const In
         count(out.losses,"not_scalar_factory");
         continue;
       }
+      const auto matched=match(factory,*call);
       if (record.error) {
         auto &refusals=out.refusals[index];
         if (refusals.size()<32)
           refusals.append(object({{"upstream_diagnostic",record.failure},{"arguments",literals(*call)},{"evidence",evidence},
               {"status","upstream_error_witness_runtime_refusal_unverified"}}));
+        if (matched && !ambient(factory) && record.failure.find("Binder Error")==record.failure.npos) {
+          auto &candidates=out.typed_refusals[group_key(factory,*matched)];
+          if (candidates.size()<8) candidates.append(object({{"arguments",matched->inputs},{"diagnostic",record.failure},
+              {"origin",evidence}}));
+        }
         count(out.losses,"joined_upstream_refusal_diagnostic");
         continue;
       }
-      const auto matched=match(factory,*call);
-      const auto &raw=record.rows[i][c];
+      const auto &raw=record.rows[result_index][c];
       if (ambient(factory)) {
         count(out.losses,"source_registration_signals_ambient_effects");
         continue;
       }
-      const auto expected=matched?output_value(matched->signature->result,raw,record.format[c]):std::nullopt;
+      const auto expected=matched?output_value(matched->result,raw,record.format[c]):std::nullopt;
       if (!expected) {
         const auto why=matched?"signed_result_has_no_exact_typed_projection":"factory_overload_or_return_type_unresolved";
         count(out.losses,why);
@@ -189,8 +271,9 @@ void gather_record(Collected &out,const std::vector<Factory> &factories,const In
       }
       const auto group=group_key(factory,*matched);
       auto [entry,is_new]=out.groups.try_emplace(group,Group{index,matched->signature->json(),matched->input_types,
-          matched->signature->result.name(),matched->signature->has_bind,{},false});
+          matched->result.name(),matched->needs_resolution,{},false});
       auto &witnesses=entry->second;
+      witnesses.bind=witnesses.bind || matched->needs_resolution;
       const auto key=dump(matched->inputs,false);
       const auto existing=witnesses.cases.find(key);
       if (existing!=witnesses.cases.end()) {
@@ -223,11 +306,66 @@ Collected collect(const Readout &input,const Phase &phase,const std::vector<Fact
 
 J ordered_rows(std::string schema,const J &rows) { return object({{"schema",std::move(schema)},{"rows",rows}}); }
 
-J emit_group(const std::string &key,const Group &group,const Factory &factory,const Path &output) {
+J audit(const J &manifest) {
+  check(manifest["schema"]=="unllm.native-file-program-source/1" &&
+      manifest["independent"]["kind"]=="authenticated_upstream_sqllogictest_literal_results" &&
+      manifest["independent"]["candidate_executions"]==0,"Unexpected source evidence schema or execution claims");
+  const auto &independent=manifest["independent"];
+  const auto factory=load(pinned(independent["factory_inventory"])),suite=load(pinned(independent["suite_members"]));
+  std::map<std::string,J> origins;
+  for (const auto &member:suite) {
+    check(origins.emplace(member["member"].asString(),member).second,"Duplicate signed test suite member");
+  }
+  std::set<std::string> ids;
+  unsigned profiles=0, positive_rows=0, refusals=0, signed_refusals=0;
+  for (const auto &row:manifest["declarations"]) {
+    const auto &identity=row["identity"];
+    const auto id=identity["canonical_id"].asString();
+    check(!id.empty() && ids.insert(id).second && row["materialization"].isNull(),
+          "Repeated identity or unexpected native service "+id);
+    if (row["disposition"]!=prepared && row["disposition"]!=bind_pending) continue;
+    const auto &cases=row["cases"];
+    const auto sent=load(pinned(cases[0]["input"])), received=load(pinned(cases[0]["expected"]));
+    const auto evidence=load(pinned(cases[0]["join"])), denied=load(pinned(cases[1]["input"]));
+    const auto &inputs=sent["rows"],&outputs=received["rows"];
+    const auto count=row["case_count"].asUInt(),arity=row["claim"]["domain"]["arity"].asUInt();
+    check(sent["schema"]=="unllm.standard-arguments/1" && received["schema"]=="unllm.standard-results/1" &&
+          denied["schema"]=="unllm.standard-arguments/1" && inputs.isArray() && outputs.isArray() &&
+          evidence.isArray() && inputs.size()==count && outputs.size()==count && evidence.size()==count &&
+          row["claim"]["input_types"].size()==arity,"Malformed data envelope or case count for "+id);
+    auto names=std::set<std::string>{},distinct=std::set<std::string>{};
+    for (unsigned i=0;i<count;++i) {
+      const auto &item=evidence[i], &where=item["origin"]["source"],&at=where["at"];
+      const auto name=item["id"].asString(),member=at["member"].asString();
+      check(names.insert(name).second && inputs[i]["id"]==name && outputs[i]["id"]==name &&
+          inputs[i]["arguments"].isArray() && inputs[i]["arguments"].size()==arity &&
+          dump(inputs[i]["arguments"],false)==dump(item["arguments"],false) &&
+          dump(outputs[i]["values"],false)==dump(array({item["expected"]}),false) &&
+          origins.contains(member) && origins.at(member)["sha256"]==at["sha256"] &&
+          at["line"].asUInt()>0 && origins.at(member)["partition"]==where["partition"],
+          "Pinned SQL evidence mismatch for "+id+" row "+name);
+      if (!item["expected"].isNull()) distinct.insert(dump(item["expected"],false));
+    }
+    check(distinct.size()>=2 && denied["rows"].isArray() && denied["rows"].size()==1 &&
+          denied["rows"][0]["arguments"].size()==arity+1 &&
+          cases[1]["destination"]=="absent_or_unchanged","Missing discriminator or refusal for "+id);
+    if (row.isMember("upstream_domain_refusal_evidence"))
+      signed_refusals+=load(pinned(row["upstream_domain_refusal_evidence"])).size();
+    ++profiles;
+    ++refusals;
+    positive_rows+=count;
+  }
+  check(profiles>0,"No source profiles available for preflight");
+  return object({{"preflight","passed"},{"factory_census_rows",factory.size()},{"suite_members",suite.size()},
+      {"data_profiles",profiles},{"positive_rows",positive_rows},{"arity_controls",refusals},
+      {"typed_upstream_domain_refusals",signed_refusals},{"target_executions",0}});
+}
+
+J emit_group(const std::string &key,const Group &group,const Factory &factory,const J &upstream_refusals,const Path &output) {
   std::set<std::string> outcomes;
   std::set<std::string> source_sites;
   for (const auto &[arguments,entry]:group.cases) {
-    outcomes.insert(dump(entry.expected,false));
+    if (!entry.expected.isNull()) outcomes.insert(dump(entry.expected,false));
     source_sites.insert(entry.origin["source"]["at"]["member"].asString()+":"+
         entry.origin["source"]["at"]["line"].asString());
   }
@@ -238,7 +376,7 @@ J emit_group(const std::string &key,const Group &group,const Factory &factory,co
       {"factory_class",decl["class"]},{"factory_method",decl["method"]},{"member",decl["member"]},{"line",decl["line"]},
       {"member_sha256",decl["sha256"]},{"closure_sha256",key},{"metadata",factory.census["source"]},
       {"implementation",factory.census["implementation"]},{"signature",group.signature}})},
-      {"case_count",static_cast<unsigned>(group.cases.size())},{"distinct_expected_outputs",static_cast<unsigned>(outcomes.size())},
+      {"case_count",static_cast<unsigned>(group.cases.size())},{"distinct_nonnull_expected_outputs",static_cast<unsigned>(outcomes.size())},
       {"source_record_count",static_cast<unsigned>(source_sites.size())},{"materialization",J()},{"cases",array()}});
   if (group.conflict || outcomes.size()<2 || source_sites.empty()) {
     result["disposition"]=group.conflict?"conflicting_upstream_result_literals":"no_discriminating_signed_result_pair";
@@ -249,7 +387,7 @@ J emit_group(const std::string &key,const Group &group,const Factory &factory,co
       {"argument_roles",role_names(factory,arity)},{"input_types",group.input_types},{"result_type",group.result_type},
       {"domain",object({{"profile","literal fixed scalar SQL argument types; exact supported value encoding"},
           {"arity",arity},{"limits",object({{"max_list_elements",64},{"max_string_bytes",4096},{"max_collection_depth",8}})},
-          {"effect_and_domain_scope","The witnesses execute a deterministic SQL literal projection in the stated source suite. Wider type coercions, SQL context and unproved invalid-domain behavior remain outside these claims."}})},
+          {"effect_and_domain_scope","The upstream rows witness a statically identified SQL literal projection. Runtime effects and wider admission require proof for the actual native callback."}})},
       {"effects",factory.effects},{"additional_obligations","Pin the selected native callable and validate overload, binding, null handling, units and differences from SQL query evaluation."}});
   auto const_input=array(), unit_output=array(), ledger=array();
   for (const auto &[serial,entry]:group.cases) {
@@ -270,6 +408,11 @@ J emit_group(const std::string &key,const Group &group,const Factory &factory,co
   result["cases"]=array({object({{"kind","positive"},{"input",pin(positive)},{"expected",pin(expected)},{"join",pin(signed_rows)}}),
       object({{"kind","refusal"},{"input",pin(refusal)},{"reason","arity outside the fixed native service descriptor"},
           {"destination","absent_or_unchanged"},{"origin","transport_control_not_upstream_error"}})});
+  if (!upstream_refusals.empty()) {
+    const auto file=output/(key+".upstream-refusals.json");
+    publish(file,upstream_refusals);
+    result["upstream_domain_refusal_evidence"]=pin(file);
+  }
   return result;
 }
 
@@ -293,7 +436,9 @@ J generate(const J &plan,const J &plan_pin,const Path &output) {
   auto counts=object(), inventory=array(), declarations=array(), factory_stats=object();
   std::map<unsigned,J> grouped;
   for (const auto &[key,group]:collected.groups) {
-    auto row=emit_group(key,group,factories[group.factory_id],output);
+    const auto errors=collected.typed_refusals.find(key);
+    auto row=emit_group(key,group,factories[group.factory_id],
+        errors==collected.typed_refusals.end()?array():errors->second,output);
     count(counts,row["disposition"].asString());
     grouped[group.factory_id].append(row["identity"]["canonical_id"]);
     declarations.append(row);
@@ -326,7 +471,12 @@ J generate(const J &plan,const J &plan_pin,const Path &output) {
 int main(int argc,char **argv) {
   using namespace relational;
   try {
-    check(argc==4,"usage: v5-relational-source-evidence PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY");
+    check(argc==4,"usage: v5-relational-source-evidence PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY\n"
+        "       v5-relational-source-evidence --preflight MANIFEST MANIFEST_SHA256");
+    if (std::string_view(argv[1])=="--preflight") {
+      std::cout<<dump(audit(load(pinned(object({{"path",fs::absolute(argv[2]).string()},{"sha256",argv[3]}})))));
+      return 0;
+    }
     const auto input=object({{"path",fs::absolute(argv[1]).string()},{"sha256",argv[2]}});
     const auto plan=load(pinned(input));
     check(plan["schema"]=="unllm.relational-source-plan/1","Unsupported relational evidence plan");

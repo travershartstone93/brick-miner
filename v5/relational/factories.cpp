@@ -79,6 +79,12 @@ std::optional<Type> logical(const std::string &text,unsigned depth=0) {
     const auto child=logical(match[2].str(),depth+1);
     if (child) return Type{base,{*child}};
   }
+  if (base=="template") {
+    static const std::regex parameter(R"lit(^\s*"([a-zA-Z_][a-zA-Z0-9_]*)"\s*$)lit");
+    std::smatch name;
+    const auto quoted=match[2].str();
+    if (std::regex_match(quoted,name,parameter)) return Type{base,{{name[1].str(),{}}}};
+  }
   if (base=="decimal") {
     static const std::regex decimal(R"(^\s*([0-9]{1,2})\s*,\s*([0-9]{1,2})\s*$)");
     std::smatch widths;
@@ -146,6 +152,32 @@ J type_example(const Invocation &call,const Origin &at) {
   return object({{"name",call.name},{"arguments",values},{"sql_types",types},{"at",at.json()},
       {"status","signed_input_example_no_independent_result"}});
 }
+
+struct LoopType {
+  std::string variable;
+  std::vector<std::string> types;
+  std::size_t from,to;
+};
+
+std::vector<LoopType> type_loops(const std::string &text) {
+  static const std::regex loop(R"(\bfor\s*\(\s*(?:const\s+)?auto\s*&?\s*([A-Za-z_][A-Za-z_0-9]*)\s*:\s*\{)");
+  std::vector<LoopType> result;
+  for (std::sregex_iterator it(text.begin(),text.end(),loop),last;it!=last;++it) {
+    const auto open=it->position()+it->length()-1;
+    const auto end=close(text,open);
+    if (!end) continue;
+    auto arguments=parts(std::string_view(text).substr(open+1,*end-open-1));
+    if (arguments.empty() || arguments.size()>16 ||
+        !std::ranges::all_of(arguments,[](const auto &one){return logical(one).has_value();})) continue;
+    const auto brace=text.find_first_not_of(" \t\n\r",*end+1);
+    if (brace==text.npos || text[brace]!=')') continue;
+    const auto start=text.find_first_not_of(" \t\n\r",brace+1);
+    if (start==text.npos || text[start]!='{') continue;
+    const auto stop=close(text,start);
+    if (stop) result.push_back({(*it)[1].str(),std::move(arguments),start,*stop});
+  }
+  return result;
+}
 }
 
 J Signature::json() const {
@@ -190,18 +222,37 @@ Factory verify_factory(const Members &members,const J &row) {
         if (std::regex_search(text,std::regex(pattern))) flags.append(flag);
       result.effects["registration_markers"]=flags;
       result.effects["transitive_runtime_effects"]="requires_native_callback_and_dependency_review";
-      std::map<std::string,Signature> signatures;
-      for (std::sregex_iterator it(text.begin(),text.end(),literal),last;it!=last;++it) {
-        const auto open=it->position()+it->length()-1;
-        const auto stop=close(text,open);
-        if (!stop) continue;
-        const auto origin=Origin{impl["file"].asString(), impl["sha256"].asString(),at_line(source,start+1+open)};
-        const auto candidate=literal_signature(std::string_view(text).substr(open+1,*stop-open-1),origin);
-        if (!candidate) continue;
+      const auto add=[&](std::string_view raw,const Origin &origin) {
+        const auto candidate=literal_signature(raw,origin);
+        if (!candidate) return;
         if (std::ranges::none_of(result.signatures,[&](const Signature &s){
           return s.arguments==candidate->arguments && s.result==candidate->result &&
               s.callback==candidate->callback && s.has_bind==candidate->has_bind;
         })) result.signatures.push_back(*candidate);
+      };
+      const auto loops=type_loops(text);
+      for (std::sregex_iterator it(text.begin(),text.end(),literal),last;it!=last;++it) {
+        const auto open=static_cast<std::size_t>(it->position()+it->length()-1);
+        const auto stop=close(text,open);
+        if (!stop) continue;
+        const auto origin=Origin{impl["file"].asString(), impl["sha256"].asString(),at_line(source,start+1+open)};
+        const auto raw=text.substr(open+1,*stop-open-1);
+        const auto region=std::ranges::find_if(loops,[&](const auto &loop){return open>=loop.from && open<loop.to;});
+        if (region==loops.end()) {
+          add(raw,origin);
+        } else {
+          const std::regex variable("\\b"+region->variable+"\\b");
+          for (const auto &type:region->types) add(std::regex_replace(raw,variable,type),origin);
+        }
+      }
+      static const std::regex braced(R"(^\s*return\s*\{)");
+      std::smatch direct;
+      if (identity["method"]=="GetFunction" && std::regex_search(text,direct,braced)) {
+        const auto open=direct.length()-1;
+        const auto stop=close(text,open);
+        if (stop && trim(std::string_view(text).substr(*stop+1))==";")
+          add(std::string_view(text).substr(open+1,*stop-open-1),
+              Origin{impl["file"].asString(),impl["sha256"].asString(),at_line(source,start+1+open)});
       }
     } else {
       result.effects["source_structure"]="factory_body_not_recognized";

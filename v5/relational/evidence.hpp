@@ -47,12 +47,14 @@ struct Invocation {
 using Scope=std::map<std::string,Literal>;
 struct Projection {
   std::vector<std::optional<Invocation>> calls;
+  std::vector<std::optional<Literal>> anchors;
+  bool require_anchor=false;
 };
 std::optional<std::vector<Projection>> select(std::string_view statement);
 std::optional<Invocation> example(std::string_view expression);
 std::optional<J> output_value(const Type &type,std::string_view field,char slt_type);
-bool accepts(const Type &from,const Type &to);
 bool transport_supported(const Type &type);
+unsigned signed_width(const Type &type);
 
 struct Signature {
   std::vector<Type> arguments;

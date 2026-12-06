@@ -21,7 +21,8 @@ bool alpha(char c) { return (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_'; 
 void require(bool ok) { if (!ok) throw Rejected{}; }
 
 std::vector<Token> lex(std::string_view text) {
-  require(text.size()<=32768 && text.find("${")==text.npos);
+  require(text.size()<=32768 && text.find("${")==text.npos && text.find("__BUILD_DIRECTORY__")==text.npos &&
+      text.find("__TEST_DIR__")==text.npos);
   std::vector<Token> result;
   for (std::size_t i=0;i<text.size();) {
     const char c=text[i];
@@ -115,7 +116,17 @@ int int_width(std::string_view type) {
   if (type=="smallint") return 16;
   if (type=="integer") return 32;
   if (type=="bigint") return 64;
+  if (type=="hugeint") return 128;
   return 0;
+}
+std::optional<J> wide_integer(std::string_view text) {
+  const bool negative=text.starts_with("-");
+  const auto digits=negative?text.substr(1):text;
+  if (digits.empty() || digits.size()>39 || !std::ranges::all_of(digits,digit) ||
+      (digits.size()>1 && digits.starts_with('0'))) return {};
+  const std::string_view max=negative?"170141183460469231731687303715884105728":"170141183460469231731687303715884105727";
+  if (digits.size()==max.size() && digits>max) return {};
+  return object({{"integer",std::string(text)}});
 }
 J wire_integer(std::int64_t n) {
   constexpr std::int64_t exact=9007199254740991LL;
@@ -168,7 +179,12 @@ std::optional<Literal> cast_value(const Literal &source,const Type &type) {
   if (source.value.isNull()) return Literal{type,J()};
   if (int_width(type.base)) {
     const auto parsed=source.type.base=="varchar"?integer(source.value.asString()):integral(source);
-    if (!parsed) return {};
+    if (!parsed) {
+      if (type.base!="hugeint" || source.type.base!="varchar") return {};
+      const auto wide=wide_integer(source.value.asString());
+      if (wide) return Literal{type,*wide};
+      return {};
+    }
     const auto width=int_width(type.base);
     if (width<64 && (*parsed<-(std::int64_t(1)<<(width-1)) || *parsed>=(std::int64_t(1)<<(width-1)))) return {};
     return Literal{type,wire_integer(*parsed)};
@@ -204,8 +220,10 @@ std::optional<Literal> cast_value(const Literal &source,const Type &type) {
     }
     return Literal{type,object({{"list",out}})};
   }
-  if (temporal(type.base) && source.type.base=="varchar" && datetime(type.base,source.value.asString())) {
+  if (temporal(type.base) && source.type.base=="varchar") {
     auto value=source.value.asString();
+    if (type.base=="timestamp" && datetime("date",value)) value+=" 00:00:00";
+    if (!datetime(type.base,value)) return {};
     if (type.base=="timestamp") value[10]=' ';
     return Literal{type,object({{type.base,value}})};
   }
@@ -287,6 +305,16 @@ struct Parser {
       out={{"boolean",{}},J(consume(Kind::word)=="true")};
     } else if (tokens[position].kind==Kind::string) {
       out={{"varchar",{}},J(consume(Kind::string))};
+    } else if ((at("-") || at("+")) && tokens[position+1].kind!=Kind::number) {
+      const bool negate=take("-");
+      if (!negate) expect("+");
+      out=datum(scope,depth+1);
+      const auto n=integral(out);
+      require(n && (!negate || *n!=std::numeric_limits<std::int64_t>::min()));
+      const auto x=negate?-*n:*n;
+      const auto width=int_width(out.type.base);
+      require(width>=32 && (width>=64 || (x>=std::numeric_limits<int>::min() && x<=std::numeric_limits<int>::max())));
+      out.value=wire_integer(x);
     } else if (tokens[position].kind==Kind::number || at("-") || at("+")) {
       const auto sign=take("-")?"-":(take("+"),"");
       const auto value=sign+consume(Kind::number);
@@ -296,6 +324,10 @@ struct Parser {
         const auto n=real(value);
         require(n.has_value());
         out={{"double",{}},J(*n)};
+      } else if (value.find('.')==value.npos) {
+        const auto wide=wide_integer(value);
+        require(wide.has_value());
+        out={{"hugeint",{}},*wide};
       } else {
         const auto bare=value.starts_with("-")?value.substr(1):value;
         const auto parts=split(bare,'.');
@@ -377,7 +409,18 @@ std::optional<Invocation> column(const std::vector<Token> &tokens,const Scope &s
   } catch (const Rejected &) { return {}; }
 }
 
-std::vector<Scope> bindings(const std::vector<Token> &tokens) {
+std::optional<Literal> anchor(const std::vector<Token> &tokens,const Scope &scope) {
+  if (tokens.empty() || tokens.front().kind!=Kind::word || !scope.contains(tokens.front().text)) return {};
+  try {
+    Parser parser{tokens};
+    auto value=parser.datum(scope);
+    if (parser.take("as")) parser.consume(Kind::word);
+    require(parser.end());
+    return value;
+  } catch (const Rejected &) { return {}; }
+}
+
+std::vector<Scope> bindings(const std::vector<Token> &tokens,bool &require_anchor) {
   Parser parser{tokens};
   parser.expect("(");
   parser.expect("values");
@@ -409,7 +452,8 @@ std::vector<Scope> bindings(const std::vector<Token> &tokens) {
     order=parser.consume(Kind::word);
     parser.take("asc");
   }
-  require(parser.end() && (rows.size()==1 || order));
+  require(parser.end());
+  require_anchor=rows.size()>1 && !order;
   std::vector<Scope> out;
   std::set<std::int64_t> unique;
   for (const auto &row:rows) {
@@ -431,6 +475,7 @@ std::vector<Scope> bindings(const std::vector<Token> &tokens) {
 
 std::optional<J> typed_output(const Type &type,std::string_view raw,unsigned depth) {
   if (depth>8) return {};
+  if (type.base=="varchar" && (raw=="NULL" || raw=="(empty)" || raw.find("\\0")!=raw.npos)) return {};
   if (raw=="NULL") return J();
   if (type.base=="varchar") {
     if (raw.size()>4096 || raw.find('\0')!=raw.npos) return {};
@@ -438,7 +483,7 @@ std::optional<J> typed_output(const Type &type,std::string_view raw,unsigned dep
   }
   if (int_width(type.base)) {
     const auto n=integer(raw);
-    if (!n) return {};
+    if (!n) return type.base=="hugeint"?wide_integer(raw):std::nullopt;
     const auto width=int_width(type.base);
     if (width<64 && (*n<-(std::int64_t(1)<<(width-1)) || *n>=(std::int64_t(1)<<(width-1)))) return {};
     return wire_integer(*n);
@@ -485,13 +530,6 @@ std::string Type::name() const {
   return out+")";
 }
 
-bool accepts(const Type &from,const Type &to) {
-  if (from.base=="null" || to.base=="any" || from==to) return true;
-  if (from.base=="list" && to.base=="list" && from.arguments.size()==1 && to.arguments.size()==1)
-    return accepts(from.arguments[0],to.arguments[0]);
-  return false;
-}
-
 bool transport_supported(const Type &type) {
   if (temporal(type.base) || int_width(type.base) || type.base=="varchar" || type.base=="boolean" ||
       type.base=="float" || type.base=="double" || type.base=="null") return true;
@@ -499,9 +537,13 @@ bool transport_supported(const Type &type) {
   return type.base=="list" && type.arguments.size()==1 && transport_supported(type.arguments[0]);
 }
 
+unsigned signed_width(const Type &type) { return int_width(type.base); }
+
 std::optional<J> output_value(const Type &type,std::string_view field,char slt_type) {
-  if (slt_type=='R' || slt_type=='?' || field.starts_with("<REGEX>:") || field.starts_with("<!REGEX>:")) return {};
-  if ((type.base=="float" || type.base=="double") && slt_type=='T') return {};
+  if (slt_type=='?' || field.starts_with("<REGEX>:") || field.starts_with("<!REGEX>:") ||
+      field.find("${")!=field.npos || field.find("__BUILD_DIRECTORY__")!=field.npos ||
+      field.find("__TEST_DIR__")!=field.npos) return {};
+  if (type.base=="float" || type.base=="double") return {};
   return typed_output(type,field,0);
 }
 
@@ -525,6 +567,7 @@ std::optional<std::vector<Projection>> select(std::string_view statement) {
       tokens.erase(tokens.end()-2);
     require(tokens.size()>=3 && tokens.front().kind==Kind::word);
     auto scopes=std::vector<Scope>(1);
+    bool require_anchor=false;
     std::vector<Token> expressions(tokens.begin()+1,tokens.end());
     if (tokens.front().text=="values") {
       require(tokens[1].text=="(" && tokens[tokens.size()-2].text==")");
@@ -540,7 +583,7 @@ std::optional<std::vector<Projection>> select(std::string_view statement) {
           if (token.text==")" || token.text=="]" || token.text=="}") --level;
         }
         if (!level && token.kind==Kind::word && token.text=="from") {
-          scopes=bindings({expressions.begin()+i+1,expressions.end()});
+          scopes=bindings({expressions.begin()+i+1,expressions.end()},require_anchor);
           expressions.erase(expressions.begin()+i,expressions.end()-1);
           break;
         }
@@ -550,7 +593,11 @@ std::optional<std::vector<Projection>> select(std::string_view statement) {
     std::vector<Projection> output;
     for (const auto &scope:scopes) {
       Projection row;
-      for (const auto &cell:cells) row.calls.push_back(column(cell,scope));
+      row.require_anchor=require_anchor;
+      for (const auto &cell:cells) {
+        row.calls.push_back(column(cell,scope));
+        row.anchors.push_back(anchor(cell,scope));
+      }
       output.push_back(std::move(row));
     }
     return output;

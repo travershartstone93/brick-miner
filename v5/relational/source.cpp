@@ -156,7 +156,7 @@ Readout authenticate(const J &plan) {
   signature_recipe(source,archive,binary);
   const auto root=source["archive_root"].asString();
   const auto prefix=root.empty()?root:root+"/";
-  std::set<std::string> wanted{"LICENSE"};
+  std::set<std::string> wanted{"LICENSE","test/sqlite/result_helper.cpp","test/sqlite/sqllogic_parser.cpp"};
   for (const auto &row:decls)
     for (const auto &path:{row["declaration"]["member"].asString(),row["source"]["member"].asString(),
                          row["implementation"]["file"].asString()})
@@ -174,9 +174,12 @@ Readout authenticate(const J &plan) {
   for (const auto &[name,data]:filtered) selected.emplace(name.substr(prefix.size()),data);
   check(std::ranges::all_of(wanted,[&](const auto &name){return selected.contains(name);}),"Incomplete retained source tree");
   auto licenses=array({object({{"member",prefix+"LICENSE"},{"sha256",sha(selected.at("LICENSE"))},{"names",source["release"]["licenses"]}})});
+  auto sll=array();
+  for (const auto *name:{"test/sqlite/result_helper.cpp","test/sqlite/sqllogic_parser.cpp"})
+    sll.append(object({{"member",prefix+name},{"sha256",sha(selected.at(name))}}));
   return {object({{"package",package},{"version",source["release"]["version"]},{"archive",source["archive"]["artifact"]},
       {"upstream_revision",source["archive"]["revision"]},{"archive_root",root},{"binary",source["binary"]["artifact"]},
       {"signature",source["signature"]},{"keyring",source["keyring"]},{"signer",source["signer"]},
-      {"recipe",source["recipe"]["artifact"]},{"licenses",licenses}}),decls,std::move(selected),plan["suites"]};
+      {"recipe",source["recipe"]["artifact"]},{"licenses",licenses},{"upstream_slt_format_evidence",sll}}),decls,std::move(selected),plan["suites"]};
 }
 }
