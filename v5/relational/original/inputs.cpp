@@ -215,10 +215,26 @@ J fixed_names(const Study &study) {
   for (const auto &part:study.parts) {
     const auto name=part.material["name"].asString();
     if (callable_name(name)) selected.insert(name);
+    for (const auto &alias:part.material["metadata"]["aliases"])
+      if (alias.isString() && callable_name(alias.asString())) selected.insert(alias.asString());
   }
   auto names=array();
   for (const auto &name:selected) names.append(name);
   return names;
+}
+
+std::vector<J> metadata_for(const Part &part,const std::map<std::string,std::vector<J>> &catalog) {
+  const auto name=part.material["name"].asString();
+  if (catalog.contains(name)) return catalog.at(name);
+  std::vector<J> result;
+  for (const auto &alias:part.material["metadata"]["aliases"]) {
+    if (!alias.isString() || !catalog.contains(alias.asString())) continue;
+    for (const auto &row:catalog.at(alias.asString())) {
+      // The original system catalog must confirm the signed alias direction.
+      if (row["alias_of"]==name) result.push_back(row);
+    }
+  }
+  return result;
 }
 
 std::vector<Profile> select_profiles(const Study &,const Part &part,const std::vector<J> &metadata) {
@@ -226,9 +242,9 @@ std::vector<Profile> select_profiles(const Study &,const Part &part,const std::v
   const auto name=part.material["name"].asString();
   const auto kind=part.material["kind"]=="native_aggregate_part"?"aggregate":"scalar";
   for (const auto &meta:metadata) {
-    if (meta["name"]!=name || meta["kind"]!=kind || !meta["parameter_types"].isObject()) continue;
+    if ((meta["name"]!=name && meta["alias_of"]!=name) || meta["kind"]!=kind || !meta["parameter_types"].isObject()) continue;
     const auto &input=meta["parameter_types"]["list"];
-    if (!input.isArray() || input.empty() || input.size()>8) continue;
+    if (!input.isArray() || input.size()>8) continue;
     std::vector<Type> raw;
     for (const auto &item:input) {
       const auto t=item.isString()?read_type(item.asString()):std::nullopt;
@@ -236,6 +252,14 @@ std::vector<Profile> select_profiles(const Study &,const Part &part,const std::v
       raw.push_back(*t);
     }
     if (raw.size()!=input.size()) continue;
+    if (meta["varargs"].isString() && raw.size()<7) {
+      const auto vararg=read_type(meta["varargs"].asString());
+      if (raw.empty() && vararg) {
+        raw.push_back(*vararg);
+        raw.push_back(*vararg);
+      }
+    }
+    if (raw.empty()) continue;
     const auto has_template=std::ranges::any_of(raw,[](const auto &type){return contains_type(type,"TEMPLATE");});
     const auto has_array=std::ranges::any_of(raw,[](const auto &type){return contains_type(type,"ARRAY");});
     const Strings generics=has_template?Strings{"INTEGER","VARCHAR","DOUBLE"}:Strings{"INTEGER"};
@@ -248,9 +272,9 @@ std::vector<Profile> select_profiles(const Study &,const Part &part,const std::v
         type_names.append(t.sql());
       }
       const auto id=sha(dump(array({part.material["id"],kind,type_names}),false));
-      const auto roles=role_claim(part,meta,input.size());
-      auto entry=Profile{id,name,kind,part.key,origin_shape(part,meta,types),part.material,meta,part.source,
-          roles,descriptions(part,meta,input.size()),std::move(types)};
+      const auto roles=role_claim(part,meta,types.size());
+      auto entry=Profile{id,meta["name"].asString(),kind,part.key,origin_shape(part,meta,types),part.material,meta,part.source,
+          roles,descriptions(part,meta,types.size()),std::move(types)};
       const auto existing=deduplicated.find(id);
       if (existing==deduplicated.end() || hold_reasons(existing->second).size()>hold_reasons(entry).size())
         deduplicated.insert_or_assign(id,std::move(entry));

@@ -163,7 +163,9 @@ std::vector<std::string> hold_reasons(const Profile &p) {
 bool cheap_domain(const Profile &p,const J &args) {
   if (!args.isArray() || args.size()!=p.types.size() || dump(args,false).size()>8192) return false;
   const auto c=context(p);
-  const bool series=contains_any(c,{"series","range of","sequence of","generate a list","list of timestamps","list of dates"});
+  const auto temporals=std::ranges::count_if(p.types,[](const Type &type){return type.base=="DATE" || type.base=="TIMESTAMP";});
+  const bool series=contains_any(c,{"series","range of","sequence of","generate a list","list of timestamps","list of dates"}) ||
+      (temporals>1 && std::ranges::any_of(p.types,[](const Type &type){return type.base=="INTERVAL";}));
   const bool grows=series || contains_any(c,{"repeat","padding","pads ","resize","length specified","constructs",
                                            "number of copies","given size","expand","repetitions"});
   unsigned aggregate=0;
@@ -171,7 +173,8 @@ bool cheap_domain(const Profile &p,const J &args) {
     const auto &arg=args[i];
     if (!value_budget(arg,grows,series)) return false;
     const auto slot=role(p,i);
-    if (arg.isString() && contains_any(slot,{"format","fmt"})) {
+    if (arg.isString() && (contains_any(slot,{"format","fmt"}) ||
+        (arg.asString().find('%')!=std::string::npos && c.find("format")!=std::string::npos))) {
       static const std::set<std::string> bounded_formats{"%Y-%m-%d","%Y","%m","%d","%H:%M:%S"};
       if (!bounded_formats.contains(arg.asString())) return false;
     }
@@ -186,14 +189,14 @@ bool cheap_domain(const Profile &p,const J &args) {
 }
 
 J grid(const Profile &p,const std::string &seed,unsigned limit,const std::vector<Seed> &donors,
-       const std::set<std::string> &reserved,unsigned &reserved_skips) {
+       const std::set<std::string> &reserved,std::set<std::string> &reserved_skips) {
   auto rows=array();
   std::set<std::string> seen;
   const auto insert=[&](const J &args,const J &origin) {
     if (rows.size()>=limit || !cheap_domain(p,args)) return;
     const auto key=argument_key(args);
     if (!seen.insert(key).second) return;
-    if (reserved.contains(key)) { ++reserved_skips; return; }
+    if (reserved.contains(key)) { reserved_skips.insert(key); return; }
     rows.append(object({{"id",key.substr(0,28)},{"arguments",args},{"origin",origin}}));
   };
   unsigned signed_added=0;
