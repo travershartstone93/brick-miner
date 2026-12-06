@@ -49,7 +49,7 @@ J cached_object(const Path &entry, const std::string &algorithm, const std::stri
                 std::uint64_t limit) {
   if (!fs::exists(entry)) return {};
   const auto receipt = load(entry);
-  const auto file = verify_pin(receipt["artifact"], 96);
+  const auto file = verify_pin(receipt["artifact"], static_cast<unsigned>((limit + mib - 1) / mib));
   check(fs::file_size(file) <= limit && digest(file, algorithm) == expected,
         "Cached transfer conflicts with its authenticated digest");
   return receipt;
@@ -250,7 +250,7 @@ bool tar_name(const std::string &name) {
   return false;
 }
 
-Archive inventory(const Path &source) {
+Archive inventory(const Path &source, std::uint64_t maximum) {
   using Reader = std::unique_ptr<archive, decltype(&archive_read_free)>;
   Reader reader(archive_read_new(), archive_read_free);
   check(bool(reader), "Cannot create source archive reader");
@@ -263,7 +263,7 @@ Archive inventory(const Path &source) {
   int status;
   archive_entry *entry = nullptr;
   while ((status = archive_read_next_header(reader.get(), &entry)) == ARCHIVE_OK) {
-    check(++entries <= 32768, "Source member count exceeds inventory bound");
+    check(++entries <= (maximum > 256*mib ? 131072u : 32768u), "Source member count exceeds inventory bound");
     if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry)) continue;
     std::string name = archive_entry_pathname(entry);
     if (name.starts_with("./")) name.erase(0, 2);
@@ -271,7 +271,7 @@ Archive inventory(const Path &source) {
     const auto size = archive_entry_size(entry);
     check(!name.empty() && name.size() <= 512 && !member.is_absolute() &&
               member.lexically_normal() == member && *member.begin() != ".." &&
-              size >= 0 && static_cast<std::uint64_t>(size) <= 256 * mib - total,
+              size >= 0 && static_cast<std::uint64_t>(size) <= maximum - total,
           "Unsafe or oversized source archive member");
     total += size;
     check(result.members.insert(name).second, "Duplicate source file member");
@@ -388,8 +388,9 @@ J Cache::fetch(const std::string &url, std::uint64_t limit, const std::string &a
 
 J Cache::git_archive(const std::string &url, const std::string &ref,
                      const std::string &algorithm, const std::string &expected) {
-  constexpr std::uint64_t max_pack = 64 * mib;
-  constexpr std::uint64_t max_archive = 96 * mib;
+  const bool large = download_limit >= 1024 * mib && scratch_limit >= 3072 * mib;
+  const std::uint64_t max_pack = (large ? 192 : 64) * mib;
+  const std::uint64_t max_archive = (large ? 768 : 96) * mib;
   check(https(url) && !ref.starts_with('-'), "Unsupported Git source locator");
   static const std::regex revision(R"((refs/tags/[A-Za-z0-9_./+-]+|[0-9a-f]{40}))");
   check(std::regex_match(ref, revision) && ref.find("..") == ref.npos &&
@@ -453,7 +454,12 @@ J Cache::git_archive(const std::string &url, const std::string &ref,
          "archive", "--format=tar", "--output=" + output.string(), revision_id});
   }
   check(digest(output, algorithm) == expected, "Git archive differs from authenticated recipe checksum");
-  result = object({{"artifact", store(bytes(output))}, {"algorithm", algorithm}, {"expected", expected},
+  const auto archived = pin(output);
+  const auto object_path = dir / "objects" / archived["sha256"].asString();
+  if (!fs::exists(object_path)) fs::rename(output, object_path);
+  const auto artifact = pin(object_path);
+  check(artifact["sha256"] == archived["sha256"], "Source object collided");
+  result = object({{"artifact", artifact}, {"algorithm", algorithm}, {"expected", expected},
       {"locator", url}, {"ref", ref}, {"revision", revision_id}, {"archive_policy", archive_policy},
       {"pack_bytes", Json::UInt64(packed.size())}});
   publish(entry, result);
@@ -519,12 +525,20 @@ Release resolve(Cache &cache, const J &row, const J &keyring) {
   const auto primary_count = std::ranges::count_if(sources, [](const auto &source) {
     return source.locator.starts_with("git+") || tar_name(source.name);
   });
-  check(primary_count == 1, "Recipe has no unique supported primary source archive");
+  const auto matches_component = [&](const auto &source) {
+    return source.name == base && !source.algorithm.empty() &&
+           (source.locator.starts_with("git+") || tar_name(source.name));
+  };
+  check(primary_count == 1 || std::ranges::count_if(sources, matches_component)==1,
+        "Recipe has no unique supported primary source archive");
   auto primary = object(), dispositions = array();
   for (const auto &source : sources) {
     auto disposition = object({{"name", source.name}, {"locator", source.locator},
                                {"algorithm", source.algorithm}, {"expected", source.expected}});
-    if (source.locator.starts_with("git+")) {
+    if (primary_count > 1 && (source.locator.starts_with("git+") || tar_name(source.name)) &&
+        !matches_component(source)) {
+      disposition["status"]="separate_source_component_not_enrolled";
+    } else if (source.locator.starts_with("git+")) {
       static const std::regex git_source(R"(git\+(https://[^#]+)#(tag|commit)=([^?#]+))");
       std::smatch match;
       check(!source.algorithm.empty() && std::regex_match(source.locator, match, git_source),
@@ -544,7 +558,8 @@ Release resolve(Cache &cache, const J &row, const J &keyring) {
     } else disposition["status"] = "auxiliary_input_not_applied_or_required";
     dispositions.append(disposition);
   }
-  const auto files = inventory(verify_pin(primary["artifact"], 96));
+  const bool large = cache.download_limit >= 1024*mib && cache.scratch_limit >= 3072*mib;
+  const auto files = inventory(verify_pin(primary["artifact"], large ? 768 : 96), (large ? 1024 : 256)*mib);
   release.removeMember("pkgbuild_sha256");
   release["recipe"]=recipe;
   release["archive"]=primary;

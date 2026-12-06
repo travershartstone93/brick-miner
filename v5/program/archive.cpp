@@ -1,3 +1,5 @@
+#include <QFile>
+#include <QCryptographicHash>
 #include "evidence.hpp"
 
 #include <archive.h>
@@ -65,7 +67,10 @@ Path verify_pin(const J &pin,unsigned limit_mib) {
   const auto expected=pin["sha256"].asString();
   check(path.is_absolute() && fs::is_regular_file(path) && !fs::is_symlink(path) &&
       fs::file_size(path)<=mib*limit_mib && expected.size()==64,"Invalid pinned artifact "+path.string());
-  check(sha(bytes(path))==expected,"Artifact digest differs "+path.string());
+  QFile file(QString::fromStdString(path.string()));
+  QCryptographicHash digest(QCryptographicHash::Sha256);
+  check(file.open(QIODevice::ReadOnly) && digest.addData(&file) &&
+        digest.result().toHex().toStdString() == expected, "Artifact digest differs "+path.string());
   return path;
 }
 J pinned_json(const J &pin,unsigned limit_mib) {return load(verify_pin(pin,limit_mib));}

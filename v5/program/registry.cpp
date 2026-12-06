@@ -97,6 +97,7 @@ struct Signal {
 };
 const std::vector<Signal> signals{
   {"spreadsheet",std::regex("\\b(spreadsheet|worksheet|formula evaluation)\\b",std::regex::icase),5},
+  {"sql_engine",std::regex(R"(\b(object.relational dbms|in.process sql database management system|sql database (engine|server)|relational database management system)\b)",std::regex::icase),5},
   {"structured_data",std::regex("\\b(json processor|json query|data processing|structured data|query processor|table processing)\\b",std::regex::icase),5},
   {"image_conversion",std::regex("\\b(image conversion|image manipulation|image processing|graphic images|graphics conversion)\\b",std::regex::icase),5},
   {"numerical",std::regex("\\b(numerical computing|mathematical software|computer algebra|symbolic mathematics|statistical computing|arbitrary precision calculator|numerical analysis)\\b",std::regex::icase),4},

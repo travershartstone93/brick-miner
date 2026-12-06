@@ -19,6 +19,10 @@ bool application_description(const J &row) {
   static const std::regex numeric_program(R"(\b(computer algebra system|calculator language|statistical computing|numerical comput(ing|ations?))\b)");
   const bool numerical = row["family"] == "numerical" && std::regex_search(text, numeric_program) &&
       text.find("frontend") == text.npos;
+  if (row["family"] == "sql_engine") {
+    static const std::regex extra(R"(\b(client|bindings|plugin|documentation|api|driver|connector|module|toolkit)\b)");
+    return !std::regex_search(text, extra);
+  }
   return (numerical || row["family"] == "language_interpreter" || std::regex_search(text, application)) &&
       !std::regex_search(text, dependency);
 }
