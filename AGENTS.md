@@ -12,6 +12,8 @@ Brick-miner owns acquisition, classification, qualification, the source registry
 
 Resolve the active catalog at `/run/media/whisper/UNLLM_CORPUS/unllm/boilerplate/active` and record its generation and manifest hash. Treat the main checkout and published generations as read-only. Keep bulk source, build and candidate data in fresh directories under `/run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/`. Verify the mount before writing. Use small local fixtures if offline. Stage atomically and preserve old generations, receipts, notices and source bytes.
 
+Build disposable test programs in run-owned scratch space on the experiment volume. Keep build inputs, executable digests and qualification verdicts in the receipt. Release scratch programs after their last check and durable receipt, before sealing a new checkpoint. Preserve deliverables, pinned package files, replay and recovery inputs, and artifacts needed to investigate failures. Apply this to new runs. Leave earlier evidence directories intact.
+
 ## Acquisition and qualification
 
 Use the source families, eligibility, rights review, resource bounds and three acquisition streams in V5 §4.13. Arch packages and AUR discovery remain supported. A family or registry listing is permission for bounded discovery. Execution requires a scoped approved source and immutable inputs. Reuse installed tools. Identify any newly necessary system package and its repository for the user's separate-terminal install prompt. Keep ordinary mining independent of generative models and hidden acceptance data.
