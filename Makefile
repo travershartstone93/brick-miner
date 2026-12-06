@@ -44,7 +44,7 @@ V5_OBJECTS += digest_qualification typed_reader_import frame_qualification regul
 V5_OBJECTS += bulk_qualification bulk_gmp bulk_mpfr bulk_eligibility bulk_native
 V5_OBJECTS += bulk_stdlib
 V5_OBJECTS += bulk_gsl
-V5_OBJECTS += corpus_mining boxed_qualification json_program
+V5_OBJECTS += corpus_mining boxed_qualification json_program standard_program_reference
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"

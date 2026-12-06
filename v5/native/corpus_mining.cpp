@@ -1,6 +1,7 @@
 #include "bulk_qualification.hpp"
 #include "boxed_qualification.hpp"
 #include "json_program.hpp"
+#include "standard_program_reference.hpp"
 #include "sqlite_projection.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
@@ -829,6 +830,18 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
 
   for (const auto &source : targets) {
     const auto package=source["package"].asString();
+    if (source["kind"]=="standard_program_reference") {
+      check(package=="ecl" && source_ids.insert(package).second,"Repeated standard program source");
+      const auto census=standard_program_reference_census(source);
+      source_receipts.append(census["report"]);
+      for (const auto &row : census["records"]) {
+        all.append(row);
+        const auto status=row["status"].asString();
+        counts[status]=counts[status].asUInt()+1;
+      }
+      scanned+=census["records"].size();
+      continue;
+    }
     if (source["kind"]=="jq_program_parts") {
       check(package=="jq" && source_ids.insert(package).second,"Repeated JSON program source");
       const auto census=json_program_census(source,keyring);

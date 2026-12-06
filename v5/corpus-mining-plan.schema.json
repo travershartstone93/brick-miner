@@ -17,7 +17,8 @@
         { "$ref": "#/$defs/program" },
         { "$ref": "#/$defs/census" },
         { "$ref": "#/$defs/boxed" },
-        { "$ref": "#/$defs/jsonProgram" }
+        { "$ref": "#/$defs/jsonProgram" },
+        { "$ref": "#/$defs/standardProgram" }
       ] }
     },
     "limits": {
@@ -99,6 +100,15 @@
         "repeat": { "$ref": "#/$defs/pin" },
         "signed_jq": { "$ref": "#/$defs/signedArchive" },
         "signed_jaq": { "$ref": "#/$defs/signedArchive" }
+      }
+    },
+    "standardProgram": {
+      "type": "object",
+      "required": ["kind", "package", "reference"],
+      "properties": {
+        "kind": { "const": "standard_program_reference" },
+        "package": { "const": "ecl" },
+        "reference": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
