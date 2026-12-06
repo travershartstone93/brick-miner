@@ -276,6 +276,96 @@ J postgres_sources(const J &recipe, const Path &dir,
   }
   return entries;
 }
+J expand_request(const J &request) {
+  check(request["production_activation"] == false &&
+            request["profiles"].isObject() && !request["profiles"].empty() &&
+            !request.isMember("sources") && !request.isMember("candidates"),
+        "Unsupported source mining request");
+  const auto bin = fs::canonical("/proc/self/exe").parent_path();
+  const auto installed = [&](const char *n) { return pin(bin / n); };
+  const auto policy = checked(request["source_policy"]);
+  const auto qualification = load(checked(request["qualification_policy"]));
+  check(qualification["schema"] == "unllm.corpus-mining-plan/1" &&
+            !qualification.isMember("sources") &&
+            qualification["acceptance"]["production_activation"] == false,
+        "Qualification policy must leave discovery to the miner");
+  auto spec = object(
+      {{"schema", "unllm.source-campaign/1"},
+       {"production_activation", false},
+       {"qualification", qualification},
+       {"discovery",
+        object({{"policy", pin(policy)},
+                {"tool", installed("v5-program-source-followthrough")}})}});
+  if (request.isMember("cache_root"))
+    spec["discovery"]["cache_root"] = request["cache_root"];
+  unsigned bound = request["max_parts_per_source"].asUInt();
+  const auto seed = request["sampling_seed"].asString();
+  check(bound > 0 && bound <= 1100 && !seed.empty() && seed.size() <= 128,
+        "Invalid source preparation budget");
+  const auto compiler = pin(fs::canonical("/usr/bin/g++-15")),
+             copy = pin(fs::canonical("/usr/bin/objcopy"));
+  const auto rel = root / "v5/relational";
+  const auto driver = pin(root / "v5/standard/file_main.cpp")["sha256"];
+  for (const auto &family : request["profiles"].getMemberNames()) {
+    const auto &config = request["profiles"][family];
+    if (family == "registered_sql_factories") {
+      check(config.isObject() && config.isMember("partition"),
+            "Registered SQL reference partition required");
+      (void)checked(config["partition"]);
+      auto reference = object(
+          {{"schema", "unllm.relational-source-plan/1"},
+           {"partition", config["partition"]},
+           {"phase", "full"},
+           {"suites",
+            array({"test/sql/function/", "extension/core_functions/"})}});
+      if (config.isMember("reserved_members")) {
+        (void)checked(config["reserved_members"]);
+        reference["reserved_members"] = config["reserved_members"];
+      }
+      auto build =
+          object({{"schema", "unllm.materialize-native-relational/1"},
+                  {"ranking_seed", seed},
+                  {"budget", std::min(bound, 700u)},
+                  {"compiler", compiler},
+                  {"objcopy", copy},
+                  {"nm", pin(fs::canonical("/usr/bin/nm"))},
+                  {"service_source", pin(rel / "file_service.cpp")["sha256"]},
+                  {"factory_source", pin(rel / "factory.cpp")["sha256"]},
+                  {"driver_source", driver}});
+      spec["native_relational"] = object(
+          {{"census_tool", installed("v5-relational-program-census")},
+           {"builder", installed("v5-build-relational-parts")},
+           {"reference_tool", installed("v5-relational-source-evidence")},
+           {"build_policy", build},
+           {"reference_policy", reference}});
+    } else if (family == "signed_sql_bitcode") {
+      check(config.isObject() && config.empty(),
+            "Native bitcode roster comes from the signed source catalog");
+      J assets = object();
+      for (const auto &source :
+           {"pg_abi.hpp", "pg_values.hpp", "pg_extended.hpp", "pg_memory.cpp",
+            "pg_file.cpp"})
+        assets[source] = pin(rel / source)["sha256"];
+      auto tools = object({{"compiler", compiler},
+                           {"objcopy", copy},
+                           {"llc", pin(fs::canonical("/usr/bin/llc"))},
+                           {"opt", pin(fs::canonical("/usr/bin/opt"))}});
+      auto build = object({{"schema", "unllm.materialize-native-postgresql/1"},
+                           {"ranking_seed", seed},
+                           {"budget", bound},
+                           {"sources", assets},
+                           {"tools", tools},
+                           {"driver_source", driver}});
+      spec["native_postgresql"] =
+          object({{"census_tool", installed("v5-pg-program-census")},
+                  {"builder", installed("v5-build-pg-native-parts")},
+                  {"witness_tool", installed("v5-pg-source-witnesses")},
+                  {"build_policy", build}});
+    } else
+      throw std::runtime_error("Uninstalled source profile: " + family);
+  }
+  return spec;
+}
 } // namespace
 std::pair<Path, std::string> prepare_source_campaign(const Path &file,
                                                      const std::string &digest,
@@ -283,7 +373,10 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   check(fs::is_regular_file(file) && fs::file_size(file) <= 4 * 1024 * 1024 &&
             sha(bytes(file)) == digest,
         "Campaign plan pin mismatch");
-  const auto spec = load(file);
+  const auto raw = load(file);
+  const auto spec = raw["schema"] == "unllm.program-mining-request/1"
+                        ? expand_request(raw)
+                        : raw;
   check(spec["schema"] == "unllm.source-campaign/1" &&
             spec["production_activation"] == false,
         "Unsupported campaign");
@@ -302,6 +395,7 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   QLockFile lock(QString::fromStdString((directory / ".source.lock").string()));
   lock.setStaleLockTime(0);
   check(lock.tryLock(3000), "Another process owns the source campaign");
+  publish(directory / "resolved-campaign.json", dump(spec));
   const auto cache = spec["discovery"].isMember("cache_root")
                          ? Path(spec["discovery"]["cache_root"].asString())
                          : directory / "release-cache";
