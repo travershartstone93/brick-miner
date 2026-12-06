@@ -28,10 +28,9 @@ bool bounded(const Json::Value &value, unsigned depth, unsigned &nodes) {
 }
 } // namespace
 
-int main(int argc, char **argv) {
-  if (argc != 3)
-    return 1;
-  QFile input(QString::fromLocal8Bit(argv[1]));
+extern "C" __attribute__((visibility("default"))) int
+unllm_json_file_1(const char *input_path, const char *output_path) {
+  QFile input(QString::fromLocal8Bit(input_path));
   if (!input.open(QIODevice::ReadOnly))
     return 1;
   const auto bytes = input.read(4097);
@@ -88,7 +87,7 @@ int main(int argc, char **argv) {
     jv_free(encoded);
     return 2;
   }
-  QSaveFile output(QString::fromLocal8Bit(argv[2]));
+  QSaveFile output(QString::fromLocal8Bit(output_path));
   output.setDirectWriteFallback(false);
   const bool complete =
       output.open(QIODevice::WriteOnly) &&
@@ -100,4 +99,8 @@ int main(int argc, char **argv) {
     return 1;
   }
   return output.commit() ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+  return argc == 3 ? unllm_json_file_1(argv[1], argv[2]) : 1;
 }

@@ -207,14 +207,23 @@ J materialize(const Path &work, const Path &object_file, const Path &api,
   run({"/usr/bin/gcc", "-Os", "-fPIC", "-I" + api.string(), "-c", source, "-o",
        shim});
   fs::copy_file(runtime, work / "libjq.so.1");
-  run({"/usr/bin/c++", "-Wl,--gc-sections,-z,now,-rpath,$ORIGIN", driver, shim,
-       local, runtime, "-lQt6Core", "-ljsoncpp", "-o", program});
+  run({"/usr/bin/c++",
+       "-Wl,--gc-sections,-z,now,--disable-new-dtags,-rpath,$ORIGIN", driver,
+       shim, local, runtime, "-lQt6Core", "-ljsoncpp", "-o", program});
+  const auto service = work / "file-part.so";
+  const auto visibility = work / "file-exports.map";
+  save(visibility, "{ global: unllm_json_file_1; local: *; };\n");
+  run({"/usr/bin/c++", "-shared",
+       "-Wl,--gc-sections,-z,defs,-z,now,--disable-new-dtags,-rpath,$ORIGIN",
+       "-Wl,--version-script=" + visibility.string(), driver, shim, local,
+       runtime, "-lQt6Core", "-ljsoncpp", "-o", service});
   return object({{"status", "linked"},
                  {"direct_callback", symbol},
                  {"imports", deps},
                  {"source", checked_pin(source)},
                  {"shared_object", checked_pin(image)},
                  {"program", checked_pin(program)},
+                 {"file_service", checked_pin(service)},
                  {"runtime", checked_pin(work / "libjq.so.1")}});
 }
 
