@@ -48,6 +48,10 @@
     "4a72efc792fd2e18f6ec0367607daafceced27a50ac9f8db2a867e039b647b20": {
       "kind": "scored-corpus-batch",
       "decision_sha256": "5d3a9f8e0999881610650cbe6ba6627821b7ad1bfe1d02f6130958ce21582f8a"
+    },
+    "f6f6f00015a6e1ad3530046f3778ad9c6386a10f64d1614cd8dec933cb9734c0": {
+      "kind": "program-source-discovery",
+      "resolver_sha256": "9868afd1f2685faf028cd7f91fa815911faabee92b701a7a965df77dbac98632"
     }
   },
   "ordinary_digest_decisions": [
