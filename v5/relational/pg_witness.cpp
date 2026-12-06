@@ -92,6 +92,86 @@ struct Tally {
     miss("signed_literal_witness");
   }
 };
+struct Relation {
+  const J *part;
+  J op;
+};
+void derive_relations(const J &material, Tally &tally) {
+  std::map<std::string, std::vector<Relation>> meanings;
+  std::map<std::string, const J *> ids;
+  auto key = [](const J &op) {
+    auto left = op["oprleft"].asString(), right = op["oprright"].asString();
+    return op["oprname"].asString() + "(" + left + "," + right + ")";
+  };
+  for (const auto &part : material["parts"]) {
+    ids.emplace(part["id"].asString(), &part);
+    for (const auto &op : part["ops"]) {
+      if (part["args"].size() != 2 || part["args"][0] != op["oprleft"] ||
+          part["args"][1] != op["oprright"] ||
+          part["prorettype"] != op["oprresult"])
+        continue;
+      meanings[key(op)].push_back({&part, op});
+    }
+  }
+  unsigned begin = 0;
+  for (unsigned depth = 0; depth < 2; ++depth) {
+    const auto end = tally.rows.size();
+    for (unsigned i = begin; i < end; ++i) {
+      const auto src = tally.rows[i];
+      const auto &part = *ids.at(src["id"].asString());
+      for (const auto &op : part["ops"]) {
+        if (part["args"].size() != 2 || part["args"][0] != op["oprleft"] ||
+            part["args"][1] != op["oprright"] ||
+            part["prorettype"] != op["oprresult"])
+          continue;
+        for (const auto &field : {"oprcom", "oprnegate"}) {
+          const auto family = std::string(field);
+          const auto complement = family == "oprnegate";
+          auto it = meanings.find(op[field].asString());
+          if (!op[field].isString() || it == meanings.end() ||
+              it->second.size() != 1)
+            continue;
+          const auto &dst = it->second.front();
+          if (dst.op[field].asString() != key(op) ||
+              part["prorettype"] != (*dst.part)["prorettype"])
+            continue;
+          J args = src["arguments"], result = src["expected"];
+          if (complement) {
+            if (!result.isBool() || part["args"] != (*dst.part)["args"])
+              continue;
+            result = !result.asBool();
+          } else {
+            if (part["args"][0] != (*dst.part)["args"][1] ||
+                part["args"][1] != (*dst.part)["args"][0])
+              continue;
+            args = array({src["arguments"][1], src["arguments"][0]});
+          }
+          const auto identity =
+              sha(dump(array({(*dst.part)["id"], args, result}), false));
+          if (!tally.identities.insert(identity).second)
+            continue;
+          auto item = src;
+          item["id"] = (*dst.part)["id"];
+          item["oid"] = (*dst.part)["oid"];
+          item["arguments"] = args;
+          item["expected"] = result;
+          item["call"] = dst.op["oprname"];
+          item["dispatch"] = "operator_relation";
+          item["input_types"] = (*dst.part)["args"];
+          item["derivation"].append(
+              object({{"rule", family},
+                      {"member", "src/include/catalog/pg_operator.dat"},
+                      {"from", op},
+                      {"to", dst.op},
+                      {"parent_id", src["id"]}}));
+          tally.rows.append(item);
+          tally.miss("verified_signed_operator_relation");
+        }
+      }
+    }
+    begin = end;
+  }
+}
 void docs(Tally &t, const S &s, const std::string &name,
           const std::string &hash) {
   static const RX row(R"(<entry\s+role="func_table_entry"[^>]*>(.*?)</entry>)",
@@ -239,6 +319,7 @@ int main(int argc, char **argv) {
         regress(tally, text, n, h);
     }
     check(status == ARCHIVE_EOF, "Unfinished source read");
+    derive_relations(report, tally);
     auto out = fs::absolute(argv[3]);
     check(fs::create_directory(out), "Fresh output required");
     write(out / "witnesses.json",
