@@ -41,6 +41,9 @@ $(BUILD_DIR)/v5-pg-source-witnesses: v5/relational/pg_witness.cpp v5/relational/
 
 $(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
+RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+$(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
 $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 	mkdir -p "$(dir $@)"
