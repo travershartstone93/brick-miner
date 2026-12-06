@@ -831,6 +831,18 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     runtime["native-file-header-stage"]=plan["native_file_header_stage"];
   }
   auto jobs=object(), all=array(), source_receipts=array(), counts=object();
+  std::map<std::string,J> held_standard;
+  if (plan.isMember("standard_novelty_review")) {
+    const auto review=load(pinned_projection_input(plan["standard_novelty_review"]));
+    check(review["schema"]=="unllm.main-standard-preflight-scorecard/1" &&
+          review["parent"]==plan["qualification_baseline"] && review["qualification_credit"]==0 &&
+          review["target_executions"]==0 && review["rows"].isArray() && review["rows"].size()<=4096,
+          "Standard novelty review crossed the catalog or passive evaluation scope");
+    for (const auto &row : review["rows"])
+      if (row["novelty"]=="held_overlap_review")
+        check(row["job"].isString() && held_standard.emplace(row["job"].asString(),row).second,
+              "Standard novelty review repeated a held job");
+  }
   unsigned scanned=0;
   std::uintmax_t scheduled_bytes=0;
   const auto keyring=pinned_projection_input(plan["source_keyring"],8*1024*1024);
@@ -847,7 +859,14 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
         const auto member=normalized(candidate["declaration"]["symbol"].asString());
         const auto group=normalized(candidate["semantics"]["operation"].asString());
         const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
-        if (candidate["profile"]["id"]==native_file_profile && !runtime.isMember("native-file-header-stage"))
+        const auto review=held_standard.find(job);
+        if (review!=held_standard.end()) {
+          check(candidate["profile"]["id"]==native_file_profile && review->second["name"]==row["meaning"] &&
+                review->second["record_id"]=="standard/"+candidate["semantics"]["operation"].asString()+"/"+
+                    candidate["declaration"]["symbol"].asString(),
+                "Standard novelty review crossed the source identity");
+          state="independent_standard_overlap_review_pending";
+        } else if (candidate["profile"]["id"]==native_file_profile && !runtime.isMember("native-file-header-stage"))
           state="ordinary_native_header_staging_pending";
         else if (covered.contains(name) || fresh.contains(name) || covered.contains(member) ||
             covered.contains(group)) state=duplicate;
@@ -1092,8 +1111,10 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   }
   const auto census=object({{"sources",targets.size()},{"sites_scanned",scanned},{"declarations",all.size()},
       {"eligible",jobs.size()},{"minimum_distinct",minimum},{"dispositions",counts}});
-  const auto source_scope=object({{"plan",plan_ref},{"comparison_catalogs",compared},{"reserved_evidence",plan["reserved_evidence"]},
+  auto source_scope=object({{"plan",plan_ref},{"comparison_catalogs",compared},{"reserved_evidence",plan["reserved_evidence"]},
       {"source_receipts",source_receipts},{"dispositions",all},{"counts",census}});
+  if (plan.isMember("standard_novelty_review"))
+    source_scope["standard_novelty_review"]=plan["standard_novelty_review"];
   return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},
       {"parent",plan["qualification_baseline"]},{"compiler",plan["compiler"]},{"limits",limits},{"adapter",pin(v5_root()/adapter)},
       {"probe",pin(v5_root()/transport)},{"runtime",runtime},{"numeric_scope",object({{"program_sources",source_scope}})},

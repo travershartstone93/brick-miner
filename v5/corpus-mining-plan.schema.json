@@ -11,6 +11,7 @@
     "compiler": { "$ref": "#/$defs/pin" },
     "source_keyring": { "$ref": "#/$defs/pin" },
     "native_file_header_stage": { "$ref": "#/$defs/pin" },
+    "standard_novelty_review": { "$ref": "#/$defs/pin" },
     "sources": {
       "type": "array",
       "maxItems": 64,

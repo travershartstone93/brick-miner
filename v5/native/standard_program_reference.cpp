@@ -309,7 +309,7 @@ J verify_link(const J &part,const J &reference,const TrustedParts &trusted) {
       {"soname",pieces["soname"]},{"signature_symbol",part["symbol"]}});
 }
 
-class SourcePredicates {
+class SourceValueProfile {
   const J &reference_;
   std::string prefix_;
   Files signed_source_;
@@ -327,15 +327,50 @@ class SourcePredicates {
     return found->second.substr(offset,std::min<std::size_t>(4096,found->second.size()-offset));
   }
 
+  std::pair<J,J> value_domain(const J &node,const J &abi,const std::string &parameter,
+                              const std::string &body) const {
+    // Match source-level ABI shapes, without naming any selected operations.
+    // These two direct reads have checked representation guards.
+    const auto field=node["value_fields"].size()==1 ? node["value_fields"][0u].asString() : "";
+    const auto p=parameter;
+    const std::string wrong_type="FEwrong_type_only_arg\\(@\\[[a-z-]+\\],"+p+",@\\[";
+    const auto check_primitives=[&](const std::map<std::string,std::string> &expected) {
+      check(abi.size()==expected.size(),"standard_source_field_access_unproved");
+      for (const auto &[name,role] : expected)
+        check(abi[name]["role"]==role && located_line(abi[name]["declaration"]).find(name)!=std::string::npos,
+              "standard_source_field_access_unproved");
+    };
+    if (field=="ratio.num" || field=="ratio.den") {
+      const bool denominator=field=="ratio.den";
+      std::map<std::string,std::string> roles{{"ecl_t_of","type_read"},{"FEwrong_type_only_arg","typed_condition_exit"}};
+      if (denominator) roles["ecl_make_fixnum"]="scalar_construction";
+      check_primitives(roles);
+      const auto integer_branch=denominator ? p+"=ecl_make_fixnum\\(1\\);" : "";
+      check(std::regex_match(body,std::regex("switch\\(ecl_t_of\\("+p+"\\)\\)\\{caset_ratio:"+p+"="+p+
+          "->ratio\\."+(denominator?"den":"num")+";break;caset_fixnum:caset_bignum:"+integer_branch+
+          "break;default:"+wrong_type+"rational\\]\\);\\}\\@\\(return"+p+"\\)")),
+          "standard_source_rational_guard_not_supported");
+      return {array({"integer","ratio"}),array({"integer"})};
+    }
+    if (field=="array.dim") {
+      check_primitives({{"ecl_unlikely","branch_hint"},{"ECL_ARRAYP","type_read"},
+                        {"FEwrong_type_only_arg","typed_condition_exit"},{"ecl_make_fixnum","scalar_construction"}});
+      check(std::regex_match(body,std::regex("if\\(ecl_unlikely\\(!ECL_ARRAYP\\("+p+
+          "\\)\\)\\)"+wrong_type+"array\\]\\);\\@\\(returnecl_make_fixnum\\("+p+"->array\\.dim\\)\\);")),
+          "standard_source_array_guard_not_supported");
+      return {array({"text","vector","bits"}),array({"integer"})};
+    }
+    return {};
+  }
+
 public:
-  explicit SourcePredicates(const J &reference,const J &parts) : reference_(reference) {
+  explicit SourceValueProfile(const J &reference,const J &parts) : reference_(reference) {
     if (!reference.isMember("source_inference") || parts.isNull()) return;
     prefix_=reference["provider"]["archive_root"].asString()+"/";
     std::set<std::string> wanted{prefix_+"COPYING",prefix_+"LICENSE"};
     for (const auto &row : reference["declarations"]) {
       const auto &proof=row["implementation"];
-      if (row["disposition"]!="prepared_independent_reference" ||
-          !proof["predicate_shape"].asBool() || proof["closure"].size()!=1) continue;
+      if (row["disposition"]!="prepared_independent_reference" || proof["closure"].size()!=1) continue;
       wanted.insert(prefix_+proof["closure"][0u]["member"].asString());
       for (const auto &doc : proof["standard_documents"])
         wanted.insert(prefix_+doc["entry"]["member"].asString());
@@ -349,9 +384,9 @@ public:
   J admit(const J &row,const J &verified,const J &link) const {
     if (signed_source_.empty() || link.isNull()) return {};
     const auto &proof=row["implementation"], &closure=proof["closure"];
-    check(proof["status"]=="bounded_source_closure" && proof["predicate_shape"].asBool() &&
+    check(proof["status"]=="bounded_source_closure" &&
           closure.size()==1 && closure[0u]["symbol"]==row["registration"]["symbol"] &&
-          closure[0u]["parameters"].size()==1 && closure[0u]["value_fields"].empty() &&
+          closure[0u]["parameters"].size()==1 &&
           row["registration"]["fixed_arity"]==J(1) && proof["standard_documents"].size()==1,
           "standard_source_supported_domain_pending");
     const auto &node=closure[0u], &doc=proof["standard_documents"][0u], &abi=proof["abi_primitives"];
@@ -364,65 +399,82 @@ public:
     check(std::regex_match(symbol,identifier) && std::regex_match(parameter,identifier) &&
           source.starts_with(symbol+"(cl_object "+parameter+")\n{"),
           "standard_source_definition_shape_not_supported");
-    const auto end=source.find("\n}");
-    check(end!=source.npos,"standard_source_definition_body_exceeds_bound");
-    auto body=source.substr(source.find('{')+1,end-source.find('{')-1);
-    std::erase_if(body,[](unsigned char c){return std::isspace(c);});
-    const bool enum_read=body.starts_with("cl_typet=ecl_t_of("+parameter+");");
-    if (enum_read)
-      body.erase(0,std::string("cl_typet=ecl_t_of("+parameter+");").size());
-    check(body.starts_with("@(return") && body.ends_with("?ECL_T:ECL_NIL));"),
-          "standard_source_not_simple_total_predicate");
-    auto expression=body.substr(8,body.size()-8-std::string("?ECL_T:ECL_NIL));").size());
-    const std::string arg=enum_read ? "t" : parameter;
-    // The class policy covers reads of the reviewed ECL representation.
-    // It never uses callable names to choose which registrations to enroll.
-    static const std::set<std::string> type_reads{"Null","CONSP","ECL_SYMBOLP","ECL_ATOM",
-        "ECL_COMPLEXP","ECL_CHARACTERP","ECL_NUMBER_TYPE_P","ECL_REAL_TYPE_P","ECL_STRINGP",
-        "ECL_ARRAYP","ECL_VECTORP","ECL_BIT_VECTOR_P","ECL_BASE_STRING_P","ECL_BASE_CHAR_P",
-        "ECL_FIXNUMP","ecl_t_of"};
-    auto used=std::set<std::string>{};
-    if (enum_read) used.insert("ecl_t_of");
-    for (const auto &name : abi.getMemberNames()) {
-      check(abi[name]["role"]=="type_read" && type_reads.contains(name) &&
-            located_line(abi[name]["declaration"]).find(name)!=std::string::npos,
-            "standard_source_predicate_has_unproved_primitive");
-      if (expression.find(name+"("+arg+")")==expression.npos) continue;
-      expression=replace(expression,name+"("+arg+")","1");
-      used.insert(name);
+    const auto start=source.find('{')+1;
+    auto end=start;
+    unsigned braces=1;
+    for (; end<source.size() && braces; ++end) {
+      if (source[end]=='{') ++braces;
+      if (source[end]=='}') --braces;
     }
-    if (enum_read)
-      expression=std::regex_replace(expression,std::regex("t==t_[a-z0-9_]+"),"1");
-    std::erase(expression,'(');
-    std::erase(expression,')');
-    check(!expression.empty() && used.size()==abi.size() &&
-          std::regex_match(expression,std::regex("!?1(?:(?:\\|\\||&&)!?1)*")),
-          "standard_source_predicate_condition_not_supported");
+    check(braces==0,"standard_source_definition_body_exceeds_bound");
+    auto body=source.substr(start,end-start-1);
+    std::erase_if(body,[](unsigned char c){return std::isspace(c);});
+    auto [kinds,output_kinds]=value_domain(node,abi,parameter,body);
+    const bool predicate=kinds.isNull();
+    if (predicate) {
+      check(proof["predicate_shape"].asBool() && node["value_fields"].empty(),
+            "standard_source_supported_domain_pending");
+      const bool enum_read=body.starts_with("cl_typet=ecl_t_of("+parameter+");");
+      if (enum_read)
+        body.erase(0,std::string("cl_typet=ecl_t_of("+parameter+");").size());
+      check(body.starts_with("@(return") && body.ends_with("?ECL_T:ECL_NIL));"),
+            "standard_source_not_simple_total_predicate");
+      auto expression=body.substr(8,body.size()-8-std::string("?ECL_T:ECL_NIL));").size());
+      const std::string arg=enum_read ? "t" : parameter;
+      // The class policy covers reads of the reviewed ECL representation.
+      // It never uses callable names to choose which registrations to enroll.
+      static const std::set<std::string> type_reads{"Null","CONSP","ECL_SYMBOLP","ECL_ATOM",
+          "ECL_COMPLEXP","ECL_CHARACTERP","ECL_NUMBER_TYPE_P","ECL_REAL_TYPE_P","ECL_STRINGP",
+          "ECL_ARRAYP","ECL_VECTORP","ECL_BIT_VECTOR_P","ECL_BASE_STRING_P","ECL_BASE_CHAR_P",
+          "ECL_FIXNUMP","ecl_t_of"};
+      auto used=std::set<std::string>{};
+      if (enum_read) used.insert("ecl_t_of");
+      for (const auto &name : abi.getMemberNames()) {
+        check(abi[name]["role"]=="type_read" && type_reads.contains(name) &&
+              located_line(abi[name]["declaration"]).find(name)!=std::string::npos,
+              "standard_source_predicate_has_unproved_primitive");
+        if (expression.find(name+"("+arg+")")==expression.npos) continue;
+        expression=replace(expression,name+"("+arg+")","1");
+        used.insert(name);
+      }
+      if (enum_read)
+        expression=std::regex_replace(expression,std::regex("t==t_[a-z0-9_]+"),"1");
+      std::erase(expression,'(');
+      std::erase(expression,')');
+      check(!expression.empty() && used.size()==abi.size() &&
+            std::regex_match(expression,std::regex("!?1(?:(?:\\|\\||&&)!?1)*")),
+            "standard_source_predicate_condition_not_supported");
+      kinds=array({"nil","truth","text","number","integer","list","vector","bits","char","symbol","keyword","pair","ratio","complex"});
+      output_kinds=array({"nil","truth"});
+    }
 
     const auto &donor=reference_["provider"];
-    const auto kinds=array({"nil","truth","text","number","integer","list","vector","bits","char","symbol","keyword","pair","ratio","complex"});
     auto cases=array();
     const auto &expected=verified["expected"];
     bool nil=false,truth=false;
     for (const auto &out : expected["rows"]) {
       const auto &values=out["values"];
-      check(values.size()==1 && (values[0u].isNull() || values[0u]==true),
-            "standard_predicate_has_crossed_output_shape");
+      check(values.size()==1 && (predicate ? values[0u].isNull() || values[0u]==true : values[0u].isInt64()),
+            "standard_source_reference_crossed_output_shape");
       nil|=values[0u].isNull();
       truth|=values[0u]==true;
     }
-    check(nil && truth,"standard_predicate_missing_independent_true_or_false");
+    check(!predicate || (nil && truth),"standard_predicate_missing_independent_true_or_false");
     cases.append(object({{"bytes",dump(verified["input"])},{"expected",expected}}));
     for (bool present : {true,false}) {
       cases.append(object({{"bytes",dump(object({{"schema","unllm.standard-arguments/1"},
           {"rows",array({object({{"id","invalid_arity"},{"arguments",array()}})})}}))},{"refuse",true},
           {"existing_destination",present},{"refusal_reason","Standard service refused the file"}}));
     }
+    if (!predicate)
+      cases.append(object({{"bytes",dump(object({{"schema","unllm.standard-arguments/1"},
+          {"rows",array({object({{"id","invalid_type"},{"arguments",array({true})}})})}}))},
+          {"refuse",true},{"refusal_reason","Standard service refused the file"}}));
     auto operation=row["operation_group"].asString();
     for (char &c : operation)
       if (!std::isalnum(static_cast<unsigned char>(c))) c='_';
     operation="mined_standard_"+operation;
-    const auto signature=object({{"arguments",array({kinds})},{"values",array({array({"nil","truth"})})},
+    const auto signature=object({{"arguments",array({kinds})},{"values",array({output_kinds})},
        {"required",1},{"nonzero_arguments",array()},{"input_limits",object({
            {"numeric_magnitude",4096},{"sequence_length",128},{"tree_nodes",512},{"depth",14},
            {"text_bytes",1024},{"id_bytes",96},{"tagged_integers",false}})}});
@@ -435,14 +487,15 @@ public:
     auto candidate=object({{"family","ecl"},{"runtime_id","ecl-standard-runtime"},{"operation",operation},
         {"description",row["meaning"]["standard_name"].asString()+" over bounded Common Lisp values."},
         {"profile",object({{"id",native_file_profile},{"method","program_source"},{"from","application/json"},
-          {"scope","One inert Common Lisp value per row, one canonical truth value out. The signed implementation reads only type tags."}})},
+          {"scope",predicate ? "One inert Common Lisp value per row, one canonical truth value out. The signed implementation reads only type tags." :
+           "One bounded typed value and one integer result per row. The signed implementation checks the representation before reading its field."}})},
         {"standard_program",object({{"operation",row["meaning"]["standard_name"]},
           {"standard_anchor",doc["standard_document"]},{"standard_sha256",doc["entry"]["sha256"]},
           {"signature",signature},{"effects",array({"bounded_value_only"})},{"runtime",runtime}})},
         {"semantics",object({{"operation",row["operation_group"]},{"input_role","ordered neutral Common Lisp values"},
-          {"output_role","ordered canonical Lisp truth values"}})},
+          {"output_role",predicate ? "ordered canonical Lisp truth values" : "ordered integer properties"}})},
         {"materialization",object({{"files",files}})},{"declaration",declaration},
-        {"source_claim",object({{"definition",node},{"standard",doc},{"closure",proof["normalized_closure_sha256"]},{"type_reads",abi}})},
+        {"source_claim",object({{"definition",node},{"standard",doc},{"closure",proof["normalized_closure_sha256"]},{"primitives",abi}})},
         {"source",object({{"package","ecl"},{"version",donor["release"]["version"]},{"archive",donor["archive"]["artifact"]},
           {"signer",donor["signer"]},{"licenses",donor["release"]["licenses"]},
           {"notice_members",array({prefix_+"COPYING",prefix_+"LICENSE"})}})},
@@ -473,7 +526,7 @@ J standard_program_reference_census(const J &source,const Path &keyring) {
           parts.manifest["package"]==frozen["provider"]["binary"]["artifact"],
           "standard_reference_crosses_the_signed_native_donor");
   }
-  const SourcePredicates domains(frozen,parts.manifest);
+  const SourceValueProfile domains(frozen,parts.manifest);
   std::map<std::string,J> linked;
   for (const auto &part : parts.manifest["declarations"])
     if (part["disposition"]=="linked_native_component")
