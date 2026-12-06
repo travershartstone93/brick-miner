@@ -753,6 +753,140 @@ J program_source_census(const J &input,std::set<std::string> &source_ids) {
 Files corpus_archive_members_bounded(const Path &path,const std::set<std::string> &wanted,
                                      std::size_t max_member,std::size_t max_total);
 
+std::string_view trim_sql_line(std::string_view value) {
+  const auto begin=value.find_first_not_of(" \t\r");
+  if (begin==value.npos) return {};
+  return value.substr(begin,value.find_last_not_of(" \t\r")-begin+1);
+}
+
+void verify_sql_test_cell(const Strings &lines,const J &origin) {
+  const auto &source=origin["source"];
+  const auto first_sql=source["at"]["line"].asUInt()-1;
+  check(first_sql>0 && first_sql<lines.size() && source["header"].asString()==trim_sql_line(lines[first_sql-1]),
+        "Relational test header crossed its signed line: "+source["at"]["member"].asString());
+  std::istringstream header(lines[first_sql-1]);
+  std::string command, format;
+  header>>command>>format;
+  const auto result_row=source["sql_result_row"].asUInt(), column=source["sql_result_column"].asUInt();
+  check(command=="query" && source["sql_result_row"].isUInt() && source["sql_result_column"].isUInt() &&
+        column<format.size() && origin["slt_type"]==format.substr(column,1),
+        "Relational case exceeds its signed output columns");
+  auto position=first_sql;
+  std::string sql;
+  for (;position<lines.size() && !lines[position].empty() && trim_sql_line(lines[position])!="----";++position) {
+    if (!sql.empty()) sql+='\n';
+    sql+=lines[position];
+    check(sql.size()<=32768,"Relational signed query exceeds bound");
+  }
+  check(position<lines.size() && trim_sql_line(lines[position])=="----" &&
+        source["sql"]==sql,"Relational case query differs from the cited source");
+  const auto first=++position;
+  bool tabular=false;
+  for (;position<lines.size() && !lines[position].empty();++position)
+    tabular|=lines[position].find('\t')!=std::string::npos;
+  const auto expected=origin["signed_output_spelling"].asString();
+  if (tabular) {
+    check(result_row<position-first,"Relational case row is outside its signed result");
+    std::string_view line=lines[first+result_row];
+    for (unsigned i=0;i<column;++i) {
+      const auto tab=line.find('\t');
+      check(tab!=line.npos,"Relational case column is outside its signed result");
+      line.remove_prefix(tab+1);
+    }
+    check(expected==line.substr(0,line.find('\t')),"Relational signed test cell differs");
+    return;
+  }
+  const auto offset=static_cast<std::size_t>(result_row)*format.size()+column;
+  check(offset<position-first && expected==lines[first+offset],"Relational signed test cell differs");
+}
+
+std::map<std::string,J> relational_reference(const J &pin,const J &source,const Path &archive) {
+  std::map<std::string,J> fragments;
+  if (pin.isNull()) return fragments;
+  const auto proof=load(pinned_projection_input(pin,manifest_limit));
+  const auto &identity=proof["source"], &independent=proof["independent"], &rows=proof["declarations"];
+  check(proof["schema"]=="unllm.native-file-program-source/1" && identity["package"]==source["release"]["package"] &&
+        identity["version"]==source["release"]["version"] && identity["archive"]==source["archive"]["artifact"] &&
+        identity["binary"]==source["binary"]["artifact"] && identity["recipe"]==source["recipe"]["artifact"] &&
+        identity["signature"]==source["signature"] && identity["keyring"]==source["keyring"] &&
+        identity["signer"]==source["signer"] && independent["candidate_executions"]==0 &&
+        independent["kind"]=="authenticated_upstream_sqllogictest_literal_results" && rows.isArray() &&
+        rows.size()<=4096,"Relational reference differs from its source or passive scope");
+  const auto suite=load(pinned_projection_input(independent["suite_members"],manifest_limit));
+  (void)pinned_projection_input(independent["tool"],32*1024*1024);
+  (void)pinned_projection_input(independent["plan"],manifest_limit);
+  std::map<std::string,J> suite_members;
+  for (const auto &member : suite) {
+    const auto name=member["member"].asString();
+    check(member_name(name) && digest_value(member["sha256"]) && suite_members.emplace(name,member).second,
+          "Relational reference suite repeats or crosses a member");
+  }
+  std::set<std::string> row_ids, wanted;
+  std::map<std::string,J> expected_by_member;
+  for (const auto &row : rows) {
+    const auto &id=row["identity"], &claim=row["claim"];
+    const auto name=id["canonical_id"].asString();
+    check(!name.empty() && row_ids.insert(name).second && id["metadata"].isObject() &&
+          digest_value(id["closure_sha256"]),"Relational reference repeats its source identity");
+    const auto slot=dump(id["metadata"],false);
+    auto joined=array();
+    unsigned observations=0;
+    for (const auto &test : row["cases"]) {
+      const auto inputs=load(pinned_projection_input(test["input"]));
+      check(inputs["schema"]=="unllm.standard-arguments/1" && inputs["rows"].isArray() &&
+            inputs["rows"].size()<=128,"Relational reference has invalid file inputs");
+      if (test["kind"]=="refusal") {
+        check(test["destination"]=="absent_or_unchanged" &&
+              test["origin"]=="transport_control_not_upstream_error","Relational refusal claims unsupported authority");
+        continue;
+      }
+      const auto expected=load(pinned_projection_input(test["expected"]));
+      const auto ledger=load(pinned_projection_input(test["join"]));
+      check(test["kind"]=="positive" && expected["schema"]=="unllm.standard-results/1" &&
+            ledger.isArray() && !ledger.empty() && expected["rows"].isArray() &&
+            ledger.size()==inputs["rows"].size() && ledger.size()==expected["rows"].size(),
+            "Relational reference has unmatched input, output or case rows");
+      std::set<std::string> ids;
+      for (Json::ArrayIndex i=0;i<ledger.size();++i) {
+        const auto &entry=ledger[i], &origin=entry["origin"], &at=origin["source"]["at"];
+        const auto member=at["member"].asString();
+        const auto s=suite_members.find(member);
+        check(s!=suite_members.end() && at["sha256"]==s->second["sha256"] &&
+              origin["source"]["partition"]==s->second["partition"] &&
+              at["line"].isUInt() && at["line"].asUInt()>0 &&
+              entry["id"].isString() && ids.insert(entry["id"].asString()).second &&
+              entry["id"]==inputs["rows"][i]["id"] && entry["arguments"]==inputs["rows"][i]["arguments"] &&
+              inputs["rows"][i]["arguments"].size()==claim["domain"]["arity"].asUInt() &&
+              entry["id"]==expected["rows"][i]["id"] &&
+              array({entry["expected"]})==expected["rows"][i]["values"],
+              "Relational reference case crossed signed origin, arity or answer");
+        wanted.insert(member);
+        if (!expected_by_member.contains(member)) expected_by_member.emplace(member,array());
+        expected_by_member.at(member).append(origin);
+      }
+      observations+=ledger.size();
+      joined.append(test);
+    }
+    if (!fragments.contains(slot)) fragments.emplace(slot,array());
+    fragments.at(slot).append(object({{"identity",id},{"claim",claim},
+        {"upstream_disposition",row["disposition"]},{"positive_cases",joined},{"observations",observations}}));
+  }
+  if (wanted.empty()) return fragments;
+  const auto contents=corpus_archive_members(archive,wanted,2*1024*1024);
+  for (const auto &[member,origins] : expected_by_member) {
+    const auto &content=contents.at(member);
+    check(suite_members.at(member)["sha256"]==sha(content),"Relational signed test bytes differ: "+member);
+    std::vector<std::string> lines;
+    std::istringstream input(content);
+    for (std::string line;std::getline(input,line);) {
+      if (!line.empty() && line.back()=='\r') line.pop_back();
+      lines.push_back(line);
+    }
+    for (const auto &origin : origins) verify_sql_test_cell(lines,origin);
+  }
+  return fragments;
+}
+
 std::map<std::string,J> relational_materialization(const J &input,const J &census_pin,
     const std::string &package,const J &source,const Path &binary) {
   std::map<std::string,J> by_name;
@@ -796,7 +930,8 @@ std::map<std::string,J> relational_materialization(const J &input,const J &censu
   return by_name;
 }
 
-J relational_source_census(const J &input,const J &materialization,const std::string &package,const Path &keyring) {
+J relational_source_census(const J &input,const J &materialization,const J &reference,
+                           const std::string &package,const Path &keyring) {
   const auto evidence=load(pinned_projection_input(input,manifest_limit));
   const auto &projects=evidence["projects"];
   check(evidence["schema"]=="unllm.native-relational-program-census/1" &&
@@ -836,6 +971,7 @@ J relational_source_census(const J &input,const J &materialization,const std::st
   check(std::ranges::all_of(wanted,member_name),"Invalid relational source member name");
   const auto contents=corpus_archive_members(archive,wanted,2*1024*1024);
   const auto parts=relational_materialization(materialization,input,package,source,binary);
+  const auto references=relational_reference(reference,source,archive);
   std::map<std::string,J> metadata;
   std::map<std::string,std::string> digest_by_member;
   for (const auto &[name,content] : contents) digest_by_member.emplace(name,sha(content));
@@ -854,7 +990,7 @@ J relational_source_census(const J &input,const J &materialization,const std::st
   };
   std::set<std::string> identities;
   auto records=array(), counts=object();
-  unsigned joined_parts=0;
+  unsigned joined_parts=0, joined_references=0, joined_observations=0, linked_with_source_cases=0;
   for (const auto &row : declarations) {
     const auto &site=row["source"], &declaration=row["declaration"], &implementation=row["implementation"];
     const auto member=site["member"].asString();
@@ -896,11 +1032,39 @@ J relational_source_census(const J &input,const J &materialization,const std::st
     if (part!=parts.end())
       record["materialization"]=object({{"id",part->second["id"]},{"service",part->second["service"]},
           {"runtime",part->second["runtime"]},{"elf_symbol",part->second["elf_symbol"]}});
+    if (const auto ref=references.find(dump(site,false));ref!=references.end()) {
+      bool cases=false;
+      for (const auto &fragment : ref->second) {
+        const auto &ref_id=fragment["identity"];
+        const auto observed=fragment["observations"].asUInt();
+        check((fragment["claim"].isNull() ? observed==0 : fragment["claim"]["registered_name"]==name) &&
+              ref_id["implementation"]==implementation &&
+              ref_id["factory_class"]==klass && ref_id["factory_method"]==method &&
+              ref_id["member"]==declaration["member"] && ref_id["line"]==declaration["line"] &&
+              ref_id["member_sha256"]==declaration["sha256"],"Relational source reference crosses its factory: "+name);
+        ++joined_references;
+        joined_observations+=observed;
+        cases|=observed>0;
+      }
+      if (cases && part!=parts.end()) {
+        ++linked_with_source_cases;
+        const auto next="scalar_source_cases_joined_review_pending";
+        counts[status]=counts[status].asUInt()-1;
+        counts[next]=counts[next].asUInt()+1;
+        record["status"]=next;
+      }
+      record["source_references"]=ref->second;
+    }
     records.append(record);
   }
   check(joined_parts==parts.size(),"Relational materialization includes an unjoined part");
+  unsigned expected_references=0;
+  for (const auto &[slot,rows] : references) expected_references+=rows.size();
+  check(joined_references==expected_references,"Relational source references include an unjoined factory");
   return object({{"report",object({{"id",package},{"manifest",input},{"registry",evidence["discovery"]},
       {"materialization",materialization},{"linked_factories",joined_parts},
+      {"source_reference",reference},{"source_fragments",joined_references},{"source_observations",joined_observations},
+      {"linked_with_source_cases",linked_with_source_cases},
       {"signed_binary",source["binary"]["artifact"]},{"source_archive",source["archive"]["artifact"]},
       {"notice",object({{"member","LICENSE"},{"sha256",digest_by_member.at("LICENSE")}})},
       {"verified_archive_members",static_cast<unsigned>(contents.size())},{"dispositions",counts},
@@ -1054,7 +1218,8 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     if (source["kind"]=="native_relational_census") {
       check(package=="duckdb" && source_ids.insert(package).second,
             "Unsupported or repeated relational source");
-      enroll_program_files(relational_source_census(source["manifest"],source["materialization"],package,keyring),
+      enroll_program_files(relational_source_census(source["manifest"],source["materialization"],source["source_reference"],
+                                                   package,keyring),
                            "duckdb","existing_or_equivalent_relational_behavior");
       continue;
     }

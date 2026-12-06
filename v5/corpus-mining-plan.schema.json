@@ -134,7 +134,8 @@
         "kind": { "const": "native_relational_census" },
         "package": { "const": "duckdb" },
         "manifest": { "$ref": "#/$defs/pin" },
-        "materialization": { "$ref": "#/$defs/pin" }
+        "materialization": { "$ref": "#/$defs/pin" },
+        "source_reference": { "$ref": "#/$defs/pin" }
       }
     },
     "boxed": {
