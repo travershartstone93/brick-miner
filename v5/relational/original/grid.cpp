@@ -254,9 +254,13 @@ std::optional<J> independent_value(const Profile &p,const J &args,std::string &l
   if (args.size()==2 && args[0].isObject() && args[0].isMember("list") && !args[1].isNull() &&
       contains_any(description,{"list contains the element","list contains the value","element is in the list"})) {
     const auto &values=args[0]["list"];
-    if (std::ranges::any_of(values,[](const auto &item){return item.isNull();})) return {};
+    const auto list_type=natural_type(args[0]),element_type=natural_type(args[1]);
+    if (!list_type || !element_type || list_type->child[0]!=*element_type ||
+        (!args[1].isNumeric() && !args[1].isString() && !args[1].isBool())) return {};
     law="list_membership_by_exact_typed_element_equality";
-    return J(std::ranges::any_of(values,[&](const auto &item){return dump(item,false)==dump(args[1],false);}));
+    return J(std::ranges::any_of(values,[&](const auto &item){
+      return item.isNumeric()?item.asDouble()==args[1].asDouble():item==args[1];
+    }));
   }
   if (args.size()==1 && args[0].isObject() && args[0].isMember("series")) {
     const auto &values=args[0]["series"];
