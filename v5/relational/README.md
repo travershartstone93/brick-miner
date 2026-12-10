@@ -108,3 +108,24 @@ Run the synthetic numeric controls with the verified MPFR library path.
 ```bash
 make BUILD_DIR="$build" RELATIONAL_MPFR="$mpfr_library" check-v5-relational-math
 ```
+## PostgreSQL documented witnesses
+
+```bash
+make BUILD_DIR="$run/build" "$run/build/v5-pg-source-witnesses"
+"$run/build/v5-pg-source-witnesses" "$plan" "$plan_sha256" "$run/pg-witnesses"
+"$run/build/v5-pg-source-witnesses" --verify "$plan" "$plan_sha256" "$run/pg-witnesses"
+```
+
+The pinned `unllm.pg-source-witness-plan/1` supplies the materialization and
+source partition. Generate into a new directory. The ordinary literal
+reader takes `witnesses.json` (`unllm.pg-signed-literal-witnesses/1`), which
+contains the examples from the signed documentation and regression output.
+
+`operator-relations.json` (`unllm.pg-signed-operator-relations/1`) pins the
+literal envelope bytes, materialization, source archive and signed
+`pg_operator.dat` member. Each relation records a signed commutator or
+negator edge. The edge's `parent_witness_sha256` identifies its immediate
+example, including the earlier edge for a two-step chain. A service `id` can
+repeat across examples. Parent and relation row hashes use the UTF-8 bytes
+returned by `miner::dump(row, false)`. `--verify` replays the pinned inputs
+and verifies both files without running PostgreSQL or any candidate.

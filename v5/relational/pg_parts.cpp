@@ -1,5 +1,6 @@
 #include "../program/evidence.hpp"
 #include "common.hpp"
+#include "pg_catalog_records.hpp"
 #include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
@@ -70,36 +71,6 @@ Docs select_members(const Path &source, const std::string &prefix,
   check(status == ARCHIVE_EOF, "Invalid archive");
   return docs;
 }
-std::vector<J> records(const std::string &s) {
-  std::vector<J> all;
-  std::istringstream in(s);
-  std::string buf;
-  unsigned line = 0, first = 0;
-  static const std::regex field(
-      R"(\b([a-z_][a-z_0-9]*)\s*=>\s*'((?:[^'\\]|\\.)*)')");
-  for (std::string l; std::getline(in, l);) {
-    ++line;
-    if (l.starts_with("#"))
-      continue;
-    if (l.starts_with("{")) {
-      first = line;
-      buf.clear();
-    }
-    if (!first)
-      continue;
-    buf += l + "\n";
-    if (!std::regex_search(l, std::regex(R"(\}\s*,?\s*$)")))
-      continue;
-    J rec = object({{"line", first}});
-    for (std::sregex_iterator i(buf.begin(), buf.end(), field), end; i != end;
-         ++i)
-      rec[(*i)[1]] = (*i)[2].str();
-    if (rec["oid"].isString())
-      all.push_back(rec);
-    first = 0;
-  }
-  return all;
-}
 std::string val(const J &v, const char *k, const char *fallback) {
   return v.isMember(k) ? v[k].asString() : fallback;
 }
@@ -162,7 +133,8 @@ int main(int argc, char **argv) {
         check(layout.find(marker) != layout.npos,
               "Unknown PostgreSQL numeric representation");
       std::map<std::string, std::vector<J>> ops;
-      for (auto &op : records(docs.at("src/include/catalog/pg_operator.dat")))
+      for (auto &op : postgres::catalog_records(
+               docs.at("src/include/catalog/pg_operator.dat")))
         ops[op["oprcode"].asString()].push_back(op);
       const auto bcdir = sdk / "usr/lib/postgresql/bitcode/postgres/utils/adt";
       std::map<std::string, std::vector<Path>> locator;
@@ -187,7 +159,7 @@ int main(int argc, char **argv) {
           "uuid",     "inet",  "cidr", "bit",  "varbit",    "numeric"};
       static const std::regex symbol(R"([A-Za-z_][A-Za-z_0-9]*)");
       const auto procfile = "src/include/catalog/pg_proc.dat";
-      auto decls = records(docs.at(procfile));
+      auto decls = postgres::catalog_records(docs.at(procfile));
       J report = array();
       std::map<std::string, J> cached;
       std::map<std::string, unsigned> reasons;

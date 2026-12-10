@@ -1,4 +1,5 @@
 #include "../program/evidence.hpp"
+#include "pg_catalog_records.hpp"
 #include "pg_literals.hpp"
 #include <archive.h>
 #include <archive_entry.h>
@@ -9,6 +10,7 @@ namespace {
 using namespace miner;
 using namespace pgdocuments;
 using Index = std::map<S, std::vector<const J *>>;
+constexpr auto operator_member = "src/include/catalog/pg_operator.dat";
 struct Tally {
   const Index &index;
   J rows = array(), dispositions = object();
@@ -96,7 +98,16 @@ struct Relation {
   const J *part;
   J op;
 };
-void derive_relations(const J &material, Tally &tally) {
+J derive_relations(const J &material, const Tally &tally,
+                   const std::string &operator_source) {
+  std::map<std::string, J> signed_operators;
+  for (auto &record : postgres::catalog_records(operator_source)) {
+    auto oid = record["oid"].asString();
+    check(signed_operators.emplace(std::move(oid), std::move(record)).second,
+          "Repeated signed PostgreSQL operator OID");
+  }
+  check(!signed_operators.empty(), "Empty signed PostgreSQL operator catalog");
+
   std::map<std::string, std::vector<Relation>> meanings;
   std::map<std::string, const J *> ids;
   auto key = [](const J &op) {
@@ -104,20 +115,30 @@ void derive_relations(const J &material, Tally &tally) {
     return op["oprname"].asString() + "(" + left + "," + right + ")";
   };
   for (const auto &part : material["parts"]) {
-    ids.emplace(part["id"].asString(), &part);
+    check(ids.emplace(part["id"].asString(), &part).second,
+          "Repeated materialized PostgreSQL service ID");
     for (const auto &op : part["ops"]) {
       if (part["args"].size() != 2 || part["args"][0] != op["oprleft"] ||
           part["args"][1] != op["oprright"] ||
           part["prorettype"] != op["oprresult"])
         continue;
-      meanings[key(op)].push_back({&part, op});
+      auto declared = signed_operators.find(op["oid"].asString());
+      check(declared != signed_operators.end() &&
+                dump(declared->second, false) == dump(op, false) &&
+                declared->second["oprcode"] == part["proname"],
+            "Materialized PostgreSQL operator differs from signed declaration");
+      meanings[key(op)].push_back({&part, declared->second});
     }
   }
+
+  auto candidates = tally.rows;
+  auto identities = tally.identities;
+  auto relations = array();
   unsigned begin = 0;
   for (unsigned depth = 0; depth < 2; ++depth) {
-    const auto end = tally.rows.size();
+    const auto end = candidates.size();
     for (unsigned i = begin; i < end; ++i) {
-      const auto src = tally.rows[i];
+      const auto src = candidates[i];
       const auto &part = *ids.at(src["id"].asString());
       for (const auto &op : part["ops"]) {
         if (part["args"].size() != 2 || part["args"][0] != op["oprleft"] ||
@@ -148,7 +169,7 @@ void derive_relations(const J &material, Tally &tally) {
           }
           const auto identity =
               sha(dump(array({(*dst.part)["id"], args, result}), false));
-          if (!tally.identities.insert(identity).second)
+          if (!identities.insert(identity).second)
             continue;
           auto item = src;
           item["id"] = (*dst.part)["id"];
@@ -160,17 +181,20 @@ void derive_relations(const J &material, Tally &tally) {
           item["input_types"] = (*dst.part)["args"];
           item["derivation"].append(
               object({{"rule", family},
-                      {"member", "src/include/catalog/pg_operator.dat"},
+                      {"member", operator_member},
                       {"from", op},
                       {"to", dst.op},
-                      {"parent_id", src["id"]}}));
-          tally.rows.append(item);
-          tally.miss("verified_signed_operator_relation");
+                      {"parent_id", src["id"]},
+                      {"parent_witness_sha256", sha(dump(src, false))}}));
+          candidates.append(item);
+          relations.append(object({{"witness_sha256", sha(dump(item, false))},
+                                   {"witness", item}}));
         }
       }
     }
     begin = end;
   }
+  return relations;
 }
 void docs(Tally &t, const S &s, const std::string &name,
           const std::string &hash) {
@@ -241,10 +265,18 @@ J pin(const Path &p) {
 int main(int argc, char **argv) {
   using namespace miner;
   try {
-    check(argc == 4, "v5-pg-source-witnesses PLAN SHA NEW-DIRECTORY");
-    auto pp = pin(argv[1]);
-    check(pp["sha256"] == argv[2], "Changed signed-witness plan");
-    auto plan = load(argv[1]);
+    const bool verify = argc == 5 && std::string_view(argv[1]) == "--verify";
+    check(argc == 4 || verify,
+          "v5-pg-source-witnesses [--verify] PLAN SHA DIRECTORY");
+    const int first = verify ? 2 : 1;
+    const Path plan_path = fs::absolute(argv[first]);
+    check(fs::is_regular_file(plan_path) &&
+              fs::file_size(plan_path) < 4 * 1024 * 1024,
+          "Invalid signed-witness plan size");
+    const auto plan_text = bytes(plan_path);
+    auto pp = object({{"path", plan_path.string()}, {"sha256", sha(plan_text)}});
+    check(pp["sha256"] == argv[first + 1], "Changed signed-witness plan");
+    const auto plan = parse(plan_text);
     check(plan["schema"] == "unllm.pg-source-witness-plan/1",
           "Unexpected policy");
     const auto phase = plan["phase"].asString();
@@ -269,6 +301,7 @@ int main(int argc, char **argv) {
     }
     Tally tally{idx};
     J members = array();
+    std::optional<std::string> operator_source;
     using A = std::unique_ptr<archive, decltype(&archive_read_free)>;
     A a(archive_read_new(), archive_read_free);
     archive_read_support_filter_all(a.get());
@@ -289,7 +322,8 @@ int main(int argc, char **argv) {
       bool doc = n == "doc/src/sgml/func.sgml";
       bool expected =
           n.starts_with("src/test/regress/expected/") && n.ends_with(".out");
-      if (!doc && !expected)
+      const bool operators = n == operator_member;
+      if (!doc && !expected && !operators)
         continue;
       bool reserved =
           !doc && n != "src/test/regress/expected/geometry.out" &&
@@ -297,7 +331,7 @@ int main(int argc, char **argv) {
                      nullptr, 16) %
                   4 ==
               0;
-      if ((phase == "reserved") != reserved)
+      if (!operators && (phase == "reserved") != reserved)
         continue;
       auto size = archive_entry_size(entry);
       check(size >= 0 && size < 12 * 1024 * 1024 &&
@@ -310,6 +344,11 @@ int main(int argc, char **argv) {
         check(m > 0, "Truncated case file");
         pos += m;
       }
+      if (operators) {
+        check(!operator_source, "Repeated signed PostgreSQL operator catalog");
+        operator_source = std::move(raw);
+        continue;
+      }
       auto h = sha(raw);
       members.append(object({{"member", n}, {"sha256", h}}));
       auto text = S::fromUtf8(raw);
@@ -319,19 +358,57 @@ int main(int argc, char **argv) {
         regress(tally, text, n, h);
     }
     check(status == ARCHIVE_EOF, "Unfinished source read");
-    derive_relations(report, tally);
-    auto out = fs::absolute(argv[3]);
-    check(fs::create_directory(out), "Fresh output required");
-    write(out / "witnesses.json",
-          object({{"schema", "unllm.pg-signed-literal-witnesses/1"},
-                  {"plan", pp},
-                  {"source", report["source"]["archive"]["artifact"]},
-                  {"materialization", plan["materialization"]},
-                  {"partition", phase},
-                  {"members", members},
-                  {"witnesses", tally.rows},
-                  {"dispositions", tally.dispositions},
-                  {"candidate_executions", 0}}));
+    check(operator_source.has_value(), "Missing signed PostgreSQL operator catalog");
+    const auto source = report["source"]["archive"]["artifact"];
+    const auto literals =
+        object({{"schema", "unllm.pg-signed-literal-witnesses/1"},
+                {"plan", pp},
+                {"source", source},
+                {"materialization", plan["materialization"]},
+                {"partition", phase},
+                {"members", members},
+                {"witnesses", tally.rows},
+                {"dispositions", tally.dispositions},
+                {"candidate_executions", 0}});
+    const auto relations = derive_relations(report, tally, *operator_source);
+    const auto out = fs::absolute(argv[first + 2]);
+    const auto literal_path = out / "witnesses.json";
+    const auto relation_path = out / "operator-relations.json";
+    const auto verify_envelope = [](const Path &path, const J &expected) {
+      check(fs::is_regular_file(path) && fs::file_size(path) < 64 * 1024 * 1024,
+            "Missing or oversized witness envelope: " + path.string());
+      const auto text = bytes(path);
+      check(dump(parse(text), false) == dump(expected, false),
+            "Witness envelope differs from signed source replay: " +
+                path.string());
+      return object({{"path", path.string()}, {"sha256", sha(text)}});
+    };
+    J literal_pin;
+    if (verify) {
+      literal_pin = verify_envelope(literal_path, literals);
+    } else {
+      check(fs::create_directory(out), "Fresh output required");
+      write(literal_path, literals);
+      literal_pin = pin(literal_path);
+    }
+    const auto relation_envelope =
+        object({{"schema", "unllm.pg-signed-operator-relations/1"},
+                {"literal_witnesses", literal_pin},
+                {"source", source},
+                {"materialization", plan["materialization"]},
+                {"operator_catalog",
+                 object({{"member", operator_member},
+                         {"sha256", sha(*operator_source)}})},
+                {"relations", relations},
+                {"candidate_executions", 0}});
+    if (verify) {
+      verify_envelope(relation_path, relation_envelope);
+      std::cout << dump(object({{"literal_witnesses", tally.rows.size()},
+                               {"operator_relations", relations.size()},
+                               {"candidate_executions", 0}}));
+    } else {
+      write(relation_path, relation_envelope);
+    }
   } catch (const std::exception &e) {
     std::cerr << e.what() << "\n";
     return 1;
