@@ -41,7 +41,7 @@ pin=$(jq -er '.plan.sha256' "$receipt")
 jq '{eligible: .counts.eligible, first_blocker, candidate_attempts}' "$run/preflight.json"
 ~~~
 
-The pending GIR and bulk-discovery integration resolution returns zero eligible SQL jobs on this plan. The worker pinned in the receipt at `7b255c29` returns 60. To reproduce that result, verify the retained worker digest and use its path in the same preflight command.
+The GIR and bulk-discovery integration tree returns zero eligible SQL jobs on this historical plan. The worker pinned in the receipt at `7b255c29` returns 60. To reproduce that result, verify the retained worker digest and use its path in the same preflight command.
 
 Use `mine-programs REQUEST SHA256 --preflight --offline` for registry-led source resolution with an authorized resolver and local cache. Launching a scored batch requires the exact approved plan, worker and preflight pins. [Program campaigns](v5/program/FOLLOWTHROUGH.md#run-a-native-program-campaign) · [Bulk discovery and restart](v5/BULK_DISCOVERY.md) · [Signed GIR annotation](v5/reference/GIR_ANNOTATIONS.md)
 
@@ -54,8 +54,10 @@ Use `mine-programs REQUEST SHA256 --preflight --offline` for registry-led source
 | Live catalog | Manifest `147f1c8f`. UNLLM passed the ordinary LF SHA-256 and ZIP index workflows on this package. |
 | Signed declaration discovery | 26 packages, 863 headers, 37,311 declaration sites and 21,032 candidate identities. The replay reproduced both sealed inventories and executed zero candidates. |
 | Scored Gnumeric/jq batch | 213 jobs with zero model calls. Stage `38122b78` contains 95 provisional additions. Of these, 62 cleared both semantic review and independent evaluation. Publication is held. |
-| Current SQL preflight | Revision `7b255c29` enrolled 30 DuckDB and 30 PostgreSQL jobs from 3,807 declarations. At least 140 more eligible jobs are needed before execution losses. The run has zero attempts and zero qualified or staged additions. |
+| Three-source qualification | Stage `68d8a2d1` preserves all 337 predecessor bindings and adds 203 from 208 jobs (154 PostgreSQL, 38 DuckDB, 11 ECL). All 203 passed ordinary emission and exact removal. On the frozen consumer inputs, at most 190 represent new non-null value behaviors after the known overlaps and input restrictions. |
+| DuckDB discovery pilot | The source-selected development pilot used one reservation for 22 jobs. Twenty-one qualified. The exporter stopped on the upstream category label `^@`. The measured results are saved for publication and restart verification. |
+| Fresh source evidence | Four sources yielded 11 eligible jobs across 5,007 declarations. The importer recovered 137 signed PostgreSQL rows across nine profiles. Its service-definition repair still needs a rebuild and replay before those profiles can count. |
 
-The staged Miner resolution (tree `15d8d282ec`) passed the native build, language audit, GIR tests and full discovery replay. Using it for the SQL campaign still requires the enrollment code and matching source-policy authorization for the rebuilt resolver.
+The integration source tree `15d8d282ec` passed the native build, language audit, GIR tests and full discovery replay. The publisher is on `v5-miner-standard-enrollment`. The `v5/one-approval-campaign` branch contains the compiled campaign-validation draft, and `v5/source-witness-throughput` contains the source importer at the pause. [Publisher](https://github.com/travershartstone93/brick-miner/commit/09d94339bfe9db227ef962b2ad29672e556a0a4d) · [Campaign draft](https://github.com/travershartstone93/brick-miner/commit/c85bb5001689700aeed520db165ca02bee69d369) · [Source importer](https://github.com/travershartstone93/brick-miner/commit/01d06bbe06f9e16ef12b0c653bc78c3515d90f4e)
 
 On the corpus volume, the public receipts for the staged and SQL results are under `experiments/v5-miner-autonomous-200-n9FiROMn/public/`. The byte-for-byte discovery replay and integration verdict are under `experiments/brick-miner/v5-miner-merge-checkpoint-z7T7dN1M/`. [V5 reconciliation and historical qualification results](v5/RECONCILIATION.md)
