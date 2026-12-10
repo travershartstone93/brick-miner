@@ -410,7 +410,16 @@ Result launch(const Job &job, const Path &work, const Path &out,
   if (batch["dispatch_schema"] == frame_dispatch_schema || batch["dispatch_schema"] == png_dispatch_schema ||
       batch["dispatch_schema"] == bulk_dispatch)
     append(cmd,{"--setenv","UNLLM_MODEL","off","--setenv","UNLLM_NO_SERVER","1"});
-  auto ro = [&](const Path &a) { append(cmd, {"--ro-bind", a, a}); };
+  auto ro = [&](const Path &path) {
+    append(cmd, {"--ro-bind", path, path});
+    const auto relative=path.lexically_relative(main_repo);
+    if (!relative.empty() && *relative.begin()!="..") {
+      // The installed planner may contain canonical build-time paths even
+      // when the worker reaches the checkout through a worktree alias.
+      const auto resolved=fs::canonical(path);
+      if (resolved!=path) append(cmd,{"--ro-bind",resolved,resolved});
+    }
+  };
   for (const auto &f : std::vector<Path>{
            "/etc/ld.so.cache", root / "v5", root / "src",
            main_repo / "docs/UNLLM_MASTER_PLAN_V5.md",
@@ -421,18 +430,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
            sample_application() / "provenance.json", main_repo / ".deps",
            main_repo / "reasoning", integrated()})
     ro(f);
-  const auto dependencies=main_repo/".deps";
-  const auto resolved_dependencies=fs::canonical(dependencies);
-  // Build-time ELF RUNPATHs may still name the canonical checkout when the
-  // installed planner is reached through a worktree-relative alias.
-  if (resolved_dependencies!=dependencies)
-    ro(resolved_dependencies);
-  for (const auto &f : native_tools) {
-    const auto tool=main_repo/"build/native"/f;
-    ro(tool);
-    const auto resolved=fs::canonical(tool);
-    if (resolved!=tool) ro(resolved);
-  }
+  for (const auto &f : native_tools)
+    ro(main_repo/"build/native"/f);
   for (const auto &f : mime_inputs())
     ro(f);
   ro(verified_base());
