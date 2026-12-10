@@ -17,7 +17,7 @@ HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
 $(BUILD_DIR)/v5-jq-program-parts: v5/reference/jq_program_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra $(HOST_FLAGS) -Isrc/host $^ -o "$@" $(HOST_LIBS) $(shell pkg-config --cflags --libs libarchive yaml-cpp)
 
-PROGRAM_CAMPAIGN_TOOLS = v5-miner v5-program-source-followthrough v5-jq-program-parts v5-relational-program-census v5-build-relational-parts v5-relational-source-evidence v5-pg-program-census v5-build-pg-native-parts v5-pg-source-witnesses
+PROGRAM_CAMPAIGN_TOOLS = v5-miner v5-relational-original v5-program-source-followthrough v5-jq-program-parts v5-relational-program-census v5-build-relational-parts v5-relational-source-evidence v5-pg-program-census v5-build-pg-native-parts v5-pg-source-witnesses
 .PHONY: v5-program-miner
 v5-program-miner: $(addprefix $(BUILD_DIR)/,$(PROGRAM_CAMPAIGN_TOOLS))
 

@@ -133,35 +133,56 @@ void increment(J &counts,const std::string &key) { counts[key]=counts.get(key,0)
 Study load_study(const J &plan,const Path &out) {
   Study study;
   study.plan=plan;
-  const auto parts_record=asset(plan["native_parts"]);
-  const auto material=asset(parts_record["parts"]);
-  const auto original=asset(plan["prior_evidence"]);
-  study.prior=asset(original["manifest"]);
+  const bool direct=plan.isMember("materialization");
+  J parts_record, parts_pin, source_pin;
+  if (direct) {
+    check(!plan.isMember("native_parts") && !plan.isMember("prior_evidence"),"Conflicting original study inputs");
+    parts_pin=plan["materialization"];
+    source_pin=plan["source_reference"];
+  } else {
+    parts_record=asset(plan["native_parts"]);
+    parts_pin=parts_record["parts"];
+    source_pin=asset(plan["prior_evidence"])["manifest"];
+  }
+  const auto material=asset(parts_pin);
+  study.prior=asset(source_pin);
   const auto &independent=study.prior["independent"];
   const auto inventory=asset(independent["factory_inventory"]);
   const auto suite=asset(independent["suite_members"]);
   const auto exclusions=asset(plan["exclusions"]);
-  const auto pg=asset(plan["separate_postgresql_return"]);
+
   check(exclusions["schema"]=="unllm.held-regression-member-commitments/1" &&
         exclusions["identity"]=="sha256(archive-relative UTF-8 path)" &&
-        parts_record["excluded_members"]==plan["exclusions"]["path"],"Evaluator exclusion input differs");
+        (direct || parts_record["excluded_members"]==plan["exclusions"]["path"]),"Evaluator exclusion input differs");
   const auto excluded_values=strings(exclusions["excluded"]);
   const std::set<std::string> commitments(excluded_values.begin(),excluded_values.end());
-  check(!commitments.empty() && commitments.size()==excluded_values.size(),"Malformed or duplicate regression exclusions");
+  check((direct || !commitments.empty()) && commitments.size()==excluded_values.size(),"Malformed or duplicate regression exclusions");
   unsigned excluded_members=0,excluded_rows=0,allowed_rows=0;
   for (const auto &test:suite) excluded_members+=commitments.contains(sha(test["member"].asString()));
   check(material["schema"]=="unllm.native-sql-materialization/1" && material["qualification_credit"]==0 &&
-        material["census"]==parts_record["census"] && material["projects"].size()==1 &&
+        (direct || material["census"]==parts_record["census"]) && material["projects"].size()==1 &&
         material["projects"][0]["package"]=="duckdb","Unexpected signed native parts snapshot");
   const auto &release=material["projects"][0],&source=release["source"];
   check(source["archive"]["artifact"]==study.prior["source"]["archive"] &&
         source["binary"]["artifact"]==study.prior["source"]["binary"] &&
         source["signer"]==study.prior["source"]["signer"],"Parts and static source reference resolve to different releases");
+  if (direct) {
+    const auto source_plan=asset(independent["plan"]);
+    check(release["original_reference_worker"]==plan["worker"] &&
+          source_plan["census"]==material["census"] &&
+          source_plan["package"]==release["package"] &&
+          (source_plan.isMember("reserved_members") ? source_plan["reserved_members"]==plan["exclusions"] : commitments.empty()),
+          "Original worker, source census or reserved suite differs from materialization");
+  }
   study.worker=pinned(plan["worker"],16*1024*1024);
   study.runtime=pristine_runtime(source,release["runtime"],out);
-  study.registry=object({{"parts",parts_record["parts"]},{"census",material["census"]},{"active_catalog",plan["active_catalog"]},
-      {"source_scope_holds",release["scope_holds"]},{"separate_postgresql_return",plan["separate_postgresql_return"]},
-      {"postgresql_qualification_credit",pg["qualification_credit"]}});
+  study.registry=object({{"parts",parts_pin},{"census",material["census"]},{"active_catalog",plan["active_catalog"]},
+      {"source_scope_holds",release["scope_holds"]}});
+  if (plan.isMember("separate_postgresql_return")) {
+    const auto pg=asset(plan["separate_postgresql_return"]);
+    study.registry["separate_postgresql_return"]=plan["separate_postgresql_return"];
+    study.registry["postgresql_qualification_credit"]=pg["qualification_credit"];
+  }
   study.archive=study.prior["source"];
   const auto known=catalog_tokens(plan["active_catalog"]);
   std::map<std::string,J> indexed;

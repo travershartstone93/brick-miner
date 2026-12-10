@@ -140,11 +140,16 @@ J discovery_identity(const J &report) {
                  {"fragment", report["mine_corpus_sources"]}});
 }
 J run_phase(const Path &dir, const std::string &slot, const Path &tool,
-            const J &input, const std::string &result_name) {
+            const J &input, const std::string &result_name,
+            const Strings &before_input = {}, const Strings &after_output = {}) {
   const auto out = dir / slot, manifest = out / result_name,
              seal = dir / (slot + "-seal.json");
   const auto artifact = checked(input, 128 * 1024 * 1024);
-  const auto provenance = object({{"tool", pin(tool)}, {"input", input}});
+  auto provenance = object({{"tool", pin(tool)}, {"input", input}});
+  if (!before_input.empty() || !after_output.empty()) {
+    provenance["command_prefix"] = string_array(before_input);
+    provenance["command_suffix"] = string_array(after_output);
+  }
   if (fs::exists(seal)) {
     auto old = load(seal);
     check(old["origin"] == provenance && old["output"] == pin(manifest),
@@ -163,7 +168,11 @@ J run_phase(const Path &dir, const std::string &slot, const Path &tool,
   opts.seconds = 3600;
   opts.own_process_group = true;
   opts.max_output_bytes = 4 * 1024 * 1024;
-  auto child = execute({tool, artifact, input["sha256"].asString(), out}, opts);
+  Strings command{tool};
+  append(command, before_input);
+  append(command, {artifact, input["sha256"].asString(), out});
+  append(command, after_output);
+  auto child = execute(command, opts);
   publish(dir / (slot + "-latest.stderr"), child.err, false);
   check(child.status == 0 && !child.timed_out && !child.output_exhausted,
         "Source preparation failed at " + slot + "; inspect its saved stderr");
@@ -172,7 +181,7 @@ J run_phase(const Path &dir, const std::string &slot, const Path &tool,
   return output;
 }
 J relational_sources(const J &recipe, const Path &dir,
-                     const Path &frozen_registry) {
+                     const Path &frozen_registry, const J &baseline) {
   const auto registry = pin(frozen_registry);
   const auto census = run_phase(
       dir, "relational-census",
@@ -216,16 +225,45 @@ J relational_sources(const J &recipe, const Path &dir,
         dir, "relational-" + package + "-reference",
         companion(recipe["reference_tool"], "v5-relational-source-evidence"),
         pin(reffile), "source.json");
-    entries.append(object({{"kind", "native_relational_census"},
-                           {"package", package},
-                           {"manifest", census},
-                           {"materialization", parts},
-                           {"source_reference", evidence}}));
+    auto entry = object({{"kind", "native_relational_census"},
+                         {"package", package},
+                         {"manifest", census},
+                         {"materialization", parts},
+                         {"source_reference", evidence}});
+    if (recipe.isMember("original_tool")) {
+      auto excluded = ref["reserved_members"];
+      if (excluded.isNull()) {
+        const auto empty = dir / "empty-regression-reserve.json";
+        publish(empty, dump(object({{"schema", "unllm.held-regression-member-commitments/1"},
+                                    {"identity", "sha256(archive-relative UTF-8 path)"},
+                                    {"excluded", array()}})));
+        excluded = pin(empty);
+      }
+      const Path package_root = baseline["path"].asString();
+      auto manifest = pin(package_root / "manifest.json");
+      check(manifest["sha256"] == baseline["sha256"], "Crossed comparison catalog");
+      const auto &projects = built["projects"];
+      check(projects.size() == 1 && projects[0]["package"] == package,
+            "Unexpected source for original SQL reference");
+      auto policy = object({{"schema", "unllm.duckdb-original-reference-plan/1"},
+                            {"materialization", parts}, {"source_reference", evidence},
+                            {"active_catalog", manifest}, {"exclusions", excluded},
+                            {"worker", projects[0]["original_reference_worker"]},
+                            {"sampling_seed", material_plan["ranking_seed"]},
+                            {"max_profiles_per_part", 3}, {"max_grid_rows", 27},
+                            {"max_worker_processes", 132}});
+      const auto file = dir / ("relational-" + package + "-original-policy.json");
+      publish(file, dump(policy));
+      entry["original_reference"] = run_phase(
+          dir, "relational-" + package + "-original",
+          companion(recipe["original_tool"], "v5-relational-original"), pin(file), "reference.json");
+    }
+    entries.append(entry);
   }
   return entries;
 }
-J postgres_sources(const J &recipe, const Path &dir,
-                   const Path &frozen_registry) {
+J postgres_sources(const J &recipe, const Path &dir, const Path &frozen_registry,
+                   const J &baseline, const J &selected) {
   auto registry = pin(frozen_registry);
   auto census =
       run_phase(dir, "postgres-census",
@@ -267,12 +305,47 @@ J postgres_sources(const J &recipe, const Path &dir,
         run_phase(dir, prefix + "-source-cases",
                   companion(recipe["witness_tool"], "v5-pg-source-witnesses"),
                   pin(witness_plan), "witnesses.json");
-    entries.append(object({{"kind", "native_postgres_parts"},
-                           {"package", package},
-                           {"registry", registry},
-                           {"manifest", pass},
-                           {"materialization", material},
-                           {"source_witnesses", cases}}));
+    auto entry = object({{"kind", "native_postgres_parts"},
+                         {"package", package},
+                         {"registry", registry},
+                         {"manifest", pass},
+                         {"materialization", material},
+                         {"source_witnesses", cases}});
+    if (recipe.isMember("original_tool")) {
+      auto literals = load(checked(cases));
+      auto direct_rows = array();
+      for (const auto &row : literals["witnesses"])
+        if (!row.isMember("derivation")) direct_rows.append(row);
+      literals["witnesses"] = direct_rows;
+      const auto direct = dir / (prefix + "-published-examples.json");
+      publish(direct, dump(literals));
+      auto original = object({{"schema", "unllm.original-pg-policy/1"},
+                              {"registry", registry}, {"inventory", pass},
+                              {"materialization", material}, {"pg_literal_witnesses", pin(direct)},
+                              {"baseline", baseline}, {"datum_header", pin(root / "v5/relational/pg_values.hpp")}});
+      const auto &prior = recipe["history"];
+      for (const auto &name : prior.getMemberNames()) {
+        check(name == "prior_reference" || name == "prior_gmp_overlap" || name == "prior_development",
+              "Unknown original PostgreSQL history source");
+        (void)checked(prior[name]);
+        original[name] = prior[name];
+      }
+      for (const auto &peer : selected) {
+        if (peer["kind"] != "native_relational_census" || peer["package"] != "duckdb") continue;
+        const auto handoff = dir / "relational-duckdb-published-handoff.json";
+        publish(handoff, dump(object({{"schema", "unllm.relational-source-reference-handoff/1"},
+             {"stage", "source_preflight_passed_native_execution_pending"}, {"manifest", peer["source_reference"]}})));
+        original["duckdb_handoff"] = pin(handoff);
+      }
+      const auto file = dir / (prefix + "-original-policy.json");
+      publish(file, dump(original));
+      const auto seed = std::to_string(std::stoull(sha(build["ranking_seed"].asString()).substr(0, 12), nullptr, 16));
+      auto ledger = run_phase(dir, prefix + "-original", companion(recipe["original_tool"], "v5-relational-reference"),
+                              pin(file), "ledger.json", {"original-pg"}, {seed});
+      entry["original_reference"] = object({{"ledger", ledger}, {"reference", pin(dir / (prefix + "-original") / "reference.json")},
+                                            {"policy", pin(file)}});
+    }
+    entries.append(entry);
   }
   return entries;
 }
@@ -332,15 +405,20 @@ J expand_request(const J &request) {
                   {"service_source", pin(rel / "file_service.cpp")["sha256"]},
                   {"factory_source", pin(rel / "factory.cpp")["sha256"]},
                   {"driver_source", driver}});
+      for (const auto &name : {"worker.cpp", "types.cpp", "types.hpp"})
+        build["original_reference_sources"][name] = pin(rel / "original" / name)["sha256"];
       spec["native_relational"] = object(
           {{"census_tool", installed("v5-relational-program-census")},
            {"builder", installed("v5-build-relational-parts")},
            {"reference_tool", installed("v5-relational-source-evidence")},
+           {"original_tool", installed("v5-relational-original")},
            {"build_policy", build},
            {"reference_policy", reference}});
     } else if (family == "signed_sql_bitcode") {
-      check(config.isObject() && config.empty(),
-            "Native bitcode roster comes from the signed source catalog");
+      check(config.isObject(), "Invalid native bitcode profile");
+      for (const auto &name : config.getMemberNames())
+        check(name == "original_engine" || name == "history",
+              "Native bitcode roster comes from the signed source catalog");
       J assets = object();
       for (const auto &source :
            {"pg_abi.hpp", "pg_values.hpp", "pg_extended.hpp", "pg_memory.cpp",
@@ -361,6 +439,10 @@ J expand_request(const J &request) {
                   {"builder", installed("v5-build-pg-native-parts")},
                   {"witness_tool", installed("v5-pg-source-witnesses")},
                   {"build_policy", build}});
+      if (config.get("original_engine", false).asBool()) {
+        spec["native_postgresql"]["original_tool"] = installed("v5-relational-reference");
+        spec["native_postgresql"]["history"] = config.get("history", object());
+      } else check(!config.isMember("history"), "Reference history requires the original engine");
     } else
       throw std::runtime_error("Uninstalled source profile: " + family);
   }
@@ -468,7 +550,7 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   }
   if (spec.isMember("native_relational")) {
     for (const auto &entry : relational_sources(spec["native_relational"],
-                                                directory, source_receipt)) {
+                                                directory, source_receipt, plan["qualification_baseline"])) {
       selected.append(entry);
       dispositions.append(
           object({{"kind", entry["kind"]},
@@ -479,7 +561,7 @@ std::pair<Path, std::string> prepare_source_campaign(const Path &file,
   }
   if (spec.isMember("native_postgresql")) {
     for (const auto &entry : postgres_sources(spec["native_postgresql"],
-                                              directory, source_receipt)) {
+                                              directory, source_receipt, plan["qualification_baseline"], selected)) {
       selected.append(entry);
       dispositions.append(object(
           {{"kind", entry["kind"]},

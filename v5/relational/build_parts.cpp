@@ -232,12 +232,26 @@ int main(int argc, char **argv) {
              {"linkage", "strong_undefined_factory_from_signed_declaration"},
              {"candidate_executions", 0}}));
       }
-      projects.append(object({{"package", pkg},
+      auto release = object({{"package", pkg},
                               {"source", project["source"]},
                               {"scope_holds", holds},
                               {"eligible", Json::UInt64(ranked.size())},
                               {"parts", parts},
-                              {"runtime", libpin}}));
+                              {"runtime", libpin}});
+      if (plan.isMember("original_reference_sources")) {
+        const auto original = assets / "relational/original";
+        for (const auto &name : {"worker.cpp", "types.cpp", "types.hpp"})
+          check(pin(original / name)["sha256"] == plan["original_reference_sources"][name],
+                "Original reference source changed");
+        const auto worker = work / "original-reference-worker";
+        Strings cmd{cc, "-std=c++20", "-O1", "-g0", "-fPIC",
+                    "-isystem", inc, "-I" + (root / "src/host").string(),
+                    original / "worker.cpp", original / "types.cpp", lib, "-o", worker};
+        append(cmd, deps);
+        run(cmd);
+        release["original_reference_worker"] = pin(worker);
+      }
+      projects.append(release);
     }
     write(out / "parts.json",
           object({{"schema", "unllm.native-sql-materialization/1"},

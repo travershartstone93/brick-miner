@@ -558,13 +558,13 @@ int main(int argc,char **argv) {
       check(fs::create_directory(output),"Fresh output directory must be new");
       return fresh(manifest,signed_manifest,argv[4],local_pin(argv[5],argv[6]),output)?0:1;
     }
-    check(argc==5,"usage: v5-relational-original PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY SEED\n"
+    check(argc==4 || argc==5,"usage: v5-relational-original PLAN PLAN_SHA256 NEW_OUTPUT_DIRECTORY SEED\n"
         "       v5-relational-original --preflight MANIFEST MANIFEST_SHA256\n"
         "       v5-relational-original --fresh MANIFEST MANIFEST_SHA256 PROFILE_ID INPUT INPUT_SHA256 NEW_OUTPUT_DIRECTORY");
     const auto plan_pin=object({{"path",fs::absolute(argv[1]).string()},{"sha256",argv[2]}});
     const auto plan=load(pinned(plan_pin));
     check(plan["schema"]=="unllm.duckdb-original-reference-plan/1","Unsupported original-reference input plan");
-    const auto seed=std::string(argv[4]);
+    const auto seed=argc==5 ? std::string(argv[4]) : plan["sampling_seed"].asString();
     check(valid_seed(seed),"Expected a nonempty bounded ASCII seed");
     const auto output=fs::absolute(argv[3]);
     check_corpus(output);
