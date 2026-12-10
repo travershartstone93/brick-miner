@@ -39,6 +39,16 @@ J bulk_preflight(const Path &approval, const std::string &pin, const Path &disco
 Path reserve_bulk_qualification(const Path &approval, const std::string &pin, const Path &discovery,
                                 const std::string &discovery_pin);
 J bulk_queue_batch(const J &preflight, const J &identity, Json::Int64 started, const J &recovery = {});
+inline std::set<Path> bulk_runtime_files(const J &runtimes) {
+  check(runtimes.isObject(),"Bulk runtime registry must be an object");
+  std::set<Path> files;
+  for (const auto &entry : runtimes) {
+    const Path path=entry["path"].asString();
+    check(path.is_absolute() && fs::is_regular_file(path),"Missing frozen bulk runtime "+path.string());
+    files.insert(path);
+  }
+  return files;
+}
 void verify_bulk_dispatch(const J &batch, const Path &work);
 void qualify_bulk_member(const J &batch, const std::string &job, const Path &work, const Path &out);
 J finish_bulk_qualification(const Path &work);
