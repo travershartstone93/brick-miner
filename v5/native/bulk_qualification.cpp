@@ -29,13 +29,17 @@ J approval(const Path &file,const std::string &pin) {
   const auto &grant = registry["approvals"][pin];
   const auto input = object({{"path",file.string()},{"sha256",pin}});
   const auto spec = load(pinned_projection_input(input));
-  check(grant["kind"] == "scored-corpus-batch" &&
-        (spec["schema"] == "unllm.evaluator-bounded-corpus-batch/1" || spec["schema"]==corpus_plan_schema),
+  const bool campaign = spec.isMember("source_campaign");
+  check(campaign ? spec["schema"] == corpus_plan_schema :
+        grant["kind"] == "scored-corpus-batch" &&
+            (spec["schema"] == "unllm.evaluator-bounded-corpus-batch/1" || spec["schema"]==corpus_plan_schema),
         "No exact bulk execution authority");
-  const auto decision = object({{"path",(file.parent_path() / "launch-decision.txt").string()},
-      {"sha256",grant["decision_sha256"]}});
+  const auto decision = campaign ? source_campaign_decision(input,spec["source_campaign"]) :
+      object({{"path",(file.parent_path() / "launch-decision.txt").string()},{"sha256",grant["decision_sha256"]}});
+  check(!decision.isNull(),"No exact source campaign execution authority");
   const auto review = load(pinned_projection_input(decision));
-  check(review["decision"] == "approved" && review["kind"] == grant["kind"] && review["proposal"] == input &&
+  check(review["decision"] == "approved" && review["proposal"] == input &&
+        review["kind"] == (campaign ? J("scored-source-campaign") : grant["kind"]) &&
         spec["acceptance"]["production_activation"] == false,"Bulk decision crossed its frozen proposal");
   if (spec["schema"]==corpus_plan_schema)
     check(review["worker_sha256"]==digest("/proc/self/exe") &&
@@ -522,6 +526,35 @@ J numeric_observations(const J &candidate,const std::string &header,const Path &
   return receipt;
 }
 } // namespace
+
+J source_campaign_decision(const J &plan,const J &campaign) {
+  const auto request = load(pinned_projection_input(campaign,4*unit));
+  check((request["schema"] == "unllm.source-campaign/1" || request["schema"] == "unllm.program-mining-request/1") &&
+        request["execution_authority"] == "source_campaign" && request["production_activation"] == false,
+        "Corpus plan crosses the opted-in source campaign");
+  const auto directory = runs / ("v5-source-campaign-" + campaign["sha256"].asString());
+  check(plan["path"] == (directory / "qualification-plan.json").string(),
+        "Derived corpus plan is outside its source campaign");
+  const auto preparation = load(directory / "preparation.json");
+  const bool ordinary = preparation["schema"] == "unllm.source-campaign-preparation/1" &&
+      preparation["campaign_sha256"] == campaign["sha256"] && preparation["derived_plan"] == plan;
+  const bool offline = preparation["schema"] == "unllm.relational-offline-preparation/1" &&
+      preparation["request"] == campaign && preparation["plan"] == plan;
+  check((ordinary || offline) && preparation["candidate_attempts"] == 0 &&
+        preparation["production_activation"] == false,"Derived plan crosses its source preparation");
+  const auto registry = family_launch_registry();
+  const auto &grant = registry["approvals"][campaign["sha256"].asString()];
+  if (grant.isNull())
+    return {};
+  check(grant["kind"] == "scored-source-campaign","Wrong authority for source campaign execution");
+  const auto decision = grant["decision"];
+  const auto review = load(pinned_projection_input(decision));
+  check(review["schema"] == "unllm.scored-source-campaign-decision/1" &&
+        review["kind"] == grant["kind"] && review["decision"] == "approved" &&
+        review["source_campaign"] == campaign && review["proposal"] == plan &&
+        review["production_activation"] == false,"Campaign decision crossed its source request or derived plan");
+  return decision;
+}
 
 J reviewed_bulk_discovery(const Path &discovery,const std::string &pin) {
   const auto manifest = load(pinned_projection_input(object({{"path",discovery.string()},{"sha256",pin}})));

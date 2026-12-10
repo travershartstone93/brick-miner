@@ -30,6 +30,7 @@ inline constexpr auto corpus_plan_schema = "unllm.corpus-mining-plan/1";
 inline constexpr auto corpus_program_profile = "program-source-text";
 J corpus_discovery_preflight(const Path &file,const std::string &plan_pin);
 J corpus_preflight_envelope(const Path &file,const std::string &plan_pin);
+J source_campaign_decision(const J &plan,const J &campaign);
 std::string corpus_program_header(const J &candidate);
 Files corpus_archive_members(const Path &path,const std::set<std::string> &wanted,
                              std::size_t max_member=512*1024);
