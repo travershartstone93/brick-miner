@@ -174,7 +174,8 @@ struct Call {
   bool op = false;
   std::vector<Atom> arguments;
 };
-inline std::optional<Call> expression(S expr) {
+template<class Resolve>
+std::optional<Call> expression(S expr,Resolve resolve) {
   static const RX function(
       R"(^(?:pg_catalog\.)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)\)$)",
       RX::DotMatchesEverythingOption);
@@ -197,7 +198,7 @@ inline std::optional<Call> expression(S expr) {
         quote = !quote;
       }
       if (!quote && (i == args.size() || args[i] == ',')) {
-        auto a = atom(args.mid(first, i - first));
+        auto a = resolve(args.mid(first, i - first));
         if (!a)
           return {};
         c.arguments.push_back(*a);
@@ -226,7 +227,7 @@ inline std::optional<Call> expression(S expr) {
     auto symbol = expr.mid(first, i - first + 1);
     if (!oper.match(symbol).hasMatch())
       continue;
-    auto left = atom(expr.left(first)), right = atom(expr.mid(i + 1));
+    auto left = resolve(expr.left(first)), right = resolve(expr.mid(i + 1));
     if (!right || (!left && first != 0))
       continue;
     c.name = symbol;
@@ -238,6 +239,7 @@ inline std::optional<Call> expression(S expr) {
   }
   return {};
 }
+inline std::optional<Call> expression(S expr) { return expression(expr,atom); }
 inline int compatibility(const Atom &a, const S &t) {
   if (a.type == "bit" && t == "varbit")
     return 4;

@@ -8,6 +8,7 @@
 #include "relational_reference.hpp"
 #include "sqlite_projection.hpp"
 #include "../relational/cohort_history.hpp"
+#include "../relational/pg_aligned_witness.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
 #include <QXmlStreamReader>
@@ -1495,6 +1496,94 @@ RelationalIndex postgres_original(const J &registration,const J &source,const J 
   return by_oid;
 }
 
+RelationalIndex postgres_aligned_witnesses(const J &registration,const Path &archive,const std::string &base,
+    const std::string &procedures,const std::string &operators,const std::map<std::string,J> &services) {
+  RelationalIndex by_oid;
+  if (registration["source_witnesses"].isNull()) return by_oid;
+  const auto evidence=load(pinned_projection_input(registration["source_witnesses"],manifest_limit));
+  const auto &aligned=evidence["aligned"];
+  if (aligned.isNull()) return by_oid;
+  check(aligned["members"].isArray() && aligned["members"].size()<=196 &&
+        aligned["rows"].isArray() && aligned["rows"].size()<=8192 &&
+        aligned["scanned_members"].isUInt() && aligned["scanned_members"].asUInt()<=196,
+        "Invalid PostgreSQL aligned witness bounds");
+  std::set<std::string> wanted;
+  std::map<std::string,J> metadata;
+  for (const auto &member : aligned["members"]) {
+    const auto name=member["member"].asString();
+    check(member_name(name) && name.starts_with("src/test/regress/expected/") && name.ends_with(".out") &&
+          !pgdocuments::reserved_witness_member(name) && digest_value(member["sha256"]) &&
+          wanted.insert(base+name).second && metadata.emplace(name,member).second,
+          "Aligned witness crosses the public PostgreSQL member partition");
+  }
+  if (wanted.empty()) {
+    check(aligned["rows"].empty(),"Aligned witness rows have no source members");
+    return by_oid;
+  }
+  const auto files=corpus_archive_members(archive,wanted,4*1024*1024);
+  auto parts=array(), recomputed=array();
+  for (const auto &[oid,part] : services) parts.append(part);
+  const pgdocuments::AlignedWitnesses index(miner::postgres::catalog_records(procedures),
+                                            miner::postgres::catalog_records(operators),parts);
+  for (const auto &[file,content] : files) {
+    const auto name=file.substr(base.size()), hash=sha(content);
+    const auto rows=pgdocuments::aligned_rows(index,QString::fromUtf8(content),name,hash);
+    check(metadata.at(name)["sha256"]==hash && metadata.at(name)["rows"].asUInt()==rows.size() && !rows.empty(),
+          "Aligned witness changed its signed member or row count: "+name);
+    for (const auto &row : rows) {
+      recomputed.append(row);
+      const auto oid=row["oid"].asString();
+      if (!by_oid.contains(oid)) by_oid.emplace(oid,array());
+      by_oid.at(oid).append(row);
+    }
+  }
+  check(dump(recomputed,false)==dump(aligned["rows"],false),
+        "PostgreSQL aligned argument or result crosses the signed regression row");
+  return by_oid;
+}
+
+J postgres_aligned_trial(const J &source,const J &part,const J &entry,const J &witnesses,
+                         const J &pin,const J &catalog) {
+  auto observations=array(),roles=array();
+  std::set<std::string> arguments;
+  auto mean=entry.get("descr","").asString(), family=entry["proname"].asString();
+  const auto &first=witnesses[0u]["provider"];
+  const auto &op=first["operator"];
+  if (!op.isNull()) {
+    family=op["oprname"].asString();
+    if (mean.empty()) mean=op.get("descr","").asString();
+  }
+  if (mean.empty()) return object({{"status","postgres_aligned_meaning_pending"}});
+  const auto &types=part["args"];
+  for (Json::ArrayIndex i=0;i<types.size();++i)
+    roles.append(types.size()==2 && !op.isNull() ? (i ? "right" : "left") : "argument_"+std::to_string(i+1));
+  for (const auto &row : witnesses) {
+    check(row["part"]==part["id"] && row["provider"]["args"]==types &&
+          row["provider"]["result"]==part["prorettype"] &&
+          row["provider"]["procedure_line"].asUInt()==part["line"].asUInt(),
+          "Aligned witness crosses its verified service definition");
+    arguments.insert(dump(row["arguments"],false));
+    observations.append(relational_observation(row["arguments"],row["expected"],
+      object({{"kind","signed_upstream_aligned_regression_row"},{"independent_assertion",true},
+              {"envelope",pin},{"origin",row["origin"]},{"projections",row["projected_inputs"]},
+              {"provider",row["provider"]}})));
+  }
+  if (arguments.size()<3) return object({{"status","postgres_aligned_argument_variation_pending"},
+                                          {"distinct_inputs",static_cast<unsigned>(arguments.size())}});
+  const auto prefix=source["archive_root"].asString()+"/";
+  const auto &definition=part["materialization"];
+  return relational_trial(source,part,object({{"name",entry["proname"]},{"family",family},{"kind","scalar"},
+    {"description",mean},{"input_types",types},{"argument_roles",roles},{"output_type",part["prorettype"]},
+    {"domain",object({{"basis","ordered_signed_scalar_signature_and_bounded_reference"},
+        {"arity",types.size()},{"strict",true}})},{"notice_members",array({prefix+"COPYRIGHT"})},
+    {"definition",object({{"symbol",entry["prosrc"]},{"member",prefix+definition["source_member"].asString()},
+      {"member_sha256",definition["source_sha256"]},{"line",part["line"]},
+      {"catalog",object({{"member",catalog["member"]},{"sha256",catalog["sha256"]},
+                         {"oid",entry["oid"]},{"line",part["line"]}})}})},
+    {"origin",object({{"reference",pin},{"catalog",catalog},{"oid",entry["oid"]},
+                     {"signed_aligned_rows",witnesses.size()}})}}),observations);
+}
+
 J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,const J &pin,const J &witnesses,
                  const J &signed_rule,RelationalMath *math) {
   auto observations=array(), disagreements=array();
@@ -1723,6 +1812,8 @@ J postgres_source_census(const J &registration,const Path &keyring,bool enroll,c
   const auto proc_pin=object({{"member",catalog},{"sha256",hashes.at(catalog)}});
   const auto operator_pin=standard_reference ?
       object({{"member",operator_catalog},{"sha256",hashes.at(operator_catalog)}}) : J{};
+  const auto aligned=standard_reference ? postgres_aligned_witnesses(registration,archive,base,
+      files.at(catalog),files.at(operator_catalog),services) : RelationalIndex{};
   std::map<std::string,unsigned> type_oids;
   if (enroll) for (const auto &[line,type] : postgres_catalog_entries(files.at(types))) {
     const auto name=type["typname"].asString();
@@ -1794,6 +1885,9 @@ J postgres_source_census(const J &registration,const Path &keyring,bool enroll,c
         const auto rule=standard_reference ? postgres_signed_rule(ref->second,entry,proc_pin,operators,operator_pin) : J{};
         trials.append(postgres_trial(source,service->second,row,ref->second,registration["original_reference"],
                                      record["source_witnesses"],rule,math));
+      } else if (const auto ref=aligned.find(oid);ref!=aligned.end()) {
+        trials.append(postgres_aligned_trial(source,service->second,entry,ref->second,
+                                             registration["source_witnesses"],proc_pin));
       } else
         trials.append(object({{"status","postgres_original_reference_pending"}}));
       record["relational_trials"]=trials;
@@ -1806,6 +1900,7 @@ J postgres_source_census(const J &registration,const Path &keyring,bool enroll,c
       {"registry",registration["registry"]},{"dispositions",counts},
       {"materialization",registration["materialization"]},{"linked_services",linked},
       {"source_witnesses",registration["source_witnesses"]},
+      {"linked_with_aligned_regression_cases",static_cast<unsigned>(aligned.size())},
       {"linked_with_source_cases",static_cast<unsigned>(witnesses.size())},{"source_observations",observations},
       {"signed_binary",source["binary"]["artifact"]},{"source_archive",source["archive"]["artifact"]},
       {"notice",object({{"member",notice},{"sha256",hashes.at(notice)}})},

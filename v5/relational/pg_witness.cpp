@@ -1,4 +1,5 @@
 #include "../program/evidence.hpp"
+#include "pg_aligned_witness.hpp"
 #include "pg_catalog_records.hpp"
 #include "pg_literals.hpp"
 #include <archive.h>
@@ -301,7 +302,18 @@ int main(int argc, char **argv) {
     }
     Tally tally{idx};
     J members = array();
-    std::optional<std::string> operator_source;
+    std::optional<std::string> operator_source,procedure_source;
+    const auto procedure_member="src/include/catalog/pg_proc.dat";
+    const auto &aligned_selection=plan["aligned_members"];
+    check(aligned_selection.isNull() || (phase=="public" && aligned_selection.isArray() &&
+          aligned_selection.size()<=196),"Invalid public aligned witness selection");
+    std::set<std::string> selected;
+    for (const auto &name : aligned_selection)
+      check(name.isString() && name.asString().starts_with("src/test/regress/expected/") &&
+            name.asString().ends_with(".out") && !reserved_witness_member(name.asString()) &&
+            selected.insert(name.asString()).second,"Aligned witness selection crosses the public partition");
+    std::map<std::string,std::string> tables;
+    std::size_t table_bytes=0;
     using A = std::unique_ptr<archive, decltype(&archive_read_free)>;
     A a(archive_read_new(), archive_read_free);
     archive_read_support_filter_all(a.get());
@@ -323,15 +335,11 @@ int main(int argc, char **argv) {
       bool expected =
           n.starts_with("src/test/regress/expected/") && n.ends_with(".out");
       const bool operators = n == operator_member;
-      if (!doc && !expected && !operators)
+      const bool procedures = n == procedure_member;
+      if (!doc && !expected && !operators && !procedures)
         continue;
-      bool reserved =
-          !doc && n != "src/test/regress/expected/geometry.out" &&
-          std::stoul(sha("postgres-witness-partition-1:" + n).substr(0, 8),
-                     nullptr, 16) %
-                  4 ==
-              0;
-      if (!operators && (phase == "reserved") != reserved)
+      const bool reserved=reserved_witness_member(n);
+      if (!operators && !procedures && (phase == "reserved") != reserved)
         continue;
       auto size = archive_entry_size(entry);
       check(size >= 0 && size < 12 * 1024 * 1024 &&
@@ -349,16 +357,40 @@ int main(int argc, char **argv) {
         operator_source = std::move(raw);
         continue;
       }
+      if (procedures) {
+        check(!procedure_source,"Repeated signed PostgreSQL procedure catalog");
+        procedure_source=std::move(raw);
+        continue;
+      }
       auto h = sha(raw);
       members.append(object({{"member", n}, {"sha256", h}}));
       auto text = S::fromUtf8(raw);
       if (doc)
         docs(tally, text, n, h);
-      else
+      else {
         regress(tally, text, n, h);
+        if (phase=="public" && (aligned_selection.isNull() || selected.contains(n))) {
+          check((table_bytes+=raw.size())<=32*1024*1024 &&
+                tables.emplace(n,std::move(raw)).second,"Public aligned witness input exceeds its budget");
+        }
+      }
     }
     check(status == ARCHIVE_EOF, "Unfinished source read");
     check(operator_source.has_value(), "Missing signed PostgreSQL operator catalog");
+    check(procedure_source && (aligned_selection.isNull() || tables.size()==selected.size()),
+          "Aligned witness source or selection is incomplete");
+    J aligned=array(),aligned_members=array();
+    if (phase=="public") {
+      const AlignedWitnesses index(miner::postgres::catalog_records(*procedure_source),
+                                   miner::postgres::catalog_records(*operator_source),report["parts"]);
+      for (const auto &[member,content] : tables) {
+        const auto hash=sha(content);
+        const auto rows=aligned_rows(index,S::fromUtf8(content),member,hash);
+        for (const auto &row : rows) aligned.append(row);
+        if (!rows.empty()) aligned_members.append(object({{"member",member},{"sha256",hash},{"rows",rows.size()}}));
+        check(aligned.size()<=8192,"Aligned witness set exceeds its row budget");
+      }
+    }
     const auto source = report["source"]["archive"]["artifact"];
     const auto literals =
         object({{"schema", "unllm.pg-signed-literal-witnesses/1"},
@@ -369,6 +401,8 @@ int main(int argc, char **argv) {
                 {"members", members},
                 {"witnesses", tally.rows},
                 {"dispositions", tally.dispositions},
+                {"aligned", object({{"members",aligned_members},{"scanned_members",static_cast<unsigned>(tables.size())},
+                                    {"rows",aligned}})},
                 {"candidate_executions", 0}});
     const auto relations = derive_relations(report, tally, *operator_source);
     const auto out = fs::absolute(argv[first + 2]);
