@@ -2573,12 +2573,22 @@ J bulk_contract(const J &candidate,const J &identity,const J &record,const J &di
     claim("state_protocol","declared","The adapter uses distinct initialized result and operand cells, requires thread-local state "
           "and restores the incoming MPFR flags on exit.",array({"scope.json","original/"+file}));
   claim("upstream_usage","declared",candidate["declaration"]["symbol"],array({"scope.json"}));
+  J application;
+  if (native_file) {
+    const auto &signature = candidate["standard_program"]["signature"];
+    // The exact upstream name stays in the scoped evidence and program projection.
+    // Operators and namespaced identifiers do not name application categories.
+    application = signature["schema"] == "unllm.relational-sql-signature/1"
+        ? (signature["kind"] == "aggregate" ? "SQL aggregate operations" : "SQL scalar operations")
+        : "Standard program operations";
+  } else if (program && !boxed)
+    application = candidate["semantics"]["operation"];
   constexpr auto level="ordinary-emission-tested";
   return object({{"schema","unllm.brick-contract/1"},{"vocabulary","unllm.brick-vocabulary/1"},
       {"capability_id",candidate["operation"]},{"provider_id",record["brick"]},{"legacy_brick",record["brick"]},
       {"description",candidate["description"]},{"primary_family",category},
       {"facets",object({{"technical_hierarchy",array({category,boxed ? "spreadsheet_formulas" : program ? "file_transformations" : native ? method : mpfr ? "rounded_arithmetic" : numeric ? "integer_arithmetic" : unicode ? "text_processing" : "checksums"})},
-          {"application",array({boxed ? candidate["boxed"]["operation"] : program ? candidate["semantics"]["operation"] : native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
+          {"application",array({boxed ? candidate["boxed"]["operation"] : program ? application : native ? "Native "+method+" operations" : mpfr ? "Rounded numeric computations" : numeric ? "Integer computations" : unicode ? "Unicode classification" : "file checksums"})},
           {"construction_role",array({"transform"})},{"abstraction",array({native ? "bounded native invocation batch" : mpfr ? "bounded dyadic operands" : numeric ? "bounded integer operands" : unicode ? "Unicode scalar" : "byte file"})},
           {"implementation_form",array({program ? "extracted program source module" : "generated public API invocation adapter"})},{"platform",array({"Linux x86_64"})},
           {"dependencies",mpfr ? array({source["package"],"gmp","Qt6Core"}) : array({source["package"],"Qt6Core"})},{"resources",array({"bounded file input"})},
@@ -2698,14 +2708,41 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
   const auto new_bundle=register_tasks(read_tree(parent / "bundle"),tasks,headers,provenance,scratch);
   const auto draft=scratch / "draft";
   write_tree(draft,new_bundle);
+  const auto native_archive = [](const J &candidate) {
+    const auto &archive = candidate["source"]["archive"];
+    return std::pair{Path(archive["path"].asString()), archive["sha256"].asString()};
+  };
+  std::map<std::pair<Path,std::string>,std::set<std::string>> requested_members;
+  for (const auto &member : selected) {
+    const auto &candidate = member["result"]["candidate"];
+    if (candidate["profile"]["id"] != native_file_profile)
+      continue;
+    auto &wanted = requested_members[native_archive(candidate)];
+    wanted.insert(candidate["declaration"]["member"].asString());
+    for (const auto &notice : candidate["source"]["notice_members"])
+      wanted.insert(notice.asString());
+  }
+  std::map<std::pair<Path,std::string>,Files> native_sources;
+  for (const auto &[key,wanted] : requested_members) {
+    // The archive reader permits 512 KiB per member and 32 MiB per read.
+    // Larger read sets still use the per-binding path.
+    if (wanted.size() > 64)
+      continue;
+    const auto &[archive,pin] = key;
+    check(digest(archive) == pin,"Native file source archive changed before publication");
+    auto source = corpus_archive_members(archive,wanted);
+    check(digest(archive) == pin,"Native file source archive changed during publication");
+    native_sources.emplace(key,std::move(source));
+  }
   auto contracts=load(parent / "contracts.json"), ports=load(parent / "semantic-ports.json"), registry=load(parent / qualified_registry);
+  const auto draft_providers = load(draft / "providers/contracts.json")["providers"];
   for (const auto &selected : summary["selected"]) {
     const auto job=selected["job"].asString();
     const auto &result=selected["result"], &candidate=result["candidate"];
     const auto id=candidate["operation"].asString(), pkg=candidate["family"].asString();
     const auto member=work / job;
     const auto observed=load(member / "integration.json"), direct=load(member / "standalone.json");
-    const auto raw=by_id(load(draft / "providers/contracts.json")["providers"],"id",id);
+    const auto raw=by_id(draft_providers,"id",id);
     check(observed["row"] == raw && observed["ordinary_complete"] == 1 && observed["exact_removal_complete"] == 0 &&
           result["behavior_sha256"] == direct["behavior_sha256"] &&
           observed["header_sha256"] == sha(headers.at(id)) &&
@@ -2746,8 +2783,19 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
     }
     if (json) notices.insert(decl["manual_member"].asString());
     const Path source_archive=source["archive"]["path"].asString();
-    const auto rights=program ? corpus_archive_members(source_archive,notices) :
-                                 packaged_evidence_members(source_archive,notices);
+    Files rights;
+    if (native_file) {
+      const auto key = native_archive(candidate);
+      if (const auto cached = native_sources.find(key); cached != native_sources.end()) {
+        for (const auto &notice : notices)
+          rights.emplace(notice,cached->second.at(notice));
+      } else {
+        rights = corpus_archive_members(source_archive,notices);
+        check(digest(source_archive) == key.second,"Native file source archive changed before publication");
+      }
+    } else
+      rights = program ? corpus_archive_members(source_archive,notices) :
+                         packaged_evidence_members(source_archive,notices);
     if (program && !boxed && !json && !native_file) {
       check(source["archive"]["sha256"]==digest(source_archive),"Program archive changed before publication");
       for (const auto *key : {"original_members","semantic_evidence"})
@@ -2775,8 +2823,7 @@ J publish_bulk_catalog(const Path &work,const J &summary,const J &queue) {
         batch.overlay["bundle/runtime/json-parts/"+identity+"/"+member]=bytes(project_file(runtime,member));
     }
     if (native_file) {
-      check(source["archive"]["sha256"]==digest(source_archive) &&
-            decl["member_sha256"]==sha(rights.at(decl["member"].asString())) &&
+      check(decl["member_sha256"]==sha(rights.at(decl["member"].asString())) &&
             direct["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"] &&
             observed["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"],
             "Native file stage crossed its signed definition or measured runtime");
