@@ -25,6 +25,9 @@ $(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
 
+$(BUILD_DIR)/v5-prepare-relational: v5/standard/prepare_relational.cpp $(BUILD_DIR)/v5/program_campaign.o $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
 $(BUILD_DIR)/v5-relational-program-census: v5/relational/catalog.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 

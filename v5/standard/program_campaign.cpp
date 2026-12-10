@@ -449,6 +449,45 @@ J expand_request(const J &request) {
   return spec;
 }
 } // namespace
+J prepare_relational_from_discovery(const J &request, const J &discovery,
+                                    const Path &output) {
+  const auto raw = load(checked(request, 4 * 1024 * 1024));
+  const auto &profiles = raw["profiles"];
+  check(raw["schema"] == "unllm.program-mining-request/1" &&
+            profiles.isObject() && profiles.size() == 1 &&
+            profiles.isMember("registered_sql_factories") &&
+            profiles["registered_sql_factories"].isMember("reserved_members"),
+        "Offline relational preparation needs a single reserved-member-aware source profile");
+  const auto spec = expand_request(raw);
+  const auto registry = checked(discovery, 32 * 1024 * 1024);
+  const auto report = load(registry);
+  check(report["schema"] == "unllm.program-source-followthrough/1" &&
+            report["plan"] == spec["discovery"]["policy"] &&
+            report["target_executions"] == 0 && report["qualified"] == 0 &&
+            report["projects"].isArray(),
+        "Sealed selection crosses the discovery policy or source-only scope");
+  auto plan = spec["qualification"];
+  check_corpus(output);
+  fs::create_directories(output);
+  QLockFile lock(QString::fromStdString((output / ".source.lock").string()));
+  lock.setStaleLockTime(0);
+  check(lock.tryLock(3000), "Another process owns the relational preparation");
+  publish(output / "resolved-campaign.json", dump(spec));
+  publish(output / "source-inputs.json",
+          dump(object({{"request", request}, {"discovery", discovery}})));
+  plan["sources"] = relational_sources(spec["native_relational"], output,
+                                        registry, plan["qualification_baseline"]);
+  check(!plan["sources"].empty(), "Sealed selection yields no registered SQL source");
+  const auto derived = output / "qualification-plan.json";
+  publish(derived, dump(plan));
+  const auto receipt = object({{"schema", "unllm.relational-offline-preparation/1"},
+                               {"request", request}, {"discovery", discovery},
+                               {"plan", pin(derived)}, {"candidate_attempts", 0},
+                               {"production_activation", false}});
+  publish(output / "preparation.json", dump(receipt));
+  return receipt;
+}
+
 std::pair<Path, std::string> prepare_source_campaign(const Path &file,
                                                      const std::string &digest,
                                                      bool offline) {
