@@ -1,4 +1,5 @@
 #include "program_campaign.hpp"
+#include "../relational/cohort_history.hpp"
 #include <QLockFile>
 #include <QSaveFile>
 #include <chrono>
@@ -196,17 +197,7 @@ J relational_sources(const J &recipe, const Path &dir,
             !material_plan.isMember("projects"),
         "Materialization policy cannot supply a roster");
   material_plan["census"] = census;
-  auto buildfile = dir / "relational-build-policy.json";
-  publish(buildfile, dump(material_plan));
-  auto parts =
-      run_phase(dir, "relational-parts",
-                companion(recipe["builder"], "v5-build-relational-parts"),
-                pin(buildfile), "parts.json");
-  auto built = load(checked(parts));
-  check(built["schema"] == "unllm.native-sql-materialization/1" &&
-            built["census"] == census && built["qualification_credit"] == 0,
-        "Crossed relational parts");
-  J entries = array();
+  auto references = object();
   for (const auto &project : sites["projects"]) {
     auto package = project["package"].asString();
     check(std::regex_match(package, std::regex("[a-z][a-z0-9+.-]{0,79}")),
@@ -221,17 +212,37 @@ J relational_sources(const J &recipe, const Path &dir,
     ref["package"] = package;
     auto reffile = dir / ("relational-" + package + "-reference-policy.json");
     publish(reffile, dump(ref));
-    auto evidence = run_phase(
+    references[package] = run_phase(
         dir, "relational-" + package + "-reference",
         companion(recipe["reference_tool"], "v5-relational-source-evidence"),
         pin(reffile), "source.json");
+  }
+  if (material_plan.isMember("cohort_history")) {
+    material_plan["selection_references"] = array();
+    for (const auto &ref : references)
+      material_plan["selection_references"].append(ref);
+  }
+  auto buildfile = dir / "relational-build-policy.json";
+  publish(buildfile, dump(material_plan));
+  auto parts =
+      run_phase(dir, "relational-parts",
+                companion(recipe["builder"], "v5-build-relational-parts"),
+                pin(buildfile), "parts.json");
+  auto built = load(checked(parts));
+  check(built["schema"] == "unllm.native-sql-materialization/1" &&
+            built["census"] == census && built["qualification_credit"] == 0,
+        "Crossed relational parts");
+  J entries = array();
+  for (const auto &project : sites["projects"]) {
+    const auto package = project["package"].asString();
+    const auto &evidence = references[package];
     auto entry = object({{"kind", "native_relational_census"},
                          {"package", package},
                          {"manifest", census},
                          {"materialization", parts},
                          {"source_reference", evidence}});
     if (recipe.isMember("original_tool")) {
-      auto excluded = ref["reserved_members"];
+      auto excluded = recipe["reference_policy"]["reserved_members"];
       if (excluded.isNull()) {
         const auto empty = dir / "empty-regression-reserve.json";
         publish(empty, dump(object({{"schema", "unllm.held-regression-member-commitments/1"},
@@ -407,6 +418,15 @@ J expand_request(const J &request) {
                   {"driver_source", driver}});
       for (const auto &name : {"worker.cpp", "types.cpp", "types.hpp"})
         build["original_reference_sources"][name] = pin(rel / "original" / name)["sha256"];
+      auto history = array();
+      for (const auto &reserved : qualification["reserved_evidence"])
+        if (load(checked(reserved, 16 * 1024 * 1024))["schema"] == cohort::schema)
+          history.append(reserved);
+      if (!history.empty()) {
+        build["cohort_history"] = history;
+        build["qualification_baseline"] = qualification["qualification_baseline"];
+        build["comparison_catalogs"] = qualification["comparison_catalogs"];
+      }
       spec["native_relational"] = object(
           {{"census_tool", installed("v5-relational-program-census")},
            {"builder", installed("v5-build-relational-parts")},

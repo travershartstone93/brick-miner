@@ -6,6 +6,7 @@
 #include "relational_enrollment.hpp"
 #include "relational_reference.hpp"
 #include "sqlite_projection.hpp"
+#include "../relational/cohort_history.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
 #include <QXmlStreamReader>
@@ -191,7 +192,7 @@ J comparisons(const J &plan,std::set<std::string> &covered) {
   return result;
 }
 
-void reserve_known(const J &input,std::set<std::string> &covered) {
+void reserve_known(const J &input,std::set<std::string> &covered,cohort::History &history,const J &plan) {
   const auto evidence=load(pinned_projection_input(input,manifest_limit));
   if (evidence.isMember("proposed_worker_batch")) {
     for (const auto &row : evidence["proposed_worker_batch"]) {
@@ -210,6 +211,8 @@ void reserve_known(const J &input,std::set<std::string> &covered) {
       const auto &row=evidence["operations"][group];
       remember(covered,row["symbol"]);
     }
+  } else if (evidence["schema"]==cohort::schema) {
+    history.add(input,plan);
   } else
     throw std::invalid_argument("Unsupported prepared-cohort exclusion format");
 }
@@ -1795,7 +1798,9 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
 
   std::set<std::string> covered,fresh,source_ids;
   const auto compared=comparisons(plan,covered);
-  for (const auto &r : plan["reserved_evidence"]) reserve_known(r,covered);
+  cohort::History history;
+  for (const auto &r : plan["reserved_evidence"]) reserve_known(r,covered,history,plan);
+  auto history_decisions=array();
   auto runtime=object({{"cpp17-source",pin(v5_root()/adapter)}});
   if (plan.isMember("native_file_header_stage")) {
     (void)native_file_header_stage(plan["native_file_header_stage"]);
@@ -1834,6 +1839,40 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     const auto family=candidate["semantics"]["relational_family"].asString();
     const auto observed=candidate["semantics"]["relational_behavior"].asString();
     const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
+    if (history.enabled() && candidate["source_claim"]["signature"]["schema"]=="unllm.relational-sql-signature/1") {
+      const auto qualified=history.qualified_contracts.find(cohort::standard_key(candidate["standard_program"]));
+      if (qualified!=history.qualified_contracts.end()) {
+        history_decisions.append(object({{"job",job},{"disposition","reviewed_catalog_contract"},{"prior",qualified->second}}));
+        return "reviewed_catalog_contract";
+      }
+      const auto prior=history.exact.find(cohort::contract_key(candidate));
+      if (prior!=history.exact.end()) {
+        const auto result=prior->second["attempted"].asBool() ? "previously_attempted_contract" : "prior_enrolled_contract";
+        history_decisions.append(object({{"job",job},{"disposition",result},{"prior",prior->second}}));
+        return result;
+      }
+      const auto &signature=candidate["source_claim"]["signature"];
+      const auto wire=cohort::wire_key(signature);
+      const auto factory=history.factories.find(cohort::factory_key(candidate["source"],candidate["declaration"]));
+      if (factory!=history.factories.end())
+        for (const auto &peer : factory->second)
+          if (cohort::wire_key(peer["signature"])==wire) {
+            history_decisions.append(object({{"job",job},{"disposition","prior_factory_same_wire_scope_review"},
+                                             {"prior",peer}}));
+            return "prior_factory_same_wire_scope_review";
+          }
+      const auto peers=history.families.find(family);
+      if (peers!=history.families.end()) {
+        for (const auto &peer : peers->second) {
+          if (cohort::wire_key(peer["signature"])!=wire) continue;
+          history_decisions.append(object({{"job",job},{"disposition","possible_alias_needs_independent_discrimination"},
+                                           {"prior",peer}}));
+          return "possible_alias_needs_independent_discrimination";
+        }
+        history_decisions.append(object({{"job",job},{"disposition","different_ordered_contract_same_family"},
+                                         {"prior",peers->second}}));
+      }
+    }
     const auto review=held_standard.find(job);
     if (review!=held_standard.end()) {
       check(candidate["profile"]["id"]==native_file_profile && review->second["name"]==row["meaning"] &&
@@ -2144,6 +2183,8 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   auto source_scope=object({{"plan",plan_ref},{"comparison_catalogs",compared},{"reserved_evidence",plan["reserved_evidence"]},
       {"source_receipts",source_receipts},{"dispositions",all},{"counts",census}});
   if (sql) source_scope["relational_trial_counts"]=relational_counts;
+  if (history.enabled())
+    source_scope["cohort_history"]=object({{"inputs",history.summary()},{"decisions",history_decisions}});
   if (standard_reference) source_scope["relational_reference_policy"]=relational_reference_policy;
   if (plan.isMember("standard_novelty_review"))
     source_scope["standard_novelty_review"]=plan["standard_novelty_review"];

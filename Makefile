@@ -21,7 +21,7 @@ PROGRAM_CAMPAIGN_TOOLS = v5-miner v5-relational-original v5-program-source-follo
 .PHONY: v5-program-miner
 v5-program-miner: $(addprefix $(BUILD_DIR)/,$(PROGRAM_CAMPAIGN_TOOLS))
 
-$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp
+$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp v5/relational/cohort_history.hpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
 
@@ -31,7 +31,7 @@ $(BUILD_DIR)/v5-prepare-relational: v5/standard/prepare_relational.cpp $(BUILD_D
 $(BUILD_DIR)/v5-relational-program-census: v5/relational/catalog.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
-$(BUILD_DIR)/v5-build-relational-parts: v5/relational/build_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+$(BUILD_DIR)/v5-build-relational-parts: v5/relational/build_parts.cpp v5/relational/cohort_history.hpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
 $(BUILD_DIR)/v5-pg-program-census: v5/relational/pg_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o

@@ -42,3 +42,32 @@ Preflight checks file pins, row alignment, identity, discrimination, and
 ledger agreement. The manifest leaves native materialization open. The
 separate native runner must establish binding, transitive effects,
 admission, and ordinary execution before qualification.
+
+## Fresh relational cohorts
+
+Add a pinned `unllm.relational-cohort-history/1` document to the ordinary
+qualification policy's `reserved_evidence` array. The document supplies
+`novelty_ledger`, `attempt_receipts`, and `additional_preflights`.
+The ledger binds the earlier roster to its launch and reviewed catalog
+pins. Additional preflights reserve already enrolled development jobs.
+Attempt receipts account for failed preparation separately from a
+qualified catalog binding.
+
+The registered SQL factory route joins signed tests to the new census
+before materialization. It prioritizes unseen factories and then
+factories with discriminating signed cases, retaining the configured seed
+as the tie-breaker. A previously seen factory can contain several typed
+contracts and remains available when the budget reaches it.
+`cohort_selection` in the parts report records the rank, selected slots
+and deferred factories.
+
+Ordinary preflight checks the exact signed declaration and ordered
+contract. It holds possible aliases and changes of evidence scope on the
+same typed factory. Validated reviewed catalog anchors take precedence
+when a catalog publishes its standard-program projection. The preflight
+includes the source history pins and disposition of matching contracts.
+
+```bash
+"$build/v5-prepare-relational" "$request" "$request_sha" "$discovery" "$discovery_sha" "$out"
+"$build/v5-miner" mine-corpus "$out/qualification-plan.json" "$(sha256sum "$out/qualification-plan.json" | cut -d' ' -f1)" --preflight
+```

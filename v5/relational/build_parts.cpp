@@ -1,5 +1,7 @@
 #include "common.hpp"
 #include "../program/evidence.hpp"
+#include "cohort_history.hpp"
+#include <tuple>
 #include <QCryptographicHash>
 #include <QFile>
 #include <archive.h>
@@ -117,6 +119,9 @@ int main(int argc, char **argv) {
     const auto deps = command_args(object(
         {{"command",
           run({"pkg-config", "--cflags", "--libs", "Qt6Core", "jsoncpp"})}}));
+    cohort::History history;
+    for (const auto &pin : plan["cohort_history"])
+      history.add(pin, plan);
     J projects = array();
     for (const auto &project : census["projects"]) {
       const auto src =
@@ -158,7 +163,24 @@ int main(int argc, char **argv) {
       compile(thunk_src, aggset,
               {"-DUNLLM_SQL_AGGREGATE", "-DUNLLM_SQL_OVERLOAD_SET"});
       J holds = array(), parts = array();
-      std::map<std::string, J> ranked;
+      std::set<std::string> signed_cases;
+      for (const auto &pin : plan["selection_references"]) {
+        const auto reference = cohort::read(pin);
+        if (reference["source"]["package"] != pkg) continue;
+        const auto policy = cohort::read(reference["independent"]["plan"]);
+        check(reference["schema"] == "unllm.native-file-program-source/1" &&
+                reference["source"]["archive"] == project["source"]["archive"]["artifact"] &&
+                reference["independent"]["candidate_executions"] == 0 &&
+                policy["census"] == plan["census"], "Selection reference crossed the signed census");
+        for (const auto &row : reference["declarations"])
+          if (row["disposition"] == "prepared_upstream_scalar_source_fragment")
+            signed_cases.insert(dump(row["identity"]["metadata"], false));
+      }
+      const auto &release_info = project["source"];
+      const auto source_id = object({{"package",pkg},{"version",release_info["release"]["version"]},
+          {"signer",release_info["signer"]},{"archive",release_info["archive"]["artifact"]}});
+      std::map<std::tuple<bool, bool, std::string>, J> ranked;
+      J selection = array();
       for (const auto &row : project["declarations"]) {
         if (!scoped(row)) {
           holds.append(
@@ -183,11 +205,27 @@ int main(int argc, char **argv) {
                             cls, method}),
                      false));
         entry["id"] = id;
-        ranked.emplace(sha(plan["ranking_seed"].asString() + id), entry);
+        const auto &impl = row["implementation"];
+        const auto declaration = object({{"member",impl["file"]},{"member_sha256",impl["sha256"]},
+                                         {"line",impl["line"]},{"symbol",strong_name}});
+        const auto prior = history.factories.find(cohort::factory_key(source_id, declaration));
+        const bool seen = prior != history.factories.end();
+        const bool upstream = signed_cases.contains(dump(row["source"], false));
+        const auto rank = sha(plan["ranking_seed"].asString() + id);
+        if (history.enabled())
+          entry["selection"] = object({{"id",id},{"fallback_rank",rank},{"declaration",declaration},
+             {"signed_cases_available",upstream},{"prior_factory_profiles",seen ? prior->second : array()}});
+        ranked.emplace(std::tuple{seen, history.enabled() && !upstream, rank}, entry);
       }
-      for (const auto &[rank, row] : ranked) {
-        if (parts.size() >= plan["budget"].asUInt())
-          break;
+      for (const auto &[order, row] : ranked) {
+        const bool selected = parts.size() < plan["budget"].asUInt();
+        if (history.enabled()) {
+          auto receipt = row["selection"];
+          receipt["disposition"] = selected ? "materialized" :
+              std::get<0>(order) ? "deferred_seen_factory_pending_exact_signature" : "materialization_budget";
+          selection.append(receipt);
+        }
+        if (!selected) continue;
         const auto d = work / row["id"].asString().substr(0, 26);
         fs::create_directory(d);
         const auto sym = row["elf_symbol"].asString();
@@ -219,7 +257,7 @@ int main(int argc, char **argv) {
              "-L" + d.string(), "-l:part.so", "-o", exe});
         parts.append(object(
             {{"id", row["id"]},
-             {"rank", rank},
+             {"rank", std::get<2>(order)},
              {"kind", row["status"]},
              {"name", row["name"]},
              {"elf_symbol", sym},
@@ -238,6 +276,9 @@ int main(int argc, char **argv) {
                               {"eligible", Json::UInt64(ranked.size())},
                               {"parts", parts},
                               {"runtime", libpin}});
+      if (history.enabled())
+        release["cohort_selection"] = object({{"history",history.summary()},
+            {"budget",plan["budget"]},{"rows",selection}});
       if (plan.isMember("original_reference_sources")) {
         const auto original = assets / "relational/original";
         for (const auto &name : {"worker.cpp", "types.cpp", "types.hpp"})
