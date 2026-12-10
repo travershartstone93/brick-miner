@@ -72,9 +72,6 @@ PROGRAM_EVIDENCE = v5/program/main.cpp v5/program/archive.cpp v5/program/import.
 $(BUILD_DIR)/v5-numeric-program-parts: v5/numeric/registry.cpp v5/numeric/literal.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
-$(BUILD_DIR)/v5-source-doctest-census: v5/numeric/doctest_registry.cpp v5/numeric/py_literals.hpp $(BUILD_DIR)/host/common.o
-	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $(shell pkg-config --cflags python3-embed) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive $(shell pkg-config --libs python3-embed) -o "$@"
-
 NUMERIC_SOURCE = v5/numeric/authenticated_source.cpp v5/numeric/source_index.cpp v5/numeric/source_cases.cpp v5/numeric/source_math.cpp v5/numeric/source_main.cpp
 $(BUILD_DIR)/v5-numeric-source-evidence: $(NUMERIC_SOURCE) v5/numeric/source_evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --cflags --libs tree-sitter libarchive) -ldl -o "$@"
@@ -117,6 +114,18 @@ V5_OBJECTS += bulk_stdlib
 V5_OBJECTS += bulk_gsl
 V5_OBJECTS += corpus_mining boxed_qualification json_program
 V5_OBJECTS += standard_program_reference native_file_program
+V5_OBJECTS += bulk_discovery
+
+GIR_ANNOTATIONS = v5/reference/gir_annotations.cpp v5/reference/gir_annotations_main.cpp v5/reference/gir_annotations_model.cpp v5/reference/gir_annotations_witness.cpp
+$(BUILD_DIR)/v5-gir-annotations: $(GIR_ANNOTATIONS) v5/reference/gir_annotations.hpp src/experiments/gir_document.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host -Isrc/experiments $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -larchive -o "$@"
+
+$(BUILD_DIR)/v5-gir-annotations-check: tests/v5/gir_annotations.cpp v5/reference/gir_annotations_model.cpp v5/reference/gir_annotations_witness.cpp v5/reference/gir_annotations.hpp src/experiments/gir_document.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host -Isrc/experiments -Iv5/reference $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -o "$@"
+
+.PHONY: check-gir-annotations
+check-gir-annotations: $(BUILD_DIR)/v5-gir-annotations-check
+	"$<"
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -215,7 +224,7 @@ $(BUILD_DIR)/unordered-finance-replay: replay-gaps/unordered-finance.cpp $(ROW_R
 $(BUILD_DIR)/uri-fragment-replay: replay-gaps/uri-fragments.cpp $(ROW_REPLAY_INPUTS)
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -o "$@"
 
-$(BUILD_DIR)/library-pilot: src/experiments/discovery.cpp src/experiments/pilot.cpp src/experiments/pilots.hpp src/experiments/original_adapter.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o
+$(BUILD_DIR)/library-pilot: src/experiments/discovery.cpp src/experiments/gir_document.hpp src/experiments/pilot.cpp src/experiments/pilots.hpp src/experiments/original_adapter.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -lpugixml -o "$@"
 
 $(BUILD_DIR)/shared-review: shared/requests.cpp shared/consumer.cpp shared/review.cpp shared/qualification.hpp $(BUILD_DIR)/host/common.o $(BUILD_DIR)/host/bundle.o

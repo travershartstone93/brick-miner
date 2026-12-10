@@ -189,14 +189,14 @@ int main(int argc, char **argv) {
                         it->second.find("import gmpy2 as gmpy") !=
                             std::string::npos,
                     "Unknown accelerator fallback");
+              constexpr auto fallback_backend = "mpmath.libmp.backend.BACKEND=python";
               conditional.append(
                   object({{"package", dep},
                           {"owner", pkg},
                           {"source_member", member},
                           {"sha256", sha(it->second)},
                           {"required_environment", "MPMATH_NOGMPY=1"},
-                          {"required_backend",
-                           "mpmath.libmp.backend.BACKEND=python"}}));
+                          {"required_backend", fallback_backend}}));
               continue;
             }
             check(dep.starts_with("python-") && rows.contains(dep),
