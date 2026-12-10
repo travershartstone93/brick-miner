@@ -107,6 +107,7 @@ V5_OBJECTS += bulk_stdlib
 V5_OBJECTS += bulk_gsl
 V5_OBJECTS += corpus_mining boxed_qualification json_program standard_program_reference
 V5_OBJECTS += native_file_program relational_enrollment relational_reference
+V5_OBJECTS += relational_math
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -258,6 +259,13 @@ $(BUILD_DIR)/v5-recovery: tests/v5/recovery.cpp $(addprefix $(BUILD_DIR)/v5/,$(a
 .PHONY: check-v5-queue
 check-v5-queue: $(BUILD_DIR)/v5-miner $(BUILD_DIR)/v5-recovery $(BUILD_DIR)/brick-scan
 	"$(BUILD_DIR)/v5-recovery"
+
+$(BUILD_DIR)/v5-relational-math-check: tests/v5/relational_math.cpp $(BUILD_DIR)/v5/relational_math.o $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
+.PHONY: check-v5-relational-math
+check-v5-relational-math: $(BUILD_DIR)/v5-relational-math-check
+	"$<" "$(RELATIONAL_MPFR)"
 
 V5_INVENTORY_OBJECTS = inventory_main picker_inventory replay_usage binding_migration pending_discovery file_value_admission file_value_replay numeric_demand writer uri_reader recursive_files json_writer nested_lists schedule file_records parent_paths filter_extension relational_rows column first_items text_column nested_writer xml_reader structured_read_alias reverse_groups
 V5_INVENTORY_OBJECTS += run_relation_review

@@ -4,6 +4,7 @@
 #include "standard_program_reference.hpp"
 #include "native_file_program.hpp"
 #include "relational_enrollment.hpp"
+#include "relational_math.hpp"
 #include "relational_reference.hpp"
 #include "sqlite_projection.hpp"
 #include "../relational/cohort_history.hpp"
@@ -190,6 +191,45 @@ J comparisons(const J &plan,std::set<std::string> &covered) {
     result.append(object({{"catalog",catalog},{"bindings",rows.size()}}));
   }
   return result;
+}
+
+J reviewed_math_contracts(const J &compared) {
+  auto groups=object();
+  for (const auto &comparison : compared) {
+    const auto &catalog=comparison["catalog"];
+    const Path root=catalog["path"].asString();
+    const auto manifest=load(pinned_projection_input(ref(root/"manifest.json",catalog["sha256"].asString()),manifest_limit));
+    const auto &files=manifest["files"];
+    const auto &inventory_pin=files["qualified-bindings.json"];
+    if (inventory_pin.isNull()) continue;
+    const auto inventory=load(pinned_projection_input(ref(root/"qualified-bindings.json",inventory_pin.asString()),
+                                                      manifest_limit));
+    const auto &records=inventory["records"];
+    check(records.isArray() && records.size()<=limit,"Expected bounded qualified contract records");
+    for (const auto &record : records) {
+      const auto &binding=record["binding"];
+      if (binding["qualification"]!="ordinary-emission-tested") continue;
+      const auto path=record["contract"].asString();
+      check(member_name(path) && digest_value(files[path]),"Qualified contract crossed its catalog manifest");
+      const auto proof=ref(root/path,files[path].asString());
+      const auto contract=load(pinned_projection_input(proof));
+      const auto &interface=contract["interface"], &claims=contract["claims"];
+      if (interface["semantic_input"]!="JSON array of bounded math call arguments" ||
+          interface["semantic_output"]!="ordered JSON array of native math results" ||
+          claims["preconditions"]["status"]!="declared" || claims["postconditions"]["status"]!="observed" ||
+          claims["refinements"]["status"]!="observed") continue;
+      const auto domain=claims["preconditions"]["detail"].asString();
+      if (domain.find("finite normal binary64 values or zero")==domain.npos ||
+          domain.find("RNE; numeric result only")==domain.npos) continue;
+      const auto &meaning=claims["postconditions"]["detail"];
+      if (!meaning.isString() || contract["description"]!=meaning) continue;
+      const auto group=RelationalMath::semantic_group(meaning.asString());
+      if (group.empty()) continue;
+      groups[group].append(object({{"catalog",catalog},{"contract",proof},{"meaning",meaning},
+          {"binding",binding["key"]},{"logical_id",binding["logical_id"]}}));
+    }
+  }
+  return groups;
 }
 
 void reserve_known(const J &input,std::set<std::string> &covered,cohort::History &history,const J &plan) {
@@ -384,6 +424,34 @@ J attest_host_libraries(J &host,const Path &keyring) {
     }
   }
   return source;
+}
+
+J certify_relational_math(const J &input,J &runtime) {
+  const auto policy=load(pinned_projection_input(input,1024*1024));
+  check(policy["schema"]=="unllm.relational-mpfr-reference/1","Unsupported independent math policy");
+  const auto keyring=pinned_projection_input(policy["keyring"],8*1024*1024);
+  auto host=object();
+  for (const auto *soname : {"libmpfr.so.6","libgmp.so.10"}) {
+    const auto file=fs::canonical(Path("/usr/lib")/soname);
+    const auto artifact=pin(file);
+    check(artifact==policy["libraries"][soname],"Pinned independent math library differs");
+    host[soname]=object({{"path",file.string()},{"elf",artifact}});
+    runtime[std::string("relational-reference-")+soname]=artifact;
+  }
+  const auto packages=attest_host_libraries(host,keyring);
+  for (const auto &entry : host)
+    check(entry["package_provenance"]=="signed archive bytes match","Independent math runtime is not source authenticated");
+  for (const auto *package : {"mpfr","gmp"})
+    for (const auto *field : {"archive","signature","signer","version"})
+      check(packages[package][field]==policy["packages"][package][field],"Independent math package crosses its pin");
+  const auto archive=Path(packages["mpfr"]["archive"]["path"].asString());
+  const auto header=pin("/usr/include/mpfr.h");
+  check(header==policy["header"] &&
+        sha(corpus_archive_members(archive,{"usr/include/mpfr.h"}).at("usr/include/mpfr.h"))==header["sha256"].asString(),
+        "Independent math development header differs from its signed package");
+  return object({{"policy",input},{"runtime",host},{"packages",packages},
+      {"domain","binary64, normal arguments or zero with magnitude at most 16, real function domain, normal bounded results or zero"},
+      {"rounding","MPFR nearest-even, acceptance within two binary64 ULPs; original exact wire observations retained"}});
 }
 
 J formula_declaration(std::string_view section) {
@@ -1029,7 +1097,8 @@ J duckdb_signed_trial(const J &source,const J &part,const J &fragment,const J &p
       object({{"reference",pin},{"identity",fragment["identity"]}})),observations);
 }
 
-J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &pin,bool standard_reference) {
+J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &pin,bool standard_reference,
+                         RelationalMath *math) {
   const auto &id=profile["identity"], &links=profile["native_materialization_links"], &claim=profile["claim"];
   check(id["native_part_id"]==part["id"] && id["symbol"]==part["elf_symbol"] &&
         id["implementation"]==part["implementation"] && id["member"]==part["declaration"]["member"] &&
@@ -1051,6 +1120,7 @@ J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &
   const auto kind=part["metadata"]["type"].asString().starts_with("aggregate_") ? "aggregate" : "scalar";
   std::set<std::string> bound_types;
   J semantic_group;
+  unsigned mpfr_rows=0;
   for (const auto &test : profile["cases"]) {
     if (test["kind"]!="positive") continue;
     const auto input=load(pinned_projection_input(test["input"]));
@@ -1076,21 +1146,27 @@ J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &
               checked_portable ? "separate_portable_sql" : "same_program_original_engine"},
             {"independent_assertion",checked_model || checked_portable},{"reference",test["join"]},{"row",row["id"]}})));
       if (supplement && typed["result_type"]==result) {
-        const auto proof=duckdb_reference_value(types,result,kind,meaning,row["arguments"]);
+        const auto numeric=math && std::string_view(kind)=="scalar" ?
+            math->compare(types,result,meaning,row["arguments"],typed["value"]) : J{};
+        const auto proof=numeric.isNull() ? duckdb_reference_value(types,result,kind,meaning,row["arguments"]) : numeric;
         if (proof.isNull()) continue;
         if (proof.isMember("semantic_group")) {
           check(semantic_group.isNull() || semantic_group==proof["semantic_group"],
                 "DuckDB reference changed its documented semantic group");
           semantic_group=proof["semantic_group"];
         }
-        if (!same_reference_value(proof["value"],typed["value"])) {
+        if (!(numeric.isNull() ? same_reference_value(proof["value"],typed["value"]) : numeric["agrees"].asBool())) {
           disagreements.append(object({{"row",row["id"]},{"arguments",row["arguments"]},{"expected",proof},
                                        {"original_value",typed["value"]},{"reference",test["join"]}}));
           continue;
         }
-        independently_checked.append(relational_observation(row["arguments"],typed["value"],object({
-            {"kind","independent_signed_meaning_rule"},{"independent_assertion",true},{"policy",relational_reference_policy},
-            {"rule",proof["rule"]},{"reference",test["join"]},{"row",row["id"]}})));
+        auto provenance=object({
+            {"kind",numeric.isNull() ? "independent_signed_meaning_rule" : "independent_mpfr_elementary"},
+            {"independent_assertion",true},{"policy",relational_reference_policy},
+            {"rule",proof["rule"]},{"reference",test["join"]},{"row",row["id"]}});
+        if (!numeric.isNull()) provenance["independent_expected"]=numeric["value"];
+        independently_checked.append(relational_observation(row["arguments"],typed["value"],provenance));
+        mpfr_rows+=!numeric.isNull();
       }
     }
     check(relational_file_cases(input,expected,observations),"DuckDB original-engine values cross the file evidence");
@@ -1109,12 +1185,14 @@ J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &
         {"checked_rows",independently_checked.size()},{"unproved_rows",measured.size()-independently_checked.size()},
         {"scope","only pinned rows in the model's common domain"}});
     if (!semantic_group.isNull()) origin["independent_rule_review"]["semantic_group"]=semantic_group;
+    if (mpfr_rows) origin["independent_rule_review"]["mpfr_rows"]=mpfr_rows;
     measured=std::move(independently_checked);
   }
   return relational_trial(source,part,duckdb_contract(part,claim,types,result,origin),measured);
 }
 
-J relational_source_census(const J &registration,const Path &keyring,bool enroll,bool standard_reference) {
+J relational_source_census(const J &registration,const Path &keyring,bool enroll,bool standard_reference,
+                           RelationalMath *math) {
   const auto &input=registration["manifest"], &materialization=registration["materialization"],
       &reference=registration["source_reference"];
   const auto package=registration["package"].asString();
@@ -1227,7 +1305,7 @@ J relational_source_census(const J &registration,const Path &keyring,bool enroll
       const auto slot=dump(site,false);
       if (const auto it=original.find(slot);it!=original.end())
         for (const auto &profile : it->second)
-          trials.append(duckdb_original_trial(source,part->second,profile,registration["original_reference"],standard_reference));
+          trials.append(duckdb_original_trial(source,part->second,profile,registration["original_reference"],standard_reference,math));
       if (const auto it=references.find(slot);it!=references.end())
         for (const auto &fragment : it->second)
           trials.append(duckdb_signed_trial(source,part->second,fragment,reference));
@@ -1418,7 +1496,7 @@ RelationalIndex postgres_original(const J &registration,const J &source,const J 
 }
 
 J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,const J &pin,const J &witnesses,
-                 const J &signed_rule) {
+                 const J &signed_rule,RelationalMath *math) {
   auto observations=array(), disagreements=array();
   const auto &positive=ledger["files"]["positive_files"], &independent=ledger["independent_model"];
   const auto disposition=ledger["disposition"].asString();
@@ -1428,6 +1506,8 @@ J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,co
                                  disposition=="independent_overlap_review";
   auto origin=object({{"reference",pin},{"oid",entry["oid"]}});
   unsigned outside_scope=0;
+  unsigned mpfr_rows=0;
+  J math_group;
   std::map<std::string,J> signed_values;
   std::set<std::string> signed_results;
   if (supplement) for (const auto &w : witnesses) {
@@ -1477,20 +1557,30 @@ J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,co
           if (literal!=signed_values.end() && !same_reference_value(literal->second["expected"],value))
             disagreements.append(object({{"kind","signed_literal_and_original_disagree"},{"witness",literal->second},
                 {"original_value",value},{"reference",batch["expected"]}}));
-          const auto proof=postgres_reference_value(ledger["argument_types"],ledger["result"],
-              signed_rule["meaning"].asString(),row["arguments"]);
+          const auto meaning=signed_rule["meaning"].asString();
+          const auto numeric=math ? math->compare(ledger["argument_types"],ledger["result"],meaning,row["arguments"],value) : J{};
+          const auto proof=numeric.isNull() ?
+              postgres_reference_value(ledger["argument_types"],ledger["result"],meaning,row["arguments"]) : numeric;
           if (proof.isNull()) {
             ++outside_scope;
             continue;
           }
-          if (!same_reference_value(proof["value"],value)) {
+          if (!(numeric.isNull() ? same_reference_value(proof["value"],value) : numeric["agrees"].asBool())) {
             disagreements.append(object({{"row",row["id"]},{"arguments",row["arguments"]},
                 {"expected",proof},{"original_value",value},{"reference",batch["expected"]}}));
             continue;
           }
-          observations.append(relational_observation(row["arguments"],value,object({
-              {"kind","independent_signed_meaning_rule"},{"independent_assertion",true},{"policy",relational_reference_policy},
-              {"rule",proof["rule"]},{"reference",batch["expected"]},{"row",row["id"]}})));
+          auto provenance=object({
+              {"kind",numeric.isNull() ? "independent_signed_meaning_rule" : "independent_mpfr_elementary"},
+              {"independent_assertion",true},{"policy",relational_reference_policy},
+              {"rule",proof["rule"]},{"reference",batch["expected"]},{"row",row["id"]}});
+          if (!numeric.isNull()) provenance["independent_expected"]=numeric["value"];
+          observations.append(relational_observation(row["arguments"],value,provenance));
+          if (!numeric.isNull()) {
+            check(math_group.isNull() || math_group==numeric["semantic_group"],"PostgreSQL math meaning changed");
+            math_group=numeric["semantic_group"];
+            ++mpfr_rows;
+          }
           continue;
         }
         observations.append(relational_observation(row["arguments"],value,
@@ -1532,6 +1622,10 @@ J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,co
             {"kind","signed_upstream_literal"},{"independent_assertion",true},{"origin",literal["origin"]}})));
       origin["independent_rule_review"]=object({{"policy",relational_reference_policy},{"source",signed_rule},
           {"signed_literal_rows",observations.size()},{"scope","exact authenticated signed literals only"}});
+    }
+    if (mpfr_rows>=3 && observations.size()>=3) {
+      origin["independent_rule_review"]["semantic_group"]=math_group;
+      origin["independent_rule_review"]["mpfr_rows"]=mpfr_rows;
     }
   } else for (const auto &w : witnesses)
       observations.append(relational_observation(w["arguments"],w["expected"],
@@ -1589,7 +1683,7 @@ J postgres_signed_rule(const J &ledger,const J &entry,const J &proc_pin,
 }
 
 J postgres_source_census(const J &registration,const Path &keyring,bool enroll,const J &parent,
-                         bool standard_reference) {
+                         bool standard_reference,RelationalMath *math) {
   const auto evidence=load(pinned_projection_input(registration["manifest"],manifest_limit));
   const auto &source=evidence["source"], &declarations=evidence["declarations"];
   check(evidence["schema"]=="unllm.pg-native-parts/1" && evidence["package"]=="postgresql" &&
@@ -1699,7 +1793,7 @@ J postgres_source_census(const J &registration,const Path &keyring,bool enroll,c
               "PostgreSQL original observation crossed the signed type OIDs: "+oid);
         const auto rule=standard_reference ? postgres_signed_rule(ref->second,entry,proc_pin,operators,operator_pin) : J{};
         trials.append(postgres_trial(source,service->second,row,ref->second,registration["original_reference"],
-                                     record["source_witnesses"],rule));
+                                     record["source_witnesses"],rule,math));
       } else
         trials.append(object({{"status","postgres_original_reference_pending"}}));
       record["relational_trials"]=trials;
@@ -1813,6 +1907,14 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   const bool standard_reference=plan.isMember("relational_reference_policy");
   check(!standard_reference || (sql && plan["relational_reference_policy"]==relational_reference_policy),
         "Unsupported relational reference policy");
+  std::optional<RelationalMath> math;
+  J math_evidence;
+  if (plan.isMember("relational_independent_math")) {
+    check(standard_reference,"Independent math requires signed relational enrollment");
+    math_evidence=certify_relational_math(plan["relational_independent_math"],runtime);
+    math.emplace(runtime["relational-reference-libmpfr.so.6"]["path"].asString());
+    if (history.enabled()) math_evidence["reviewed_catalog_groups"]=reviewed_math_contracts(compared);
+  }
   std::set<std::string> relational_families, relational_traces, documented_families;
   auto relational_counts=object();
   std::map<std::string,J> held_standard;
@@ -1835,7 +1937,8 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     const auto member=normalized(candidate["declaration"]["symbol"].asString());
     const auto group=normalized(candidate["semantics"]["operation"].asString());
     const auto semantic_group=normalized(candidate["source_claim"]["origin"]["independent_rule_review"]["semantic_group"].asString());
-    const auto documented_family=standard_reference ? relational_documented_family(candidate) : std::string{};
+    const auto documented_family=semantic_group.starts_with("bounded_real_") ? semantic_group :
+        standard_reference ? relational_documented_family(candidate) : std::string{};
     const auto family=candidate["semantics"]["relational_family"].asString();
     const auto observed=candidate["semantics"]["relational_behavior"].asString();
     const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
@@ -1850,6 +1953,12 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
         const auto result=prior->second["attempted"].asBool() ? "previously_attempted_contract" : "prior_enrolled_contract";
         history_decisions.append(object({{"job",job},{"disposition",result},{"prior",prior->second}}));
         return result;
+      }
+      const auto &math_groups=static_cast<const J &>(math_evidence)["reviewed_catalog_groups"];
+      if (!semantic_group.empty() && math_groups.isMember(semantic_group)) {
+        history_decisions.append(object({{"job",job},{"disposition","reviewed_catalog_math_family"},
+            {"semantic_group",semantic_group},{"prior",math_groups[semantic_group]}}));
+        return "reviewed_catalog_math_family";
       }
       const auto &signature=candidate["source_claim"]["signature"];
       const auto wire=cohort::wire_key(signature);
@@ -1941,14 +2050,15 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     if (source["kind"]=="native_postgres_parts") {
       check(package=="postgresql" && source_ids.insert(package).second,
             "Unsupported or repeated PostgreSQL source");
-      enroll_program_files(postgres_source_census(source,keyring,sql,plan["qualification_baseline"],standard_reference),"postgresql",
+      enroll_program_files(postgres_source_census(source,keyring,sql,plan["qualification_baseline"],standard_reference,
+                         math ? &*math : nullptr),"postgresql",
                            "existing_or_equivalent_relational_behavior");
       continue;
     }
     if (source["kind"]=="native_relational_census") {
       check(package=="duckdb" && source_ids.insert(package).second,
             "Unsupported or repeated relational source");
-      enroll_program_files(relational_source_census(source,keyring,sql,standard_reference),
+      enroll_program_files(relational_source_census(source,keyring,sql,standard_reference,math ? &*math : nullptr),
                            "duckdb","existing_or_equivalent_relational_behavior");
       continue;
     }
@@ -2186,6 +2296,7 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   if (history.enabled())
     source_scope["cohort_history"]=object({{"inputs",history.summary()},{"decisions",history_decisions}});
   if (standard_reference) source_scope["relational_reference_policy"]=relational_reference_policy;
+  if (math) source_scope["relational_independent_math"]=math_evidence;
   if (plan.isMember("standard_novelty_review"))
     source_scope["standard_novelty_review"]=plan["standard_novelty_review"];
   return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},

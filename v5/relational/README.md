@@ -71,3 +71,40 @@ includes the source history pins and disposition of matching contracts.
 "$build/v5-prepare-relational" "$request" "$request_sha" "$discovery" "$discovery_sha" "$out"
 "$build/v5-miner" mine-corpus "$out/qualification-plan.json" "$(sha256sum "$out/qualification-plan.json" | cut -d' ' -f1)" --preflight
 ```
+
+## Independent binary64 evidence
+
+The optional qualification-policy pin `relational_independent_math`
+flows through `v5-prepare-relational` into ordinary `mine-corpus --preflight`.
+It requires `relational_reference_policy` and a pinned
+`unllm.relational-mpfr-reference/1` document. The document supplies:
+
+- `keyring` with the trusted package signing keyring pin.
+- `packages.mpfr` and `packages.gmp` with the exact cached archive,
+  detached signature, signer fingerprint, and package version.
+- `header` with the MPFR development header pin.
+- `libraries` with the installed `libmpfr.so.6` and `libgmp.so.10` pins.
+  Their bytes must also match the signed packages.
+
+The reader selects a mathematical law from the authenticated factory
+description (DuckDB) or catalog entry (PostgreSQL) and compares the
+existing typed original-engine observations with MPFR. The supported
+domain is the intersection of the documented real-valued law and the
+ordinary numeric wire. Inputs must be binary64 normal numbers or zero,
+with magnitude at most 16. Outputs must be normal numbers or zero within
+the wire bound. The reference uses 53-bit nearest-even rounding. A
+difference beyond two ULPs records a counterexample. Enrolled cases keep
+the original engine's checked wire value and the independent value in
+their provenance. Existing wire discrimination and history gates apply.
+
+With cohort history enabled, the reader checks the pinned reviewed
+catalog contracts for the same law in a published binary64 numeric
+scope. Those matches are held with their binding and contract pins.
+Radian and degree laws have distinct groups. Each supported group
+enrolls at most once across a combined source preflight.
+
+Run the synthetic numeric controls with the verified MPFR library path.
+
+```bash
+make BUILD_DIR="$build" RELATIONAL_MPFR="$mpfr_library" check-v5-relational-math
+```
