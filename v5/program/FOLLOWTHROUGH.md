@@ -87,3 +87,31 @@ until a reviewed runtime capsule is available. Keep the worker's preflight
 report separate from the followthrough receipt. The resolver records zero
 targets executed and zero qualifications. Miner owns qualification, novelty
 review and staging.
+
+## Run a native program campaign
+
+Build the miner and the installed source adapters together with `make
+v5-program-miner`. Run the ordinary entry with the digest of a batch request.
+
+```bash
+v5-miner mine-programs REQUEST.json REQUEST_SHA256 --preflight --offline
+```
+
+A request with schema `unllm.program-mining-request/1` takes a signed-source
+discovery policy, a qualification policy, a per-source preparation limit, a
+sampling seed, and enabled adapter profiles. Both policies are pinned by
+absolute path and SHA-256. The qualification policy supplies the parent and
+comparison catalogs, reserved evidence and resource limits. Its `sources`
+field must be absent. Set `production_activation` to false. The supported
+profiles are `registered_sql_factories` (a pinned source-test partition and
+optional reserved-member commitment) and `signed_sql_bitcode` (an empty
+object). A canonical `cache_root` allows the request to reuse signed releases
+already acquired under the source policy. Offline mode uses verified local
+objects. The miner records the resolver, tools, source assets and selected
+projects in the campaign directory. A restart checks those records.
+
+Inspect the emitted preflight for the number eligible, the comparison
+baseline and the first unmet obligation. The qualification plan carries its
+own exact digest for one bounded batch decision. Discovery, compilation of
+internal parts and generation of reference cases do not increment the
+qualified-brick count.

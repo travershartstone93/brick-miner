@@ -60,6 +60,20 @@
     "be750369bdd8baadf8c074cefbedb111610a1d40684d21ef8bbd295af1222932": {
       "kind": "scored-corpus-batch",
       "decision_sha256": "e748aaaa885112413c29f2d1a561094cfb3fdbad3367ba454a6b9258afc1b292"
+    },
+    "f6f6f00015a6e1ad3530046f3778ad9c6386a10f64d1614cd8dec933cb9734c0": {
+      "kind": "program-source-discovery",
+      "resolver_sha256": "9868afd1f2685faf028cd7f91fa815911faabee92b701a7a965df77dbac98632"
+    },
+    "660ccb182d36c853d471f7cf8cbbb048986c2c0e273a0d408ca896f4fe9f30dc": {
+      "kind": "program-source-discovery",
+      "resolver_sha256": "a825d310b7d55b608d2e09aaa354c3df96b8af466e574bb44b1ac63f8d20dbfa",
+      "decision_sha256": "88f528f56feb79911dcb2e5f9e9cf1ea71c20b9f736463094b3d7d194dbb194c"
+    },
+    "bbc868fca1fbdd35d7b0b4451243e28b6d4aaaceec8dccd3e53b0bbeee8ac023": {
+      "kind": "program-source-discovery",
+      "resolver_sha256": "462d34548ccb42f7001946b9a0576711aac3946fd1e850b17932942bc7c81e87",
+      "decision_sha256": "fa2bda2eed852e0ff05610f3c2c692bf2f5e700abbb5d345afcebb9e34cbba60"
     }
   },
   "ordinary_digest_decisions": [

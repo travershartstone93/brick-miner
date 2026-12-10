@@ -17,12 +17,49 @@ HOST_LIBS := $(shell pkg-config --libs Qt6Core jsoncpp)
 $(BUILD_DIR)/v5-jq-program-parts: v5/reference/jq_program_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra $(HOST_FLAGS) -Isrc/host $^ -o "$@" $(HOST_LIBS) $(shell pkg-config --cflags --libs libarchive yaml-cpp)
 
-$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp
+PROGRAM_CAMPAIGN_TOOLS = v5-miner v5-relational-original v5-program-source-followthrough v5-jq-program-parts v5-relational-program-census v5-build-relational-parts v5-relational-source-evidence v5-pg-program-census v5-build-pg-native-parts v5-pg-source-witnesses
+.PHONY: v5-program-miner
+v5-program-miner: $(addprefix $(BUILD_DIR)/,$(PROGRAM_CAMPAIGN_TOOLS))
+
+$(BUILD_DIR)/v5/program_campaign.o: v5/standard/program_campaign.cpp v5/standard/program_campaign.hpp v5/relational/cohort_history.hpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host -c "$<" -o "$@"
 
+$(BUILD_DIR)/v5-prepare-relational: v5/standard/prepare_relational.cpp $(BUILD_DIR)/v5/program_campaign.o $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Isrc/host $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
+$(BUILD_DIR)/v5-relational-program-census: v5/relational/catalog.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-build-relational-parts: v5/relational/build_parts.cpp v5/relational/cohort_history.hpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-program-census: v5/relational/pg_parts.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-build-pg-native-parts: v5/relational/pg_build.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-document-check: v5/relational/pg_document_check.cpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
+$(BUILD_DIR)/v5-pg-source-witnesses: v5/relational/pg_witness.cpp v5/relational/pg_literals.hpp v5/program/archive.cpp v5/program/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
+
 $(BUILD_DIR)/v5-standard-native-parts: v5/standard/build_parts.cpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(HOST_FLAGS) -Isrc/host "$<" "$(BUILD_DIR)/host/common.o" $(HOST_LIBS) -larchive -o "$@"
+RELATIONAL_SOURCE = v5/relational/source.cpp v5/relational/literals.cpp v5/relational/factories.cpp v5/relational/sqllogic.cpp v5/relational/produce.cpp
+ORIGINAL_TYPES = v5/relational/original/types.cpp
+ORIGINAL_PRODUCER = v5/relational/original/main.cpp v5/relational/original/portable.cpp v5/relational/original/inputs.cpp v5/relational/original/grid.cpp $(ORIGINAL_TYPES) v5/relational/source.cpp
+$(BUILD_DIR)/v5-relational-original: $(ORIGINAL_PRODUCER) v5/relational/original/types.hpp v5/relational/original/portable.hpp v5/relational/original/inputs.hpp v5/relational/original/profile.hpp v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --cflags --libs sqlite3) -ldl -larchive -o "$@"
+
+$(BUILD_DIR)/v5-duckdb-original-worker: v5/relational/original/worker.cpp $(ORIGINAL_TYPES) v5/relational/original/types.hpp
+	mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host -isystem "$(DUCKDB_ORIGINAL_SDK)/usr/include" $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(shell pkg-config --libs jsoncpp) -L"$(DUCKDB_ORIGINAL_SDK)/usr/lib" -lduckdb -o "$@"
+
+$(BUILD_DIR)/v5-relational-source-evidence: $(RELATIONAL_SOURCE) v5/relational/evidence.hpp $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
 $(BUILD_DIR)/host/%.o: src/host/%.cpp src/host/common.hpp
 	mkdir -p "$(dir $@)"
@@ -70,6 +107,7 @@ V5_OBJECTS += bulk_stdlib
 V5_OBJECTS += bulk_gsl
 V5_OBJECTS += corpus_mining boxed_qualification json_program standard_program_reference
 V5_OBJECTS += native_file_program relational_enrollment relational_reference
+V5_OBJECTS += relational_math
 $(BUILD_DIR)/v5/%.o: v5/native/%.cpp v5/native/pilot.hpp
 	mkdir -p "$(dir $@)"
 	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host $(HOST_FLAGS) -MMD -MP -c "$(abspath $<)" -o "$@"
@@ -221,6 +259,13 @@ $(BUILD_DIR)/v5-recovery: tests/v5/recovery.cpp $(addprefix $(BUILD_DIR)/v5/,$(a
 .PHONY: check-v5-queue
 check-v5-queue: $(BUILD_DIR)/v5-miner $(BUILD_DIR)/v5-recovery $(BUILD_DIR)/brick-scan
 	"$(BUILD_DIR)/v5-recovery"
+
+$(BUILD_DIR)/v5-relational-math-check: tests/v5/relational_math.cpp $(BUILD_DIR)/v5/relational_math.o $(BUILD_DIR)/host/common.o
+	$(CXX) $(CXXFLAGS) -fPIC -std=c++20 -Isrc/host -Iv5/native $(HOST_FLAGS) $^ $(HOST_LIBS) -o "$@"
+
+.PHONY: check-v5-relational-math
+check-v5-relational-math: $(BUILD_DIR)/v5-relational-math-check
+	"$<" "$(RELATIONAL_MPFR)"
 
 V5_INVENTORY_OBJECTS = inventory_main picker_inventory replay_usage binding_migration pending_discovery file_value_admission file_value_replay numeric_demand writer uri_reader recursive_files json_writer nested_lists schedule file_records parent_paths filter_extension relational_rows column first_items text_column nested_writer xml_reader structured_read_alias reverse_groups
 V5_INVENTORY_OBJECTS += run_relation_review

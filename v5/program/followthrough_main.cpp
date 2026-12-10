@@ -16,7 +16,14 @@ bool application_description(const J &row) {
   const auto text = lower(row["description"].asString());
   static const std::regex application(R"(\b(application|tool|multitool|processor|editor|converter|utility|viewer|encoder|decoder)\b)");
   static const std::regex dependency(R"(\b(librar(y|ies)|bindings|plugin|language pack)\b)");
-  return (row["family"] == "language_interpreter" || std::regex_search(text, application)) &&
+  static const std::regex numeric_program(R"(\b(computer algebra system|calculator language|statistical computing|numerical comput(ing|ations?))\b)");
+  const bool numerical = row["family"] == "numerical" && std::regex_search(text, numeric_program) &&
+      text.find("frontend") == text.npos;
+  if (row["family"] == "sql_engine") {
+    static const std::regex extra(R"(\b(client|bindings|plugin|documentation|api|driver|connector|module|toolkit)\b)");
+    return !std::regex_search(text, extra);
+  }
+  return (numerical || row["family"] == "language_interpreter" || std::regex_search(text, application)) &&
       !std::regex_search(text, dependency);
 }
 
@@ -29,7 +36,8 @@ int surface_priority(const J &row) {
 
 bool rank_less(const J &left, const J &right) {
   const auto key = [](const J &row) {
-    return std::tuple(surface_priority(row), row["package"].asString(), row["registry"].asString(),
+    const auto bytes = row["family"] == "numerical" ? std::stoull(row["compressed_bytes"].asString()) : 0;
+    return std::tuple(surface_priority(row), bytes, row["package"].asString(), row["registry"].asString(),
                       row["version"].asString());
   };
   return key(left) < key(right);
@@ -265,13 +273,13 @@ std::string profile(const Release &release) {
   return "passive_source_inventory";
 }
 
-void artifact_tree(const J &value, std::set<std::string> &checked) {
+void artifact_tree(const J &value, std::set<std::string> &checked, unsigned limit_mib) {
   if (value.isObject() && value["path"].isString() && value["sha256"].isString()) {
     const auto id = value["path"].asString() + " " + value["sha256"].asString();
-    if (checked.insert(id).second) verify_pin(value, 96);
+    if (checked.insert(id).second) verify_pin(value, limit_mib);
   }
   if (value.isArray() || value.isObject())
-    for (const auto &child : value) artifact_tree(child, checked);
+    for (const auto &child : value) artifact_tree(child, checked, limit_mib);
 }
 
 J reconcile_slot(Cache &cache, const J &row, const J &screen, const J &plan, const J &authority,
@@ -287,9 +295,10 @@ J reconcile_slot(Cache &cache, const J &row, const J &screen, const J &plan, con
           (result["status"] == "prepared" || result["status"] == "source_verified_adapter_unavailable"),
           "Completed release slot no longer matches selection: " + row["package"].asString());
     std::set<std::string> checked;
-    artifact_tree(result, checked);
+    const unsigned limit_mib = cache.download_limit >= 1024*mib && cache.scratch_limit >= 3072*mib ? 768 : 96;
+    artifact_tree(result, checked, limit_mib);
     for (const auto *name : {"manifest", "repeat", "independent_decisions"})
-      if (!result["dispatch"][name].isNull()) artifact_tree(pinned_json(result["dispatch"][name], 8), checked);
+      if (!result["dispatch"][name].isNull()) artifact_tree(pinned_json(result["dispatch"][name], 8), checked, limit_mib);
     ++reused;
     return result;
   }
