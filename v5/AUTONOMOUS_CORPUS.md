@@ -1,5 +1,7 @@
 # Native corpus intake interface
 
+The [Brick Miner quickstart](../README.md#verify-a-catalog-and-run-a-preflight) gives the current build, catalog verification and authenticated public preflight. Use the [program campaign entry point](program/FOLLOWTHROUGH.md#run-a-native-program-campaign) for registry-led acquisition under a matching discovery authority.
+
 `v5-miner mine-corpus PLAN SHA256 --preflight` reads a pinned `unllm.corpus-mining-plan/1` and reports a deterministic roster of eligible and withheld evidence. The preflight may run without execution authority. Invoking the same command without the flag requires a trusted `scored-corpus-batch` registry entry, the corresponding `launch-decision.txt`, the exact preflight digest and the exact worker fingerprint. It uses the ordinary one-reservation bulk queue. `v5-miner resume QUEUE` verifies that reservation and continues within the original limits.
 
 ## Groundwork input

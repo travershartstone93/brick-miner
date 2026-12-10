@@ -1,17 +1,26 @@
 # Bulk signed declaration discovery
 
-The native unattended queue can enumerate an authorized signed package batch. Use the batch pin registered in `family-launch-authorities.json`. The batch and its registered decision bind both comparison catalog manifests, every archive and detached signature, exact signers, the verification keyring and the resource limits. The adjacent public summary records the expected header and archive-byte totals and operator exclusions. Discovery uses local archives and syntax-only Clang scans.
+The native unattended queue can enumerate an authorized signed package batch. Use the batch pin registered in `family-launch-authorities.json`. The batch and its registered decision bind both comparison catalog manifests, every archive and detached signature, exact signers, the verification keyring and the resource limits. The adjacent public summary records the expected header and archive-byte totals and operator exclusions. Discovery uses local archives and syntax-only Clang scans. [Build the V5 miner](../README.md#build-and-test)
+
+Inspect the completed 26-package checkpoint with the `miner` and `CORPUS_ROOT` variables from the quickstart.
 
 ```bash
-batch=/run/media/whisper/UNLLM_CORPUS/unllm/experiments/v5-corpus-throughput-XBYBkcka/public/batch.json
 pin=21b08d55c52d53e4776c71ed6d199ca0131c2401983bdeee8223581cb3984f4a
-run=$(mktemp -d /run/media/whisper/UNLLM_CORPUS/unllm/experiments/brick-miner/v5-bulk-replay-XXXXXXXX)
-make -j4 BUILD_DIR="$run/build" "$run/build/v5-miner"
-mapfile -t catalogs < <(jq -r '.qualification_baseline, .comparison_catalogs[] | .path,.sha256' "$batch")
-"$run/build/v5-miner" unattended "${catalogs[@]}" --bulk-discovery "$batch" "$pin" --steps 18
+"$miner" status "$CORPUS_ROOT/experiments/brick-miner/v5-bulk-discovery-$pin"
 ```
 
-The first output line gives the queue directory. Use `status DIR` to inspect it or `resume DIR [--steps N]` to advance it. A step means at most 16 signed headers from one package. Omit `--steps` to continue to the end. The first launch with `--steps 0` admits the batch and writes the empty scan checkpoint. Launching again with the same pins returns the same reservation. Use the original binaries to resume that reservation. The checkout path can be embedded in a rebuilt binary. `cancel DIR` stops dispatch after a committed page and an explicit `resume DIR` clears that stop. Deadline and storage limits still apply.
+For a new approved reservation, set `batch` to the exact authorized proposal and `pin` to its recorded SHA-256. Start with zero pages to record the reservation, then advance with the same worker.
+
+```bash
+mapfile -t catalogs < <(jq -r '.qualification_baseline, .comparison_catalogs[] | .path,.sha256' "$batch")
+"$miner" unattended "${catalogs[@]}" --bulk-discovery "$batch" "$pin" --steps 0 > "$run/discovery-start.log"
+IFS= read -r queue < "$run/discovery-start.log"
+"$miner" resume "$queue" --steps 1
+```
+
+Use `status DIR` to inspect the reservation. Each step advances up to 16 signed headers from one package. Omitting `--steps` on resume continues to the end. A repeated launch with the same inputs and tool digests returns the same reservation. Resume with the original worker and scanner binaries. Their digests can depend on the checkout path. `cancel DIR` stops dispatch after a committed page and an explicit `resume DIR` clears that stop. Deadline and storage limits still apply.
+
+The December 10 verification replay used a separate output directory exposed at the reservation path inside a read-only, offline sandbox. Its scripts and exact source snapshot are in `$CORPUS_ROOT/experiments/brick-miner/v5-miner-merge-checkpoint-z7T7dN1M/`. This replay preserved the existing reservation and reproduced both sealed payloads byte for byte.
 
 The SQLite checkpoint orders pages by the proposal's package order and member path. It commits the page, its header dispositions, every declaration site and observed transitive header pins in one transaction. A failed or interrupted transaction can be scanned again. Completed pages are retained. A resume revalidates the request and tool pins and checks compiler dependencies recorded for committed scans. Per-header C/C++ alternatives are syntax-only compiler contexts. Known umbrella headers provide context before scanning some guarded package headers.
 
