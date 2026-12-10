@@ -3,6 +3,7 @@
 #include "json_program.hpp"
 #include "standard_program_reference.hpp"
 #include "native_file_program.hpp"
+#include "relational_enrollment.hpp"
 #include "sqlite_projection.hpp"
 #include <QByteArray>
 #include <QTemporaryDir>
@@ -956,8 +957,130 @@ std::pair<Path,Path> signed_relational_release(const J &registry_pin,const J &so
   return {binary,archive};
 }
 
-J relational_source_census(const J &input,const J &materialization,const J &reference,
-                           const std::string &package,const Path &keyring) {
+using RelationalIndex=std::map<std::string,J>;
+
+RelationalIndex duckdb_original(const J &pin,const J &source) {
+  RelationalIndex by_member;
+  if (pin.isNull()) return by_member;
+  const auto report=load(pinned_projection_input(pin,manifest_limit));
+  const auto &registry=report["registry"], &original=report["independent"];
+  check(report["schema"]=="unllm.native-file-program-source/1" &&
+        report["candidate_executions"]==0 && report["qualification_credit"]==0 &&
+        report["source"]["package"]=="duckdb" && report["source"]["version"]==source["release"]["version"] &&
+        report["source"]["archive"]["sha256"]==source["archive"]["artifact"]["sha256"] &&
+        report["source"]["binary"]["sha256"]==source["binary"]["artifact"]["sha256"] &&
+        report["source"]["signer"]==source["signer"] &&
+        original["primary"]=="original_full_signed_duckdb_application_same_program_differential_reference" &&
+        report["declarations"].isArray() && report["declarations"].size()<=4096,
+        "DuckDB original-engine report crosses its signed release");
+  for (const auto key : {"engine","plan","catalog","producer","worker"})
+    (void)pinned_projection_input(original[key],64*1024*1024);
+  (void)pinned_projection_input(registry["parts"],manifest_limit);
+  std::set<std::string> profiles;
+  for (const auto &row : report["declarations"]) {
+    const auto &id=row["identity"];
+    const auto key=dump(id["metadata"],false);
+    check(id["metadata"].isObject() && digest_value(id["profile_id"]) &&
+          profiles.insert(id["profile_id"].asString()).second,"Duplicate or incomplete DuckDB original-engine profile");
+    if (!by_member.contains(key)) by_member.emplace(key,array());
+    by_member.at(key).append(row);
+  }
+  return by_member;
+}
+
+J duckdb_contract(const J &part,const J &claim,const J &types,const J &result,const J &origin) {
+  const auto &impl=part["implementation"];
+  const auto name=part["name"].asString();
+  const auto kind=part["metadata"]["type"].asString().starts_with("aggregate_") ? "aggregate" : "scalar";
+  auto description=part["metadata"]["description"].asString();
+  if (description.empty()) description="Signed DuckDB "+name+" "+kind+" function.";
+  return object({{"name",name},{"family",name},{"kind",kind},{"description",description},
+      {"input_types",types},{"output_type",result},{"argument_roles",claim["argument_roles"]},
+      {"domain",claim["domain"]},{"notice_members",array({"LICENSE"})},{"origin",origin},
+      {"definition",object({{"symbol",part["elf_symbol"]},{"member",impl["file"]},
+        {"member_sha256",impl["sha256"]},{"line",impl["line"]}})}});
+}
+
+J duckdb_signed_trial(const J &source,const J &part,const J &fragment,const J &pin) {
+  const auto &claim=fragment["claim"];
+  if (fragment["upstream_disposition"]!="prepared_upstream_scalar_source_fragment")
+    return object({{"status","duckdb_signed_signature_pending"},{"reference_disposition",fragment["upstream_disposition"]}});
+  const auto &signature=fragment["identity"]["signature"];
+  check(signature["arguments"]==claim["input_types"] && signature["result"]==claim["result_type"] &&
+        signature["requires_bind_callback"]==false &&
+        signature["at"]["member"]==part["implementation"]["file"] &&
+        signature["at"]["sha256"]==part["implementation"]["sha256"],
+        "DuckDB signed literal crossed its static callable signature");
+  if (claim["argument_roles"].size()!=claim["input_types"].size())
+    return object({{"status","relational_argument_roles_pending"},{"reference_identity",fragment["identity"]}});
+  auto observations=array();
+  for (const auto &test : fragment["positive_cases"]) {
+    const auto ledger=load(pinned_projection_input(test["join"]));
+    for (const auto &row : ledger)
+      observations.append(relational_observation(row["arguments"],row["expected"],
+          object({{"kind","signed_upstream_literal"},{"independent_assertion",true},{"reference",test["join"]},
+            {"row",row["id"]}})));
+  }
+  return relational_trial(source,part,duckdb_contract(part,claim,claim["input_types"],claim["result_type"],
+      object({{"reference",pin},{"identity",fragment["identity"]}})),observations);
+}
+
+J duckdb_original_trial(const J &source,const J &part,const J &profile,const J &pin) {
+  const auto &id=profile["identity"], &links=profile["native_materialization_links"], &claim=profile["claim"];
+  check(id["native_part_id"]==part["id"] && id["symbol"]==part["elf_symbol"] &&
+        id["implementation"]==part["implementation"] && id["member"]==part["declaration"]["member"] &&
+        id["member_sha256"]==part["declaration"]["sha256"] && id["line"]==part["declaration"]["line"] &&
+        links["service"]["sha256"]==part["service"]["sha256"] &&
+        links["runtime"]["libduckdb.so"]["sha256"]==part["runtime"]["libduckdb.so"]["sha256"] &&
+        claim["registered_name"]==part["name"],"DuckDB original-engine case crosses its factory or linked runtime");
+  if (profile["status"]!="prepared_original_sql_reference_needs_native_qualification")
+    return object({{"status",profile["status"]},{"reference_profile",id["profile_id"]}});
+  if (!claim["alias_of"].isNull())
+    return object({{"status","relational_reference_overlap_hold"},{"overlap",claim["alias_of"]}});
+  if (profile["measurements"]["evidence_conflicts"].asUInt()>0)
+    return object({{"status","relational_reference_counterexample"},{"reference_profile",id["profile_id"]}});
+  auto measured=array(), result_types=array();
+  std::set<std::string> bound_types;
+  for (const auto &test : profile["cases"]) {
+    if (test["kind"]!="positive") continue;
+    const auto input=load(pinned_projection_input(test["input"]));
+    const auto expected=load(pinned_projection_input(test["expected"]));
+    const auto results=load(pinned_projection_input(test["join"]));
+    auto observations=array();
+    for (const auto &row : results) {
+      if (row["status"]!="typed_and_natural_original_agree") continue;
+      const auto &typed=row["typed_original"], &natural=row["natural_original"];
+      check(typed["id"]==row["id"] && natural["id"]==row["id"] && typed["status"]=="value" &&
+            natural["status"]=="value" && typed["result_type"].isString() &&
+            natural["result_type"]==typed["result_type"] && dump(typed["value"],false)==dump(natural["value"],false),
+            "DuckDB original-engine observation changed its selected type or result: "+id["profile_id"].asString());
+      bound_types.insert(typed["result_type"].asString());
+      observations.append(object({{"id",row["id"]},{"arguments",row["arguments"]},{"value",typed["value"]}}));
+      const auto &model=row["independent_reference"], &portable=row["separate_portable_sql_reference"];
+      const bool checked_model=model["agrees"]==true && dump(model["value"],false)==dump(typed["value"],false);
+      const bool checked_portable=portable["agrees"]==true && dump(portable["value"],false)==dump(typed["value"],false);
+      if ((model["agrees"]==true && !checked_model) || (portable["agrees"]==true && !checked_portable))
+        return object({{"status","relational_reference_counterexample"},{"reference_profile",id["profile_id"]}});
+      measured.append(relational_observation(row["arguments"],typed["value"],
+          object({{"kind",checked_model ? "independent_specification_model" :
+              checked_portable ? "separate_portable_sql" : "same_program_original_engine"},
+            {"independent_assertion",checked_model || checked_portable},{"reference",test["join"]},{"row",row["id"]}})));
+    }
+    check(relational_file_cases(input,expected,observations),"DuckDB original-engine values cross the file evidence");
+  }
+  if (bound_types.size()>1 || (!bound_types.empty() && *bound_types.begin()!=claim["published_result_type"].asString())) {
+    for (const auto &type : bound_types) result_types.append(type);
+    return object({{"status","duckdb_bound_result_type_review_pending"},{"reference_profile",id["profile_id"]},
+                   {"declared_result_type",claim["published_result_type"]},{"observed_result_types",result_types}});
+  }
+  return relational_trial(source,part,duckdb_contract(part,claim,claim["declared_type_signature"],
+      claim["published_result_type"],object({{"reference",pin},{"identity",id}})),measured);
+}
+
+J relational_source_census(const J &registration,const Path &keyring,bool enroll) {
+  const auto &input=registration["manifest"], &materialization=registration["materialization"],
+      &reference=registration["source_reference"];
+  const auto package=registration["package"].asString();
   const auto evidence=load(pinned_projection_input(input,manifest_limit));
   const auto &projects=evidence["projects"];
   check(evidence["schema"]=="unllm.native-relational-program-census/1" &&
@@ -978,6 +1101,7 @@ J relational_source_census(const J &input,const J &materialization,const J &refe
   const auto contents=corpus_archive_members(archive,wanted,2*1024*1024);
   const auto parts=relational_materialization(materialization,input,package,source,binary);
   const auto references=relational_reference(reference,source,archive);
+  const auto original=enroll ? duckdb_original(registration["original_reference"],source) : RelationalIndex{};
   std::map<std::string,J> metadata;
   std::map<std::string,std::string> digest_by_member;
   for (const auto &[name,content] : contents) digest_by_member.emplace(name,sha(content));
@@ -1060,6 +1184,17 @@ J relational_source_census(const J &input,const J &materialization,const J &refe
         record["status"]=next;
       }
       record["source_references"]=ref->second;
+    }
+    if (enroll && part!=parts.end()) {
+      auto trials=array();
+      const auto slot=dump(site,false);
+      if (const auto it=original.find(slot);it!=original.end())
+        for (const auto &profile : it->second)
+          trials.append(duckdb_original_trial(source,part->second,profile,registration["original_reference"]));
+      if (const auto it=references.find(slot);it!=references.end())
+        for (const auto &fragment : it->second)
+          trials.append(duckdb_signed_trial(source,part->second,fragment,reference));
+      record["relational_trials"]=trials;
     }
     records.append(record);
   }
@@ -1206,7 +1341,124 @@ std::map<std::string,J> postgres_witnesses(const J &registration,const J &source
   return by_oid;
 }
 
-J postgres_source_census(const J &registration,const Path &keyring) {
+RelationalIndex postgres_original(const J &registration,const J &source,const J &parent) {
+  RelationalIndex by_oid;
+  const auto &pin=registration["original_reference"];
+  if (pin.isNull()) return by_oid;
+  const auto ledger=load(pinned_projection_input(pin,manifest_limit));
+  const auto &scope=ledger["scope"];
+  check(ledger["schema"]=="unllm.original-pg-cohort-ledger/1" &&
+        ledger["candidate_executions"]==0 && ledger["qualification_credit"]==0 &&
+        scope["source"]["sha256"]==source["archive"]["artifact"]["sha256"] &&
+        scope["postgresql"]["sha256"]==source["binary"]["artifact"]["sha256"] &&
+        scope["baseline"]==parent && scope["original_engine"]["network"]=="disabled" &&
+        scope["original_engine"]["read_only"]==true &&
+        ledger["rows"].isArray() && ledger["rows"].size()<=4096,
+        "PostgreSQL original cohort differs from the signed release, linked services or comparison catalog");
+  (void)pinned_projection_input(scope["datum_header"],128*1024);
+  const auto inventory=load(pinned_projection_input(scope["inventory"],manifest_limit));
+  const auto compiled=load(pinned_projection_input(scope["materialization"],manifest_limit));
+  check(inventory["source"]["archive"]["artifact"]["sha256"]==scope["source"]["sha256"] &&
+        compiled["source"]==inventory["source"] && compiled["census"]==scope["inventory"],
+        "PostgreSQL original cohort crosses its historical service inventory");
+  RelationalIndex old;
+  for (const auto &part : compiled["parts"])
+    check(old.emplace(part["oid"].asString(),part).second,"PostgreSQL historical service inventory repeats an OID");
+  for (const auto &row : ledger["rows"]) {
+    check(row["oid"].isString() && by_oid.emplace(row["oid"].asString(),row).second,
+          "PostgreSQL original cohort repeats a signed OID");
+    const auto &linked=row["linked_service"];
+    if (!linked.isNull()) {
+      const auto found=old.find(row["oid"].asString());
+      check(found!=old.end() && linked["id"]==found->second["id"] && linked["service"]==found->second["service"] &&
+            linked["runtime"]==found->second["runtime"] && linked["linkage"]==found->second["linkage"] &&
+            row["closure"]==found->second["materialization"],"PostgreSQL cohort crosses a historical service");
+    }
+  }
+  return by_oid;
+}
+
+J postgres_trial(const J &source,const J &part,const J &entry,const J &ledger,const J &pin,const J &witnesses) {
+  auto observations=array();
+  const auto &positive=ledger["files"]["positive_files"], &independent=ledger["independent_model"];
+  const auto disposition=ledger["disposition"].asString();
+  const bool candidate_reference=disposition=="independent_model_agreement_pending_candidate" ||
+                                 disposition=="independent_overlap_review";
+  auto origin=object({{"reference",pin},{"oid",entry["oid"]}});
+  const auto &sqlite=ledger["independent_sqlite"];
+  if (candidate_reference && sqlite["status"]=="bounded_independent_agreement") {
+    check(sqlite["compared"].asUInt()>=2 && sqlite["compared"]==sqlite["matched"] &&
+          sqlite["distinct_matching_results"].asUInt()>=2 && sqlite["sqlite_source_id"].isString() &&
+          ledger["independent_counterexamples"].empty(),"Invalid PostgreSQL separate-engine profile review");
+    origin["independent_profile_review"]=object({{"kind","separate_sqlite_common_domain_profile"},
+                                                 {"measurements",sqlite}});
+  }
+  if (!positive.isNull() && candidate_reference) {
+    check(positive.isArray() && positive.size()<=32,"PostgreSQL reference exceeds its file bound");
+    std::map<std::string,J> model;
+    for (const auto &row : independent["rows"])
+      check(row["id"].isString() && model.emplace(row["id"].asString(),row).second,
+            "PostgreSQL original cohort repeats an independent model observation");
+    for (const auto &batch : positive) {
+      check(batch["origin"]=="original_signed_engine_fidelity","PostgreSQL original file claims a different oracle");
+      const auto input=load(pinned_projection_input(batch["input"]));
+      const auto expected=load(pinned_projection_input(batch["expected"]));
+      auto heard=array();
+      for (const auto &row : input["rows"]) {
+        const auto index=heard.size();
+        check(index<expected["rows"].size() && expected["rows"][index]["values"].isArray() &&
+              expected["rows"][index]["values"].size()==1,"PostgreSQL original cohort lacks the exact result slot");
+        const auto &value=expected["rows"][index]["values"][0u];
+        const auto alternative=model.find(row["id"].asString());
+        const bool known=alternative!=model.end();
+        if (known) {
+          const auto &m=alternative->second;
+          check(m["arguments"]==row["arguments"] && m["actual"]["status"]=="value" &&
+                dump(m["actual"]["value"],false)==dump(value,false),
+                "PostgreSQL independent model crossed its ordered arguments or original value");
+          if (m["matched"]!=true || dump(m["expected"],false)!=dump(value,false))
+            return object({{"status","relational_reference_counterexample"},{"observation",m}});
+        }
+        heard.append(object({{"id",row["id"]},{"arguments",row["arguments"]},{"value",value}}));
+        observations.append(relational_observation(row["arguments"],value,
+            object({{"kind",known ? "independent_specification_model" : "same_program_original_engine"},
+              {"independent_assertion",known},{"reference",pin},{"row",row["id"]}})));
+      }
+      check(relational_file_cases(input,expected,heard) && heard.size()==batch["observations"].asUInt(),
+            "PostgreSQL original cohort crossed its neutral file rows");
+    }
+  }
+  for (const auto &w : witnesses)
+    observations.append(relational_observation(w["arguments"],w["expected"],
+        object({{"kind","signed_upstream_literal"},{"independent_assertion",true},{"origin",w["origin"]}})));
+  return relational_postgres_trial(source,part,entry,ledger,observations,origin);
+}
+
+std::map<unsigned,J> postgres_catalog_entries(const std::string &content) {
+  std::map<unsigned,J> entries;
+  std::istringstream lines(content);
+  static const std::regex field(R"pg(\b([a-z_][a-z_0-9]*)\s*=>\s*'((?:[^'\\]|\\.)*)')pg");
+  unsigned n=0, start=0;
+  std::string text;
+  for (std::string line;std::getline(lines,line);) {
+    ++n;
+    if (line.starts_with('{')) {
+      start=n;
+      text.clear();
+    }
+    if (start==0) continue;
+    text+=line+'\n';
+    if (!trim_sql_line(line).ends_with("},") && !trim_sql_line(line).ends_with("}")) continue;
+    auto row=object();
+    for (std::sregex_iterator i(text.begin(),text.end(),field),end;i!=end;++i)
+      row[(*i)[1]]=(*i)[2].str();
+    if (row.isMember("oid")) entries.emplace(start,row);
+    start=0;
+  }
+  return entries;
+}
+
+J postgres_source_census(const J &registration,const Path &keyring,bool enroll,const J &parent) {
   const auto evidence=load(pinned_projection_input(registration["manifest"],manifest_limit));
   const auto &source=evidence["source"], &declarations=evidence["declarations"];
   check(evidence["schema"]=="unllm.pg-native-parts/1" && evidence["package"]=="postgresql" &&
@@ -1215,9 +1467,12 @@ J postgres_source_census(const J &registration,const Path &keyring) {
   const auto [binary,archive]=signed_relational_release(registration["registry"],source,"postgresql",keyring);
   const auto services=postgres_materialization(registration,source);
   const auto witnesses=postgres_witnesses(registration,source,archive,services);
+  const auto original_index=enroll ? postgres_original(registration,source,parent) : RelationalIndex{};
   const auto base=source["archive_root"].asString()+"/";
-  const auto catalog=base+"src/include/catalog/pg_proc.dat", notice=base+"COPYRIGHT";
+  const auto catalog=base+"src/include/catalog/pg_proc.dat", notice=base+"COPYRIGHT",
+      types=base+"src/include/catalog/pg_type.dat";
   std::set<std::string> wanted{catalog,notice,base+"src/include/catalog/pg_proc.h"}, modules;
+  if (enroll) wanted.insert(types);
   for (const auto &row : declarations) {
     const auto &part=row["materialization"];
     if (row["disposition"]=="extracted_native_closure") {
@@ -1237,25 +1492,15 @@ J postgres_source_census(const J &registration,const Path &keyring) {
         defaults.find("provolatile BKI_DEFAULT(i)")!=defaults.npos &&
         defaults.find("proisstrict BKI_DEFAULT(t)")!=defaults.npos,
         "PostgreSQL catalog defaults or pivot differs from signed source");
-  std::map<unsigned,J> entries;
-  std::istringstream lines(files.at(catalog));
-  static const std::regex field(R"pg(\b([a-z_][a-z_0-9]*)\s*=>\s*'((?:[^'\\]|\\.)*)')pg");
-  unsigned n=0, start=0;
-  std::string text;
-  for (std::string line;std::getline(lines,line);) {
-    ++n;
-    if (line.starts_with('{')) {
-      start=n;
-      text.clear();
-    }
-    if (start==0) continue;
-    text+=line+'\n';
-    if (!trim_sql_line(line).ends_with("},") && !trim_sql_line(line).ends_with("}")) continue;
-    auto row=object();
-    for (std::sregex_iterator i(text.begin(),text.end(),field),end;i!=end;++i)
-      row[(*i)[1]]=(*i)[2].str();
-    if (row.isMember("oid")) entries.emplace(start,row);
-    start=0;
+  const auto entries=postgres_catalog_entries(files.at(catalog));
+  std::map<std::string,unsigned> type_oids;
+  if (enroll) for (const auto &[line,type] : postgres_catalog_entries(files.at(types))) {
+    const auto name=type["typname"].asString();
+    check(!name.empty() && type_oids.emplace(name,std::stoul(type["oid"].asString())).second,
+          "PostgreSQL signed type table repeats or omits a type");
+    if (type.isMember("array_type_oid"))
+      check(type_oids.emplace("_"+name,std::stoul(type["array_type_oid"].asString())).second,
+            "PostgreSQL signed type table repeats an array type");
   }
   auto records=array(), counts=object(), original_counts=object();
   unsigned linked=0, observations=0;
@@ -1305,6 +1550,22 @@ J postgres_source_census(const J &registration,const Path &keyring) {
     if (const auto cases=witnesses.find(oid);cases!=witnesses.end()) {
       record["source_witnesses"]=cases->second;
       observations+=cases->second.size();
+    }
+    if (enroll && service!=services.end()) {
+      auto trials=array();
+      if (const auto ref=original_index.find(oid);ref!=original_index.end() && !ref->second["linked_service"].isNull()) {
+        const auto &identity=ref->second["catalog"];
+        const auto &part=service->second;
+        auto parameter_oids=array();
+        for (const auto &argument : part["args"]) parameter_oids.append(type_oids.at(argument.asString()));
+        check(dump(identity["parameter_oids"],false)==dump(parameter_oids,false) &&
+              identity["result_oid"].asUInt()==type_oids.at(row["prorettype"].asString()),
+              "PostgreSQL original observation crossed the signed type OIDs: "+oid);
+        trials.append(postgres_trial(source,service->second,row,ref->second,registration["original_reference"],
+                                     record["source_witnesses"]));
+      } else
+        trials.append(object({{"status","postgres_original_reference_pending"}}));
+      record["relational_trials"]=trials;
     }
     records.append(record);
   }
@@ -1407,6 +1668,11 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     runtime["native-file-header-stage"]=plan["native_file_header_stage"];
   }
   auto jobs=object(), all=array(), source_receipts=array(), counts=object();
+  const bool sql=plan.isMember("relational_enrollment");
+  check(!sql || plan["relational_enrollment"]==relational_enrollment,
+        "Unsupported relational enrollment policy");
+  std::set<std::string> relational_families, relational_traces;
+  auto relational_counts=object();
   std::map<std::string,J> held_standard;
   if (plan.isMember("standard_novelty_review")) {
     const auto review=load(pinned_projection_input(plan["standard_novelty_review"]));
@@ -1422,6 +1688,36 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   unsigned scanned=0;
   std::uintmax_t scheduled_bytes=0;
   const auto keyring=pinned_projection_input(plan["source_keyring"],8*1024*1024);
+  const auto enroll=[&](const std::string &job,const J &candidate,const J &row,const char *duplicate) {
+    const auto name=normalized(candidate["operation"].asString());
+    const auto member=normalized(candidate["declaration"]["symbol"].asString());
+    const auto group=normalized(candidate["semantics"]["operation"].asString());
+    const auto family=candidate["semantics"]["relational_family"].asString();
+    const auto observed=candidate["semantics"]["relational_behavior"].asString();
+    const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
+    const auto review=held_standard.find(job);
+    if (review!=held_standard.end()) {
+      check(candidate["profile"]["id"]==native_file_profile && review->second["name"]==row["meaning"] &&
+            review->second["record_id"]=="standard/"+candidate["semantics"]["operation"].asString()+"/"+
+                candidate["declaration"]["symbol"].asString(),"Standard novelty review crossed the source identity");
+      return "independent_standard_overlap_review_pending";
+    }
+    if (candidate["profile"]["id"]==native_file_profile && !runtime.isMember("native-file-header-stage"))
+      return "ordinary_native_header_staging_pending";
+    if (covered.contains(name) || fresh.contains(name) || covered.contains(member) || covered.contains(group))
+      return duplicate;
+    if (!family.empty() && relational_families.contains(family)) return "relational_duplicate_signature_family";
+    if (!observed.empty() && relational_traces.contains(observed)) return "relational_identical_evidence_grid";
+    if (jobs.size()>=cap) return "cohort_attempt_cap";
+    if (scheduled_bytes+bytes>12*1024*1024) return "cohort_materialization_byte_cap";
+    check(!jobs.isMember(job),"Native program qualification job identity repeated");
+    jobs[job]=candidate;
+    fresh.insert(name);
+    if (!family.empty()) relational_families.insert(family);
+    if (!observed.empty()) relational_traces.insert(observed);
+    scheduled_bytes+=bytes;
+    return "enrolled";
+  };
   const auto enroll_program_files=[&](const J &census,const char *runtime_id,const char *duplicate) {
     source_receipts.append(census["report"]);
     if (!census["runtime"].isNull())
@@ -1430,33 +1726,27 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
       auto state=row["status"].asString();
       if (row.isMember("job")) {
         const auto job=row["job"].asString();
-        const auto &candidate=census["jobs"][job];
-        const auto name=normalized(candidate["operation"].asString());
-        const auto member=normalized(candidate["declaration"]["symbol"].asString());
-        const auto group=normalized(candidate["semantics"]["operation"].asString());
-        const auto bytes=static_cast<std::uintmax_t>(dump(candidate,false).size());
-        const auto review=held_standard.find(job);
-        if (review!=held_standard.end()) {
-          check(candidate["profile"]["id"]==native_file_profile && review->second["name"]==row["meaning"] &&
-                review->second["record_id"]=="standard/"+candidate["semantics"]["operation"].asString()+"/"+
-                    candidate["declaration"]["symbol"].asString(),
-                "Standard novelty review crossed the source identity");
-          state="independent_standard_overlap_review_pending";
-        } else if (candidate["profile"]["id"]==native_file_profile && !runtime.isMember("native-file-header-stage"))
-          state="ordinary_native_header_staging_pending";
-        else if (covered.contains(name) || fresh.contains(name) || covered.contains(member) ||
-            covered.contains(group)) state=duplicate;
-        else if (jobs.size()>=cap) state="cohort_attempt_cap";
-        else if (scheduled_bytes+bytes>12*1024*1024) state="cohort_materialization_byte_cap";
-        else {
-          check(!jobs.isMember(job),"Native program qualification job identity repeated");
-          jobs[job]=candidate;
-          fresh.insert(name);
-          scheduled_bytes+=bytes;
-          state="enrolled";
-        }
+        state=enroll(job,census["jobs"][job],row,duplicate);
         row["status"]=state;
         if (state!="enrolled") row.removeMember("job");
+      }
+      if (row.isMember("relational_trials")) {
+        for (auto &trial : row["relational_trials"]) {
+          J candidate;
+          trial.removeMember("candidate",&candidate);
+          if (candidate.isObject()) {
+            const auto job=trial["job"].asString();
+            trial["status"]=enroll(job,candidate,row,duplicate);
+            if (trial["status"]=="enrolled") {
+              state="enrolled";
+              trial["operation"]=candidate["operation"];
+              trial["candidate_sha256"]=sha(dump(candidate));
+            } else trial.removeMember("job");
+          }
+          const auto disposition=trial["status"].asString();
+          relational_counts[disposition]=relational_counts[disposition].asUInt()+1;
+        }
+        row["status"]=state;
       }
       all.append(row);
       counts[state]=counts[state].asUInt()+1;
@@ -1469,15 +1759,14 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
     if (source["kind"]=="native_postgres_parts") {
       check(package=="postgresql" && source_ids.insert(package).second,
             "Unsupported or repeated PostgreSQL source");
-      enroll_program_files(postgres_source_census(source,keyring),"postgresql",
+      enroll_program_files(postgres_source_census(source,keyring,sql,plan["qualification_baseline"]),"postgresql",
                            "existing_or_equivalent_relational_behavior");
       continue;
     }
     if (source["kind"]=="native_relational_census") {
       check(package=="duckdb" && source_ids.insert(package).second,
             "Unsupported or repeated relational source");
-      enroll_program_files(relational_source_census(source["manifest"],source["materialization"],source["source_reference"],
-                                                   package,keyring),
+      enroll_program_files(relational_source_census(source,keyring,sql),
                            "duckdb","existing_or_equivalent_relational_behavior");
       continue;
     }
@@ -1711,6 +2000,7 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
       {"eligible",jobs.size()},{"minimum_distinct",minimum},{"dispositions",counts}});
   auto source_scope=object({{"plan",plan_ref},{"comparison_catalogs",compared},{"reserved_evidence",plan["reserved_evidence"]},
       {"source_receipts",source_receipts},{"dispositions",all},{"counts",census}});
+  if (sql) source_scope["relational_trial_counts"]=relational_counts;
   if (plan.isMember("standard_novelty_review"))
     source_scope["standard_novelty_review"]=plan["standard_novelty_review"];
   return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},
@@ -1738,10 +2028,13 @@ J corpus_preflight_envelope(const Path &file,const std::string &plan_pin) {
     approved=true;
   }
   const bool enough=counts["eligible"].asUInt()>=counts["minimum_distinct"].asUInt();
-  return object({{"schema","unllm.corpus-mining-preflight/1"},{"plan",report["approval"]},{"parent",report["parent"]},
+  auto envelope=object({{"schema","unllm.corpus-mining-preflight/1"},{"plan",report["approval"]},{"parent",report["parent"]},
       {"worker_sha256",worker["sha256"]},{"preflight_sha256",preflight_pin},{"counts",counts},{"source_scope",scope},
       {"eligible_to_launch",enough && approved},{"authority_present",approved},
       {"first_blocker",enough ? (approved ? "" : "missing_exact_launch_decision") : "insufficient_independently_supported_source_programs"},
       {"candidate_attempts",0},{"production_activation",false}});
+  if (scope.isMember("relational_trial_counts"))
+    envelope["jobs"]=report["candidates"];
+  return envelope;
 }
 } // namespace v5
