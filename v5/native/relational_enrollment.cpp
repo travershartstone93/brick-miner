@@ -135,6 +135,8 @@ J relational_trial(const J &release,const J &part,const J &contract,const J &obs
   auto trial=object({{"status",measured["status"]},{"candidate",candidate},{"job","family-bulk-"+source_key.substr(0,24)},
       {"family_key",family_key},{"distinct_inputs",behavior.size()},{"independent_rows",measured["independent_rows"]}});
   if (!profile_review.isNull()) trial["independent_profile_review"]=profile_review;
+  if (contract["origin"].isMember("independent_rule_review"))
+    trial["independent_rule_review"]=contract["origin"]["independent_rule_review"];
   return trial;
 }
 
@@ -180,7 +182,10 @@ J relational_postgres_trial(const J &release,const J &part,const J &entry,const 
   if (!ledger["archived_gmp_overlap"].isNull() || !ledger["overlap_with_oid"].isNull())
     return object({{"status","relational_reference_overlap_hold"},{"reference_disposition",disposition},
                    {"overlap_with_oid",ledger["overlap_with_oid"]}});
-  if (disposition!="independent_model_agreement_pending_candidate" && disposition!="independent_overlap_review")
+  const auto &rule=provenance["independent_rule_review"];
+  const bool supplemented=disposition=="original_engine_only_pending_independent_semantics" && rule.isObject();
+  if (!supplemented && disposition!="independent_model_agreement_pending_candidate" &&
+      disposition!="independent_overlap_review")
     return object({{"status",disposition.empty() ? "postgres_reference_missing_disposition" : disposition}});
   const auto &args=ledger["roles"];
   auto roles=array();
@@ -190,6 +195,11 @@ J relational_postgres_trial(const J &release,const J &part,const J &entry,const 
   if (operators.size()==1) {
     family=operators[0u]["symbol"].asString();
     if (meaning.empty()) meaning=operators[0u]["meaning"].asString();
+  }
+  if (supplemented) {
+    const auto &rule_source=rule["source"];
+    meaning=rule_source["meaning"].asString();
+    if (rule_source.isMember("operator")) family=rule_source["operator"]["symbol"].asString();
   }
   const auto prefix=release["archive_root"].asString()+"/";
   const auto &definition=part["materialization"];

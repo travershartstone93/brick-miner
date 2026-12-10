@@ -12,6 +12,7 @@
     "source_keyring": { "$ref": "#/$defs/pin" },
     "native_file_header_stage": { "$ref": "#/$defs/pin" },
     "relational_enrollment": { "const": "unllm.relational-enrollment/1" },
+    "relational_reference_policy": { "const": "unllm.relational-standard-reference/1" },
     "standard_novelty_review": { "$ref": "#/$defs/pin" },
     "sources": {
       "type": "array",
