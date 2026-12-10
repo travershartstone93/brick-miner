@@ -1783,6 +1783,47 @@ std::string corpus_program_header(const J &candidate) {
       std::to_string(domain["maximum_bytes"].asUInt())+", "+literal(dump(allowed,false))+");\n}\n}\n";
 }
 
+J recover_standalone_receipts(const J &pin,const J &parent,const J &compiler_pin,const J &jobs) {
+  const auto evidence=load(pinned_projection_input(pin,manifest_limit));
+  check(evidence["schema"]=="unllm.miner-cancelled-bulk-standalone/1" &&
+        evidence["ordinary_qualified"]==0 && evidence["cancelled"]==true &&
+        evidence["results"].isArray() && evidence["results"].size()==evidence["attempts"].size(),
+        "Invalid cancelled standalone recovery");
+  const auto prior=load(pinned_projection_input(evidence["queue_batch"],32*1024*1024));
+  (void)pinned_projection_input(evidence["queue"],manifest_limit);
+  check(prior["parent"]==parent["path"] && prior["parent_sha256"]==parent["sha256"] &&
+        prior["freeze"]["compiler"]==compiler_pin &&
+        dump(prior["candidates"])==dump(jobs),"Standalone recovery crossed its exact prior roster or parent");
+  auto receipts=object();
+  const auto queue_directory=Path(evidence["queue"]["path"].asString()).parent_path();
+  std::set<std::string> attempts;
+  for (const auto &attempt : evidence["attempts"])
+    check(attempt["n"]==1 && attempts.insert(attempt["job"].asString()).second,
+          "Standalone recovery repeats a prior attempt");
+  for (const auto &member : evidence["results"]) {
+    const auto name=member["job"].asString();
+    check(attempts.erase(name)==1 && jobs.isMember(name),"Standalone recovery carries an unknown job");
+    const auto job_dir=queue_directory/name;
+    const auto &candidate=jobs[name], &receipt=member["standalone"];
+    check(receipt["path"]==(job_dir/"standalone.json").string() &&
+          member["result"]["path"]==(job_dir/"result.json").string() &&
+          member["checkpoint"]["path"]==(job_dir/"checkpoint.json").string() &&
+          !fs::exists(job_dir/"integration.json"),"Standalone recovery crossed the prior job or ordinary phase");
+    const auto previous=load(pinned_projection_input(member["result"]));
+    (void)pinned_projection_input(member["checkpoint"]);
+    const auto direct=load(pinned_projection_input(receipt));
+    check(dump(previous["candidate"])==dump(candidate) && previous["candidate_executed"]==true &&
+          previous["disposition"]=="qualification_worker_pending" &&
+          direct["exit"]==0 && direct["candidate_executed"]==true &&
+          dump(direct["cases"])==dump(candidate["cases"]) && digest_value(direct["program_sha256"]) &&
+          digest_value(direct["behavior_sha256"]) && direct["observations"].size()==direct["cases"].size() &&
+          direct["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"],
+          "Standalone receipt crossed the original provider, runtime or cases");
+    receipts[name]=receipt;
+  }
+  return receipts;
+}
+
 J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   const auto plan_ref=ref(file,plan_pin);
   const auto plan=load(pinned_projection_input(plan_ref,manifest_limit));
@@ -2147,10 +2188,13 @@ J corpus_discovery_preflight(const Path &file,const std::string &plan_pin) {
   if (standard_reference) source_scope["relational_reference_policy"]=relational_reference_policy;
   if (plan.isMember("standard_novelty_review"))
     source_scope["standard_novelty_review"]=plan["standard_novelty_review"];
-  return object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},
+  auto report=object({{"schema","unllm.bulk-qualification-preflight/1"},{"approval",plan_ref},{"discovery",plan_ref},
       {"parent",plan["qualification_baseline"]},{"compiler",plan["compiler"]},{"limits",limits},{"adapter",pin(v5_root()/adapter)},
       {"probe",pin(v5_root()/transport)},{"runtime",runtime},{"numeric_scope",object({{"program_sources",source_scope}})},
       {"discovery_counts",census},{"candidates",jobs},{"counts",census},{"production_activation",false}});
+  if (plan.isMember("standalone_recovery"))
+    report["standalone_reuse"]=recover_standalone_receipts(plan["standalone_recovery"],report["parent"],report["compiler"],jobs);
+  return report;
 }
 
 J corpus_preflight_envelope(const Path &file,const std::string &plan_pin) {
@@ -2179,6 +2223,7 @@ J corpus_preflight_envelope(const Path &file,const std::string &plan_pin) {
       {"candidate_attempts",0},{"production_activation",false}});
   if (scope.isMember("relational_trial_counts"))
     envelope["jobs"]=report["candidates"];
+  if (report.isMember("standalone_reuse")) envelope["standalone_reuse"]=report["standalone_reuse"];
   return envelope;
 }
 } // namespace v5

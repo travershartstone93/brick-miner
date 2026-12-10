@@ -653,6 +653,8 @@ J bulk_queue_batch(const J &preflight,const J &identity,Json::Int64 started,cons
     frozen["numeric_scope"] = preflight["numeric_scope"];
   if (preflight.isMember("native_scope"))
     frozen["native_scope"] = preflight["native_scope"];
+  if (preflight.isMember("standalone_reuse"))
+    frozen["standalone_reuse"]=preflight["standalone_reuse"];
   const auto jobs=preflight["candidates"];
   return object({{"schema",family_batch_schema},{"dispatch_schema",bulk_dispatch},{"proposal",preflight["approval"]["path"]},
       {"proposal_sha256",pin},{"launch_identity",identity},{"parent",parent["path"]},{"parent_sha256",parent["sha256"]},
@@ -691,7 +693,7 @@ void verify_bulk_dispatch(const J &batch,const Path &work) {
 }
 
 namespace {
-void qualify_candidate(const J &candidate,const J &runtimes,const Path &parent,const Path &out) {
+void qualify_candidate(const J &candidate,const J &runtimes,const Path &parent,const Path &out,const J &reused = {}) {
   const auto &runtime=runtimes[candidate.get("runtime_id",candidate["family"]).asString()];
   check(candidate.isObject() && runtime.isObject(),"Bulk attempt has no authorized candidate or runtime");
   for (const auto &entry : runtimes)
@@ -718,10 +720,19 @@ void qualify_candidate(const J &candidate,const J &runtimes,const Path &parent,c
                     gmp_candidate_header(candidate,runtime);
     check(candidate["adapter_sha256"] == sha(header),"Numeric adapter bytes crossed the execution freeze");
   }
-  auto direct=numeric ? numeric_observations(candidate,header,out,runtimes) : oracle(candidate,runtime,out);
+  const bool reuse=!reused.isNull();
+  const auto direct=reuse ? load(pinned_projection_input(reused)) :
+      numeric ? numeric_observations(candidate,header,out,runtimes) : oracle(candidate,runtime,out);
+  if (reuse) {
+    check(native_file && direct["exit"]==0 && direct["cases"]==candidate["cases"] &&
+          direct["linked_payload"]["runtime"]==candidate["standard_program"]["runtime"],
+          "Reused standalone observation crossed its frozen candidate");
+    write(out / "reused-standalone.json",reused);
+  }
   write(out / "standalone.json",direct);
   auto result=object({{"candidate",candidate},{"ordinary_qualified",false},{"candidate_executed",direct["candidate_executed"]},
       {"disposition",direct["exit"] == 3 ? "missing_independent_property" : "reference_mismatch_or_probe_error"}});
+  if (reuse) result["standalone_reused"]=reused;
   if (direct["exit"] == 0) {
     if (!numeric)
       header=candidate_header(candidate,runtime);
@@ -746,7 +757,8 @@ void qualify_bulk_member(const J &batch,const std::string &id,const Path &work,c
   const bool numeric=native || profile=="mpfr-rounded" || profile=="gmp-integer" ||
       profile==corpus_program_profile || profile==boxed_profile || profile==json_program_profile || profile==native_file_profile;
   check(!numeric || batch["freeze"][native ? "native_scope" : "numeric_scope"].isObject(),"The worker requires its scope freeze");
-  qualify_candidate(candidate,batch["freeze"]["runtime"],batch["parent"].asString(),out);
+  qualify_candidate(candidate,batch["freeze"]["runtime"],batch["parent"].asString(),out,
+                   batch["freeze"]["standalone_reuse"][id]);
 }
 
 J exercise_boxed_development(const J &candidate,const J &runtime,const Path &parent,const Path &out) {
@@ -775,7 +787,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
   auto native_funnel=object();
   std::set<std::string> fingerprints;
   std::map<std::string,std::vector<J>> expression_groups;
-  unsigned attempts=0, executed=0, qualified=0, terminal=0;
+  unsigned attempts=0, executed=0, qualified=0, terminal=0, reused=0;
   for (const auto &job : status["jobs"]) {
     attempts+=job["attempts"].asUInt();
     terminal+=job["state"] == "done";
@@ -783,6 +795,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
     const auto disposition=result.isObject() ? result["disposition"].asString() : job["state"].asString();
     dispositions[disposition]=dispositions[disposition].asUInt()+1;
     executed+=result["candidate_executed"].asBool();
+    reused+=!result["standalone_reused"].isNull();
     const auto &profile = result["candidate"]["profile"];
     if (profile["id"]=="native-abi-batch" || profile["id"]==stdlib_bulk_profile || profile["id"]==gsl_bulk_profile) {
       auto &family=native_funnel[profile["method"].asString()];
@@ -832,6 +845,7 @@ J finish_bulk_status(const Path &work,const J &status,const J &batch,const J &ex
   summary["execution"]=object({{"scheduled",status["jobs"].size()},{"attempts",attempts},{"native_candidate_executions",executed},
       {"ordinary_qualified",qualified},{"distinct_new_provisional",selected.size()},
       {"terminal_jobs",terminal},{"dispositions",dispositions},{"model_calls",0},{"per_symbol_manual_decisions",0}});
+  if (batch["freeze"].isMember("standalone_reuse")) summary["execution"]["reused_standalone_receipts"]=reused;
   summary["selected"]=selected;
   if (batch["freeze"].isMember("native_scope")) {
     for (const auto &selected_row : selected) {

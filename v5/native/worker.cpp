@@ -421,8 +421,18 @@ Result launch(const Job &job, const Path &work, const Path &out,
            sample_application() / "provenance.json", main_repo / ".deps",
            main_repo / "reasoning", integrated()})
     ro(f);
-  for (auto &f : native_tools)
-    ro(main_repo / "build/native" / f);
+  const auto dependencies=main_repo/".deps";
+  const auto resolved_dependencies=fs::canonical(dependencies);
+  // Build-time ELF RUNPATHs may still name the canonical checkout when the
+  // installed planner is reached through a worktree-relative alias.
+  if (resolved_dependencies!=dependencies)
+    ro(resolved_dependencies);
+  for (const auto &f : native_tools) {
+    const auto tool=main_repo/"build/native"/f;
+    ro(tool);
+    const auto resolved=fs::canonical(tool);
+    if (resolved!=tool) ro(resolved);
+  }
   for (const auto &f : mime_inputs())
     ro(f);
   ro(verified_base());
@@ -468,6 +478,8 @@ Result launch(const Job &job, const Path &work, const Path &out,
       // can use the selected member's additional materialization files.
       for (const auto &file : bulk_runtime_files(batch["freeze"]["runtime"]))
         ro(file);
+      const auto &reused=batch["freeze"]["standalone_reuse"][job.name];
+      if (!reused.isNull()) ro(reused["path"].asString());
       const auto &reserved=batch["candidates"][job.name];
       if (reserved["profile"]["id"]==native_file_profile) {
         const auto stage=native_file_header_stage(batch["freeze"]["runtime"]["native-file-header-stage"]);
