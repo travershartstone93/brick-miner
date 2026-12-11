@@ -9,6 +9,7 @@
 
 namespace numeric_native {
 namespace wire=unllm::standard_program;
+struct AmbiguousWire {};
 inline std::string compact(const V &v) {
   Json::StreamWriterBuilder b; b["indentation"]=""; return Json::writeString(b,v);
 }
@@ -59,7 +60,7 @@ inline V decode_choices(const V &encoded,const V &choices,unsigned depth) {
     std::optional<V> candidate;
     try { candidate=decode_as(encoded,type,depth); }
     catch(const Refusal &) { continue; }
-    require(!found || compact(*found)==compact(*candidate));
+    if(found && compact(*found)!=compact(*candidate)) throw AmbiguousWire{};
     found=std::move(candidate);
   }
   require(found.has_value());return *found;
@@ -74,7 +75,7 @@ inline V decode_arguments(const V &encoded,const V &patterns) {
       for(unsigned i=0;i<pattern.size();++i) candidate.append(decode_as(encoded[i],pattern[i],0));
     } catch(const Refusal &) { matches=false; }
     if(!matches) continue;
-    require(!found || compact(*found)==compact(candidate));
+    if(found && compact(*found)!=compact(candidate)) throw AmbiguousWire{};
     found=std::move(candidate);
   }
   require(found.has_value());return *found;
@@ -123,6 +124,7 @@ template<class Entry> int standard_file(const char *input,const char *output,Ent
     catch(const std::runtime_error &) { throw Refusal{}; }
     publish(output,result);return 0;
   } catch(const Refusal &) {return 2;}
+    catch(const AmbiguousWire &) {return 2;}
     catch(const std::exception &) {return 3;}
 }
 } // namespace numeric_native
