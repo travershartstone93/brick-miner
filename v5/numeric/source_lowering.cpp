@@ -12,7 +12,7 @@ using namespace miner;
 // are never copied into executable expressions.
 class Lower {
   const J &proof;
-  std::map<std::string,unsigned> functions,active,locals;
+  std::map<std::string,unsigned> functions,locals;
   unsigned serial=0,nodes=0;
   std::set<unsigned> visited,visiting;
   std::map<unsigned,std::set<unsigned>> edges;
@@ -265,6 +265,7 @@ int main(int argc,char **argv) {
         const auto formula=parse(pinned_bytes(row["claim"]["closed_formula"],1024*1024));
         check(sha(dump(formula,false))==hash && formula["entry"]==id["qualified_symbol"],"formula identity mismatch");
         const auto source=Lower(formula).emit();
+        check(source==Lower(formula).emit(),"nondeterministic lowering");
         save(dir/"program.cpp",source);save(dir/"closed_formula_native.hpp",header);
         result["source"]=pinned_file(dir/"program.cpp");++emitted;
         phase="compile";
@@ -284,6 +285,7 @@ int main(int argc,char **argv) {
         phase="execute";
         const auto input=pinned_bytes(cases[0u]["input"],256*1024),bad=pinned_bytes(cases[1u]["input"],256*1024);
         const auto expected=parse(pinned_bytes(cases[0u]["expected"],1024*1024));
+        check(cases.size()==2 && cases[0u]["kind"]=="positive" && cases[1u]["kind"]=="refusal","changed case envelope");
         auto tests=array();
         const auto positive=invocation(dir/"program",dir/"positive",input,&expected,true);
         tests.append(positive);result["tests"]=tests;
@@ -305,6 +307,7 @@ int main(int argc,char **argv) {
     }
     check(total==preflight["prepared_source_fragments"].asUInt(),"fragment denominator changed");
     check(sha(bytes(manifest))==argv[3] && pinned_file(compiler)==compiler_pin &&
+      pinned_file(reference)==report["reference_worker"] && pinned_file(fs::canonical("/proc/self/exe"))==report["worker"] &&
       sha(bytes(root/"v5/numeric/closed_formula_native.hpp"))==report["runtime_header_sha256"].asString(),"input pin changed");
     report["pins_preserved"]=true;write(work/"e4d-results.json",report);
     std::cout<<dump(object({{"prepared",total},{"emitted",emitted},{"compiled",compiled},{"verified",verified},{"positive_rows",positives},{"refusals",refusals}}));
