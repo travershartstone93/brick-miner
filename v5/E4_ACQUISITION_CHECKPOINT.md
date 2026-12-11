@@ -26,3 +26,20 @@ Avoid treating the 589 native-family verifier holds as ready candidates. The num
 Use the existing C++ v5-numeric-source-evidence preflight to recheck the closed-formula proofs and frozen case files; collect the complete prepared-fragment IR, observed types and domains for a native lowering feasibility review. Reuse the same ordinary standard-file transport and do not introduce an embedded interpreter. A prospective C++ lowerer must execute code independently of the existing C++ reference evaluator, preserve bounded types, arithmetic, refusal and atomic publication, and distinguish source-derived reimplementation from extraction of an existing executable. Reference-model replay is not candidate execution, qualification or novelty evidence. Do not hand-write a target-specific implementation per fragment to raise the score.
 
 No eligibility gate is relaxed. No source plan, authority, public witness, catalog or historical evidence is rewritten. The one-approval campaign draft still requires separate integration and validation; existing launch grants are not inherited. If the next family does not yield a reusable construction mechanism, reassess rather than indefinitely refining one source family.
+
+## E4c–E4d: source-derived native lowering
+
+The pinned numerical reference preflight passed 27 prepared fragments, 924 positive rows and 27 reference refusal controls, with zero native service executions. E4d then used the shared C++ lowering mechanism at revision `15d4dffc58a693540992c50f0402b7be635e2291` to generate and compile all 27 standalone programs. All 924 frozen positive rows and 54 native refusal invocations passed. All 27 programs retained separate source identities, but the executable hashes deduplicate to 26: gf_int and symmetric_residue have identical executable SHA-256 values. This is a concrete alias warning, not semantic novelty scoring.
+
+- Returned E4d receipt SHA-256: `5d6070c68a741f1c3eb0a29d5db7d7c56a815baeebd00ae624f4ce86d84a7e67`.
+- Lowerer worker SHA-256: `27258e658aa3471d04ce9494249bd9412e08491f726a39a45329b14c1a35e4dd`.
+- Runtime header SHA-256: `873df631f26dd60eb0f22802692a5168ff83cc3abe64175db4734c6a4c54646c`.
+- Reference worker SHA-256: `38ce562d7086f118714b9975d75e0c919b8133a49efa17271d04b80ceb85b158`.
+
+No generated formula calls the existing reference evaluator at runtime. The experiment compares against the retained reference outputs rather than proving equivalence to the signed source throughout its entire domain. Source-derived C++ reimplementation is a separate acquisition method, not extraction of an existing native executable. The development input/output format is not the ordinary standard transport. Qualification credit remains zero.
+
+## E4e: existing standard ABI development check
+
+The new explicit `--execute-standard-development` mode generates the same formula bodies, exposes `unllm_standard_file_1` through a shared library, and links an ordinary ABI-shaped development caller. It verifies the unchanged shared transport and service-header pins and projects the original frozen case inputs and expected outputs into existing transport kinds. Typed lists use list/nil, tuples use vector, Booleans use truth/nil; the nested retained contract must disambiguate nil. Ambiguous interpretations are refused. The nested observed argument and result patterns are retained with each receipt, not presented as an already admitted catalog contract.
+
+The same 27-fragment denominator and 924 reference rows are retained. Target 162 native refusal invocations (wrong arity with present and absent destinations, malformed JSON, repeated row identity, wrong type, late out-of-domain row). Execution remains bounded and network-isolated. The experiment has no authority to publish a package, enroll or qualify new bindings, or change the common transport. Record the first blocker and compare the original lowering source hash for each fragment against E4d. A successful ABI test would still leave ordinary consumer metadata, rights/closure evidence, novelty and exact-removal acceptance open. Do not count a transport-only development result as new usable corpus capability.
