@@ -463,7 +463,7 @@ int prepare_handoff(const Path &manifest,const std::string &manifest_sha,
         const auto &test=observed.at(name),&id=row["identity"],&claim=row["claim"],&cases=row["cases"];
         const auto &profile=profiles.at(name),&formula=formulas.at(name);
         check(test["identity"]==id && test["status"]=="verified_development_program" &&
-          test["profile"]==profile && test["tests"].isArray() && test["tests"].size()==7,
+          dump(test["profile"],false)==dump(profile,false) && test["tests"].isArray() && test["tests"].size()==7,
           "development result crosses formula or nested type scope");
         const auto original_source=Lower(formula).emit();
         const auto emitted=Lower(formula).emit(&profile);
@@ -490,8 +490,8 @@ int prepare_handoff(const Path &manifest,const std::string &manifest_sha,
         const auto ledger=load_pin(cases[0u]["join"]);
         const auto &positive=test["tests"][0u];
         check(positive["status"]=="passed" && positive["exit_code"]==0 &&
-          positive["expected_refusal"]==false && positive["checked_rows"]==input["rows"].size() &&
-          ledger.size()==input["rows"].size() && load_pin(positive["output"],1024*1024)==output_value,
+          positive["expected_refusal"]==false && positive["checked_rows"].asUInt()==input["rows"].size() &&
+          ledger.size()==input["rows"].size() && dump(load_pin(positive["output"],1024*1024),false)==dump(output_value,false),
           "frozen result differs from retained development output");
         unsigned signed_rows=0;
         for(const auto &item:ledger) signed_rows+=item["origin"]!="independent_formula_variation";
@@ -610,7 +610,8 @@ int main(int argc,char **argv) {
       return prepare_handoff(fs::canonical(argv[2]),argv[3],fs::canonical(argv[4]),argv[5],fs::absolute(argv[6]));
     const bool standard=argc==6 && std::string(argv[1])=="--execute-standard-development";
     check(argc==6 && (standard || std::string(argv[1])=="--execute-development"),
-      "usage: v5-numeric-source-lowering --execute-development|--execute-standard-development MANIFEST SHA256 COMPILER_SHA256 NEW_OUTPUT");
+      "usage: v5-numeric-source-lowering --execute-development|--execute-standard-development MANIFEST SHA256 COMPILER_SHA256 NEW_OUTPUT\n"
+      "       v5-numeric-source-lowering --prepare-standard-handoff MANIFEST SHA256 RECEIPT RECEIPT_SHA256 NEW_OUTPUT");
     const auto manifest=fs::canonical(argv[2]),work=fs::absolute(argv[5]);
     check_corpus(work);
     check(fs::canonical(work.parent_path())==work.parent_path() && !fs::exists(work),"fresh output required");
