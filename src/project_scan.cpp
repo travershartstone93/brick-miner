@@ -453,9 +453,17 @@ struct Factory : tooling::FrontendActionFactory {
 struct PublicInventory : MatchFinder::MatchCallback {
     fs::path root;
     std::string module_prefix;
-    std::set<std::string> entered;
+    bool bulk;
+    std::set<std::string> entered, dependencies;
     std::map<std::tuple<std::string,unsigned,unsigned,std::string,std::string>,json::Object> records;
-    explicit PublicInventory(const fs::path &path) : root(path), module_prefix(path.string() + "/") {}
+    explicit PublicInventory(const fs::path &path, bool bulk)
+        : root(path), module_prefix(path.string() + "/"), bulk(bulk) {}
+
+    bool header(const std::string &member) const {
+        if (member.empty() || (!bulk && fs::path(member).has_parent_path())) return false;
+        const auto suffix = fs::path(member).extension();
+        return suffix == ".h" || (bulk && (suffix == ".hpp" || suffix == ".hxx"));
+    }
 
     // Clang prints locations of anonymous types in spellings and owning scopes.
     std::string member_relative(std::string text) const {
@@ -476,7 +484,7 @@ struct PublicInventory : MatchFinder::MatchCallback {
         auto &sm = ctx.getSourceManager();
         const auto loc = sm.getExpansionLoc(decl.getLocation());
         const auto member = source_member(sm, loc, root);
-        if (member.empty() || fs::path(member).has_parent_path() || fs::path(member).extension() != ".h") return;
+        if (!header(member)) return;
         std::string owner;
         for (auto *scope = decl.getDeclContext(); !scope->isTranslationUnit(); scope = scope->getParent()) {
             if (scope->isFunctionOrMethod()) return;
@@ -498,6 +506,16 @@ struct PublicInventory : MatchFinder::MatchCallback {
         json::Object row{{"member",member},{"line",line},{"column",column},{"symbol",symbol},
             {"name",member_relative(decl.getNameAsString())},{"owner",member_relative(std::move(owner))},
             {"kind",category},{"signature",signature}};
+        if (bulk) {
+            if (const auto *fn = dyn_cast<FunctionDecl>(&decl)) {
+                row["canonical_signature"] =
+                    member_relative(fn->getType().getCanonicalType().getAsString(ctx.getPrintingPolicy()));
+                row["language_linkage"] = fn->isExternC() ? "C" : "C++";
+                row["external_linkage"] = fn->hasExternalFormalLinkage();
+                row["template"] = fn->isTemplated();
+                row["variadic"] = fn->isVariadic();
+            }
+        }
         if (const auto *doc = ctx.getRawCommentForAnyRedecl(&decl)) {
             const auto doc_member = source_member(sm, doc->getBeginLoc(), root);
             if (doc_member == member)
@@ -514,8 +532,13 @@ struct HeaderVisits : PPCallbacks {
     void FileChanged(SourceLocation loc, FileChangeReason reason, SrcMgr::CharacteristicKind, FileID) override {
         if (reason != EnterFile) return;
         auto member = source_member(sm, loc, inventory.root);
-        if (!member.empty() && !fs::path(member).has_parent_path() && fs::path(member).extension() == ".h")
+        if (inventory.header(member))
             inventory.entered.insert(std::move(member));
+        else if (inventory.bulk && member.empty() && loc.isValid()) {
+            const auto file = sm.getFileEntryRefForID(sm.getFileID(loc));
+            if (file && !file->getFileEntry().tryGetRealPathName().empty())
+                inventory.dependencies.insert(file->getFileEntry().tryGetRealPathName().str());
+        }
     }
 };
 
@@ -527,6 +550,9 @@ struct PublicAction : ASTFrontendAction {
         ci.getPreprocessor().addPPCallbacks(std::make_unique<HeaderVisits>(ci.getSourceManager(), inventory));
         finder.addMatcher(namedDecl(anyOf(functionDecl(), cxxRecordDecl(isDefinition()), enumDecl(isDefinition()),
                                          enumConstantDecl())).bind("public"), &inventory);
+        if (inventory.bulk)
+            finder.addMatcher(namedDecl(anyOf(recordDecl(unless(cxxRecordDecl())),
+                            typedefNameDecl(), varDecl(unless(parmVarDecl())))).bind("public"), &inventory);
         return finder.newASTConsumer();
     }
 };
@@ -538,9 +564,12 @@ struct PublicFactory : tooling::FrontendActionFactory {
 }
 
 int main(int argc, char **argv) try {
-    const bool public_headers = argc == 5 && std::string_view(argv[1]) == "--public-declarations";
+    const bool bulk_public = argc == 5 && std::string_view(argv[1]) == "--bulk-public-declarations";
+    const bool public_headers = bulk_public || (argc == 5 && std::string_view(argv[1]) == "--public-declarations");
     if (public_headers) { --argc; ++argv; }
-    if (argc != 4) throw Reject("Usage: brick-scan [--public-declarations] DB_DIRECTORY ABSOLUTE_TU ABSOLUTE_SOURCE_ROOT");
+    if (argc != 4)
+        throw Reject("Usage: brick-scan [--public-declarations | --bulk-public-declarations] "
+                     "DB_DIRECTORY ABSOLUTE_TU ABSOLUTE_SOURCE_ROOT");
     auto root = fs::canonical(argv[3]), file = fs::canonical(argv[2]);
     auto relative = file.lexically_relative(root);
     if (relative.empty() || *relative.begin() == "..") throw Reject("translation unit is outside the source root");
@@ -555,13 +584,14 @@ int main(int argc, char **argv) try {
     tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster("-resource-dir=" MINER_RESOURCE_DIR));
     tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster("-fparse-all-comments"));
     if (public_headers) {
-        PublicInventory inventory(root);
+        PublicInventory inventory(root, bulk_public);
         PublicFactory factory(inventory);
         if (tool.run(&factory) != 0) throw Reject("public-header translation unit could not be parsed");
         json::Array result;
         for (auto &entry : inventory.records) result.push_back(std::move(entry.second));
-        llvm::outs() << llvm::formatv("{0}\n", json::Value(json::Object{
-            {"entered",json::Array(inventory.entered)},{"declarations",std::move(result)}}));
+        json::Object report{{"entered",json::Array(inventory.entered)},{"declarations",std::move(result)}};
+        if (bulk_public) report["dependencies"] = json::Array(inventory.dependencies);
+        llvm::outs() << llvm::formatv("{0}\n", json::Value(std::move(report)));
         return 0;
     }
     Inventory inventory(root);

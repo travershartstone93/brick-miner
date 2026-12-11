@@ -1,5 +1,7 @@
 # V5 reconciliation and handoff
 
+The [project quickstart](../README.md#build-and-test) covers the current native tools. The [December 10 checkpoint](../README.md#v5-checkpoint) records the live catalog and the status of the single-run target. Earlier experiments below retain their original catalog pins.
+
 The November 27 testing harness supplement is active during V5. It calls for an inventory of existing native tests and then a shared runner and receipt slice. The November 27 research directions are deferred until after V5 evaluation. [Harness adoption](#testing-harness-adoption)
 
 The H1b worker qualified `first_matching_field` at four supplied requests. Six ordinary TSV-input variants passed 26 executions per catalog arm, and exact removal blocked every plan. [First-match qualification](#h1b-first-matching-field)
