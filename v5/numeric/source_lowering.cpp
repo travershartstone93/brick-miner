@@ -524,10 +524,10 @@ int prepare_handoff(const Path &manifest,const std::string &manifest_sha,
             detail["status"]=identity?"held_observed_identity":"held_constant_observations";++identity_holds;
           } else {
             auto retained=notices;
-            const auto prefix=source["archive_root"].asString().empty()?"":source["archive_root"].asString()+"/";
+            // SourceIndex retains the original archive member, including any root.
             for(const auto &e:formula["closure_evidence"]) {
               check(e["at"]["member"].isString() && e["at"]["sha256"].isString(),"missing source closure location");
-              retained.insert(prefix+e["at"]["member"].asString());
+              retained.insert(e["at"]["member"].asString());
             }
             const auto operation="source_derived_numeric_"+sha(name).substr(0,24);
             const auto runtime=object({{"entry","part.so"},{"files",object({{"part.so",service_hash}})}});
@@ -535,7 +535,7 @@ int prepare_handoff(const Path &manifest,const std::string &manifest_sha,
               claim["meaning_source"]["doc_opening"].asString();
             auto candidate=object({{"family",source["package"]},{"runtime_id","native-file-header-stage"},
               {"operation",operation},{"description",description},
-              {"declaration",object({{"symbol",id["qualified_symbol"]},{"member",prefix+id["member"].asString()},
+              {"declaration",object({{"symbol",id["qualified_symbol"]},{"member",id["member"]},
                 {"line",id["line"]},{"member_sha256",id["member_sha256"]},{"candidate_id",name}})},
               {"source",object({{"package",source["package"]},{"version",source["version"]},{"archive",source["archive"]},
                 {"signer",donor["signer"]},{"licenses",donor["release"]["licenses"]},
