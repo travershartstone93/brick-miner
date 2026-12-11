@@ -79,6 +79,9 @@ NUMERIC_SOURCE = v5/numeric/authenticated_source.cpp v5/numeric/source_index.cpp
 $(BUILD_DIR)/v5-numeric-source-evidence: $(NUMERIC_SOURCE) v5/numeric/source_evidence.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) $(shell pkg-config --cflags --libs tree-sitter libarchive) -ldl -o "$@"
 
+$(BUILD_DIR)/v5-numeric-source-lowering: v5/numeric/source_lowering.cpp v5/numeric/closed_formula_native.hpp $(BUILD_DIR)/host/common.o | $(BUILD_DIR)/v5-numeric-source-evidence
+	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -Isrc/host $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -o "$@"
+
 $(BUILD_DIR)/v5-pure-program-runtime: v5/numeric/python_capsule.cpp v5/program/archive.cpp v5/program/followthrough_source.cpp v5/program/followthrough.hpp $(BUILD_DIR)/host/common.o
 	$(CXX) $(CXXFLAGS) -std=c++20 -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc/host -Iv5/program $(HOST_FLAGS) $(filter %.cpp %.o,$^) $(HOST_LIBS) -larchive -o "$@"
 
