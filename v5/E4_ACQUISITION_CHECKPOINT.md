@@ -59,3 +59,13 @@ The existing native_file_programs corpus registration is passive. Do not mistake
 The handoff applies deterministic exact library hash holds, identical-profile exact forwarding-wrapper holds, and observed identity/constant holds. It derives prospective native-file candidates with existing standard ABI, nested observed type contracts, retained closure members, ordered case fixtures and explicit source_derived_cpp method. The output contains drafts, not an executable queue or launch plan. It assigns zero qualification and novelty credit, never alters the registry or catalog, and reports the first unresolved blocker. Full semantic equivalence remains unmeasured. Any future family admission must validate these drafts, retain source-derived implementation classification in publication, preserve all closure/notice evidence, enforce exact approval and run the existing standalone, ordinary emission, removal and independent consumer checks.
 
 Do not spend further iterations merely making this public numerical cohort pass. After the handoff audit, retain any unresolved admission holds and move to the outstanding cross-domain/generalized intake investigation. A new scored acquisition campaign must be independently frozen and authorized.
+
+### E4f measured result
+
+At revision b0c37088117d628385272e1160fda63e7f5855a4, authenticated source preparation replay matched all frozen declarations. All 27 fragments were audited with zero errors; 924 prior positive rows and 162 prior refusal invocations were rechecked, not newly executed. Twenty-three distinct-service-hash drafts retain 790 positive rows (53 signed upstream assertions) and 138 refusal fixtures. Four holds remain: gf_int is an exact binary alias of symmetric_residue; gf_from_int_poly is an exact forwarding alias of gf_trunc; dup_copy and dup_strip are observed identity holds, not proofs of full-domain equivalence.
+
+- E4f receipt SHA-256: c2733cf6c03ed83e1a02d35e94cd7abbcf8003ef6bf610df9f0ff80ad84dfd34
+- E4f worker SHA-256: b60ab82c438247f2cb52e43131e8df7367bd45515eb4885897eda0d7322d99da
+- Replayed source manifest SHA-256: f744e2a581d5182494fb267698dd6a0e6b65b6dfac79030460fc5e1253f9db93
+
+The handoff reports first_blocker=independent_novelty_and_family_admission_review, eligible_to_launch=false, candidate_attempts=0, qualification_credit=0, production_activation=false. Do not combine these 23 drafts with previous qualified counts or the 200-distinct threshold. Retain the original artifacts locally. The bounded E4 development cycle is concluded; autonomous acquisition and ordinary admission remain open. No source preparation, qualification authority or production catalog is changed by this checkpoint.
