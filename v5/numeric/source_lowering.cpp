@@ -307,6 +307,292 @@ J project_rows(const J &document,bool expected) {
   }
   return object({{"schema",document["schema"]},{"rows",out}});
 }
+// A handoff is a draft for independent review, never a qualification roster.
+// Reproduce the authenticated source preparation before projecting any record.
+J content_only(const J &value,unsigned depth=0) {
+  check(depth<=64,"source replay structure bound");
+  if(value.isObject()) {
+    if(value.size()==2 && value["path"].isString() && value["sha256"].isString())
+      return object({{"sha256",value["sha256"]}});
+    auto result=object();
+    for(const auto &key:value.getMemberNames()) result[key]=content_only(value[key],depth+1);
+    return result;
+  }
+  if(value.isArray()) {
+    auto result=array();
+    for(const auto &entry:value) result.append(content_only(entry,depth+1));
+    return result;
+  }
+  return value;
+}
+J file_ref(const Path &path,const std::string &hash) {
+  return object({{"path",path.string()},{"sha256",hash}});
+}
+J load_pin(const J &pin,std::uintmax_t limit=32*1024*1024) {
+  return parse(pinned_bytes(pin,limit));
+}
+std::map<std::string,J> prepared(const J &manifest) {
+  std::map<std::string,J> out;
+  check(manifest["schema"]=="unllm.native-file-program-source/1" &&
+    manifest["declarations"].isArray() && manifest["declarations"].size()<=4096,
+    "unexpected source manifest");
+  for(const auto &row:manifest["declarations"])
+    if(row["disposition"]=="prepared_source_fragment_pending_materialization")
+      check(out.emplace(row["identity"]["canonical_id"].asString(),row).second,"repeated prepared identity");
+  check(out.size()==manifest["counts"]["prepared_source_fragment_pending_materialization"].asUInt(),
+    "prepared denominator differs from manifest");
+  return out;
+}
+bool forwarding_alias(const J &outer,const J &inner) {
+  const auto &entry=outer["functions"][outer["entry"].asString()];
+  const auto &body=entry["body"],&params=entry["parameters"];
+  if(body.size()!=1 || body[0u].size()!=2 || body[0u][0u]!="return") return false;
+  const auto &call=body[0u][1u];
+  if(call.size()!=3 || call[0u]!="call" || call[1u]!=inner["entry"] || call[2u].size()!=params.size())
+    return false;
+  const auto &target=inner["functions"][inner["entry"].asString()];
+  if(target["parameters"].size()!=params.size() || target["defaults"]!=entry["defaults"]) return false;
+  for(unsigned i=0;i<params.size();++i)
+    if(call[2u][i]!=array({"local",params[i]})) return false;
+  for(const auto &key:inner["functions"].getMemberNames())
+    if(outer["functions"][key]!=inner["functions"][key]) return false;
+  return true;
+}
+J draft_cases(const J &input,const J &output,const J &bad) {
+  auto cases=array({object({{"bytes",dump(input,false)},{"expected",output}})});
+  const auto refuse=[&](const std::string &data,bool exists) {
+    cases.append(object({{"bytes",data},{"refuse",true},{"existing_destination",exists},
+      {"refusal_reason","Standard service refused the file"}}));
+  };
+  refuse(dump(bad,false),true);refuse(dump(bad,false),false);
+  refuse("{",true);
+  auto duplicate=input;const auto first=input["rows"][0u];
+  duplicate["rows"].append(first);refuse(dump(duplicate,false),true);
+  auto wrong=input;wrong["rows"][0u]["arguments"][0u]="not a numeric value";
+  refuse(dump(wrong,false),true);
+  auto late=input,last=first;last["id"]="late_invalid_domain_control";
+  last["arguments"][0u]=129;late["rows"].append(last);refuse(dump(late,false),true);
+  return cases;
+}
+int prepare_handoff(const Path &manifest,const std::string &manifest_sha,
+                    const Path &receipt_path,const std::string &receipt_sha,const Path &work) {
+  check_corpus(work);
+  check(fs::canonical(work.parent_path())==work.parent_path() && !fs::exists(work),"fresh handoff directory required");
+  const auto manifest_ref=file_ref(manifest,manifest_sha),receipt_ref=file_ref(receipt_path,receipt_sha);
+  const auto original=load_pin(manifest_ref),receipt=load_pin(receipt_ref);
+  check(receipt["schema"]=="unllm.numeric-standard-service-development/1" &&
+    receipt["manifest"]==manifest_ref && receipt["pins_preserved"]==true &&
+    receipt["qualification_credit"]==0 && receipt["production_activation"]==false &&
+    receipt["rows"].isArray() && receipt["rows"].size()<=4096,"unexpected or incomplete E4e receipt");
+  const auto reference=fs::canonical("/proc/self/exe").parent_path()/"v5-numeric-source-evidence";
+  const auto reference_pin=pinned_file(reference);
+  check(reference_pin["sha256"]==receipt["reference_worker"]["sha256"],"reference worker changed");
+  const auto design_ref=original["independent"]["inputs"];
+  const auto design=load_pin(design_ref);
+  check(design["schema"]=="unllm.numeric-source-evidence-plan/1","unexpected original source preparation plan");
+  check(fs::create_directory(work),"fresh handoff directory required");
+  auto report=object({{"schema","unllm.numeric-source-derived-handoff/1"},{"scope","draft only; no authority or catalog admission"},
+    {"source_manifest",manifest_ref},{"development_receipt",receipt_ref},{"source_preparation_plan",design_ref},
+    {"reference_worker",reference_pin},{"worker",pinned_file(fs::canonical("/proc/self/exe"))},
+    {"qualification_credit",0},{"candidate_attempts",0},{"eligible_to_launch",false},{"production_activation",false},
+    {"rows",array()},{"drafts",object()},{"source_replay_matched",false}});
+  const auto output=work/"e4f-results.json";
+  try {
+    const auto frozen=prepared(original);
+    check(!frozen.empty() && frozen.size()==receipt["rows"].size() &&
+      receipt["verified_development_programs"].asUInt()==frozen.size(),"development cohort incomplete");
+    const auto replay=work/"authenticated-replay";
+    const auto replayed=execute({reference.string(),design_ref["path"].asString(),design_ref["sha256"].asString(),replay.string()},
+      limits(600000));
+    save(work/"replay.stdout",replayed.out);save(work/"replay.stderr",replayed.err);
+    check(replayed.status==0 && !replayed.timed_out && !replayed.output_exhausted,
+      "authenticated preparation replay failed: "+replayed.err.substr(0,2048));
+    const auto fresh=load(replay/"source.json");
+    const auto reproduced=prepared(fresh);
+    check(fresh["source"]==original["source"] && fresh["counts"]==original["counts"] &&
+      fresh["inventory"]==original["inventory"] &&
+      content_only(fresh["declarations"])==content_only(original["declarations"]) &&
+      reproduced.size()==frozen.size(),"signed source replay differs from frozen declarations");
+    report["source_replay_matched"]=true;
+    report["replayed_manifest"]=pinned_file(replay/"source.json");
+    // Join the original authenticated release registry, not a license or
+    // source identity invented from the function name.
+    const auto registry=load_pin(design["registry"]);
+    const auto &source=original["source"];
+    J donor;
+    for(const auto &entry:registry["projects"]) if(entry["row"]["package"]==source["package"]) {
+      check(donor.isNull(),"repeated source in signed registry");donor=entry["source"];
+    }
+    check(donor.isObject() && donor["archive"]["artifact"]==source["archive"] &&
+      donor["binary"]["artifact"]==source["binary"] && donor["release"]["version"]==source["version"] &&
+      donor["recipe"]["artifact"]==source["recipe"] && donor["signature"]==source["signature"] &&
+      donor["keyring"]==source["keyring"] && donor["release"]["licenses"].isArray() &&
+      !donor["release"]["licenses"].empty() && donor["signer"].isString() && !donor["signer"].asString().empty(),
+      "signed release registry or license metadata differs");
+    for(const auto &license:donor["release"]["licenses"])
+      check(license.isString() && !license.asString().empty(),"invalid release license");
+    std::set<std::string> notices;
+    for(const auto &notice:source["licenses"]) {
+      check(notice["member"].isString() && notice["sha256"].isString(),"missing authenticated notice");
+      notices.insert(notice["member"].asString());
+    }
+    check(!notices.empty(),"missing source notices");
+    report["authenticated_source"]=source;
+    const auto header=bytes(root/"v5/numeric/closed_formula_native.hpp");
+    const auto bridge=bytes(root/"v5/numeric/closed_formula_standard.hpp");
+    const auto transport=bytes(root/"v5/fixtures/standard_program_transport.h");
+    const auto abi=bytes(root/"v5/fixtures/standard_program_service.h");
+    check(sha(header)==receipt["runtime_header_sha256"].asString() && sha(bridge)==receipt["bridge_sha256"].asString() &&
+      sha(transport)==receipt["transport_sha256"].asString() && sha(abi)==receipt["service_header_sha256"].asString(),
+      "native or transport header differs from tested receipt");
+    std::map<std::string,J> observed,formulas,profiles;
+    for(const auto &row:receipt["rows"])
+      check(observed.emplace(row["identity"]["canonical_id"].asString(),row).second,"repeated development identity");
+    for(const auto &[name,row]:frozen) {
+      const auto &now=reproduced.at(name);
+      const auto proof=load_pin(row["claim"]["closed_formula"],1024*1024);
+      check(proof==load_pin(now["claim"]["closed_formula"],1024*1024) &&
+        sha(dump(proof,false))==row["identity"]["closure_sha256"].asString(),"formula proof differs");
+      formulas.emplace(name,proof);profiles.emplace(name,profile_for(row["claim"],proof));
+    }
+    unsigned audited=0,rows_checked=0,refusal_checks=0,aliases=0,identity_holds=0,errors=0;
+    std::map<std::string,std::string> binary_representative;
+    for(const auto &[name,row]:frozen) {
+      auto detail=object({{"canonical_id",name},{"status","held"}});
+      try {
+        const auto &test=observed.at(name),&id=row["identity"],&claim=row["claim"],&cases=row["cases"];
+        const auto &profile=profiles.at(name),&formula=formulas.at(name);
+        check(test["identity"]==id && test["status"]=="verified_development_program" &&
+          test["profile"]==profile && test["tests"].isArray() && test["tests"].size()==7,
+          "development result crosses formula or nested type scope");
+        const auto original_source=Lower(formula).emit();
+        const auto emitted=Lower(formula).emit(&profile);
+        check(sha(original_source)==test["original_lowered_source_sha256"].asString() &&
+          pinned_bytes(test["source"],256*1024)==emitted,"native source reproduction differs");
+        const Path service=test["service"]["path"].asString(),source_file=test["source"]["path"].asString();
+        const auto service_hash=test["service"]["sha256"].asString();
+        check(service.filename()=="part.so" && source_file.filename()=="program.cpp" &&
+          service.parent_path()==source_file.parent_path(),"service crosses materialization");
+        (void)pinned_bytes(test["service"],32*1024*1024);
+        (void)pinned_bytes(test["program"],32*1024*1024);
+        for(const auto &[file,expected]:std::map<std::string,std::string>{
+          {"closed_formula_native.hpp",header},{"closed_formula_standard.hpp",bridge},
+          {"standard_program_transport.h",transport},{"standard_program_service.h",abi}})
+          check(bytes(service.parent_path()/file)==expected,"tested source header differs");
+        const auto symbols=run({"/usr/bin/nm","-D","--defined-only",service.string()},limits(10000));
+        const auto dynamic=run({"/usr/bin/readelf","-dW",service.string()},limits(10000));
+        check(symbols.find(" T unllm_standard_file_1\n")!=symbols.npos &&
+          dynamic.find("Library soname: [part.so]")!=dynamic.npos,"standard service ABI or soname missing");
+        check(cases.size()==2 && cases[0u]["kind"]=="positive" && cases[1u]["kind"]=="refusal","unexpected frozen cases");
+        const auto input=project_rows(load_pin(cases[0u]["input"],256*1024),false);
+        const auto output_value=project_rows(load_pin(cases[0u]["expected"],1024*1024),true);
+        const auto bad=project_rows(load_pin(cases[1u]["input"],256*1024),false);
+        const auto ledger=load_pin(cases[0u]["join"]);
+        const auto &positive=test["tests"][0u];
+        check(positive["status"]=="passed" && positive["exit_code"]==0 &&
+          positive["expected_refusal"]==false && positive["checked_rows"]==input["rows"].size() &&
+          ledger.size()==input["rows"].size() && load_pin(positive["output"],1024*1024)==output_value,
+          "frozen result differs from retained development output");
+        unsigned signed_rows=0;
+        for(const auto &item:ledger) signed_rows+=item["origin"]!="independent_formula_variation";
+        check(signed_rows>0 && signed_rows==row["checked_measures"]["signed_literal_rows"].asUInt(),"missing signed upstream assertions");
+        for(unsigned i=1;i<7;++i) {
+          const auto &neg=test["tests"][i];
+          check(neg["status"]=="passed" && neg["exit_code"]==2 &&
+            neg["expected_refusal"]==true && neg["destination_preserved"]==true &&
+            neg["existing_destination"].asBool()==(i!=2),"refusal receipt differs");
+        }
+        ++audited;rows_checked+=input["rows"].size();refusal_checks+=6;
+        detail["service_sha256"]=service_hash;detail["checked_rows"]=input["rows"].size();
+        detail["signed_literal_rows"]=signed_rows;
+        detail["original_lowered_source_sha256"]=sha(original_source);
+        const auto [prior,unique]=binary_representative.emplace(service_hash,name);
+        if(!unique) {
+          detail["status"]="held_exact_binary_alias";detail["alias_of"]=prior->second;++aliases;
+        } else {
+          std::string delegate;
+          for(const auto &[peer,other]:formulas)
+            if(peer!=name && profiles.at(peer)==profile && forwarding_alias(formula,other)) {delegate=peer;break;}
+          bool identity=true;std::set<std::string> values;
+          for(unsigned i=0;i<input["rows"].size();++i) {
+            const auto &args=input["rows"][i]["arguments"],&result=output_value["rows"][i]["values"];
+            identity&=args.size()==1 && args==result;values.insert(dump(result,false));
+          }
+          if(!delegate.empty()) {
+            detail["status"]="held_exact_forwarding_alias";detail["alias_of"]=delegate;++aliases;
+          } else if(identity || values.size()<2) {
+            detail["status"]=identity?"held_observed_identity":"held_constant_observations";++identity_holds;
+          } else {
+            auto retained=notices;
+            const auto prefix=source["archive_root"].asString().empty()?"":source["archive_root"].asString()+"/";
+            for(const auto &e:formula["closure_evidence"]) {
+              check(e["at"]["member"].isString() && e["at"]["sha256"].isString(),"missing source closure location");
+              retained.insert(prefix+e["at"]["member"].asString());
+            }
+            const auto operation="source_derived_numeric_"+sha(name).substr(0,24);
+            const auto runtime=object({{"entry","part.so"},{"files",object({{"part.so",service_hash}})}});
+            const auto description=id["qualified_symbol"].asString()+": "+
+              claim["meaning_source"]["doc_opening"].asString();
+            auto candidate=object({{"family",source["package"]},{"runtime_id","native-file-header-stage"},
+              {"operation",operation},{"description",description},
+              {"declaration",object({{"symbol",id["qualified_symbol"]},{"member",prefix+id["member"].asString()},
+                {"line",id["line"]},{"member_sha256",id["member_sha256"]},{"candidate_id",name}})},
+              {"source",object({{"package",source["package"]},{"version",source["version"]},{"archive",source["archive"]},
+                {"signer",donor["signer"]},{"licenses",donor["release"]["licenses"]},
+                {"notice_members",string_array(Strings(retained.begin(),retained.end()))}})},
+              {"profile",object({{"id","standard-program-file/1"},{"method","source_derived_cpp"},{"from","application/json"},
+                {"scope","Bounded ordered neutral values under the retained nested formula contract. Atomic ordered output or refusal."},
+                {"output_file_limit_bytes",1024*1024}})},
+              {"materialization",object({{"files",object({{"part.so",test["service"]}})}})},
+              {"adapter_sha256",sha(abi)},
+              {"standard_program",object({{"operation",id["qualified_symbol"]},{"standard_anchor","source:"+name},
+                {"standard_sha256",id["closure_sha256"]},{"signature",profile["signature"]},
+                {"effects",array({"bounded_value_only"})},{"runtime",runtime}})},
+              {"semantics",object({{"operation",name},{"input_role",dump(claim["argument_roles"],false)},
+                {"output_role","One bounded typed formula result per input row."}})},
+              {"source_claim",object({{"signature",profile["signature"]},{"nested_contract",profile},
+                {"origin",object({{"method","source_derived_cpp"},{"source_manifest",manifest_ref},
+                  {"replayed_source",report["replayed_manifest"]},{"development_receipt",receipt_ref},
+                  {"closed_formula",claim["closed_formula"]},{"normalized_formula_sha256",id["normalized_formula_sha256"]},
+                  {"probe_signature_sha256",id["probe_signature_sha256"]},{"generated_source",test["source"]},
+                  {"case_ledger",cases[0u]["join"]}})},
+                {"closure_evidence",formula["closure_evidence"]},{"independent_rows",signed_rows},
+                {"reference_rows",input["rows"].size()}})},
+              {"cases",draft_cases(input,output_value,bad)}});
+            const auto job="family-bulk-"+sha(dump(array({"unllm.numeric-source-derived-cpp/1",name,id["closure_sha256"],profile}),false)).substr(0,24);
+            check(!report["drafts"].isMember(job),"repeated draft job");
+            report["drafts"][job]=candidate;
+            detail["status"]="draft_pending_independent_novelty_and_admission";
+            detail["draft_id"]=job;detail["draft_sha256"]=sha(dump(candidate,false));
+          }
+        }
+      } catch(const std::exception &error) {detail["status"]="audit_error";detail["diagnostic"]=error.what();++errors;}
+      report["rows"].append(detail);
+    }
+    report["prepared_fragments"]=static_cast<unsigned>(frozen.size());
+    report["audited_fragments"]=audited;
+    report["verified_prior_positive_rows"]=rows_checked;
+    report["verified_prior_refusal_invocations"]=refusal_checks;
+    report["exact_alias_holds"]=aliases;report["identity_or_constant_holds"]=identity_holds;
+    report["draft_count"]=report["drafts"].size();report["errors"]=errors;
+    check(audited==frozen.size() && rows_checked==receipt["checked_positive_rows"].asUInt() &&
+      refusal_checks==receipt["passed_refusal_invocations"].asUInt() && !errors,
+      "handoff audit incomplete");
+    check(sha(bytes(manifest))==manifest_sha && sha(bytes(receipt_path))==receipt_sha &&
+      pinned_file(reference)==reference_pin,"handoff input changed");
+    report["pins_preserved"]=true;
+    report["first_blocker"]="independent_novelty_and_family_admission_review";
+    write(output,report);
+    std::cout<<dump(object({{"audited",audited},{"drafts",report["draft_count"]},{"aliases",aliases},
+      {"identity_or_constant",identity_holds},{"positive_rows",rows_checked},{"prior_refusal_invocations",refusal_checks},
+      {"qualification_credit",0}}));
+    return 0;
+  } catch(const std::exception &error) {
+    report["first_blocker"]=error.what();write(output,report);
+    std::cerr<<error.what()<<'\n';return 1;
+  }
+}
+
 constexpr auto standard_driver=R"cpp(#include "standard_program_service.h"
 #include <iostream>
 int main(int argc,char **argv) {
@@ -320,6 +606,8 @@ int main(int argc,char **argv) {
 int main(int argc,char **argv) {
   using namespace miner;
   try {
+    if(argc==7 && std::string(argv[1])=="--prepare-standard-handoff")
+      return prepare_handoff(fs::canonical(argv[2]),argv[3],fs::canonical(argv[4]),argv[5],fs::absolute(argv[6]));
     const bool standard=argc==6 && std::string(argv[1])=="--execute-standard-development";
     check(argc==6 && (standard || std::string(argv[1])=="--execute-development"),
       "usage: v5-numeric-source-lowering --execute-development|--execute-standard-development MANIFEST SHA256 COMPILER_SHA256 NEW_OUTPUT");
