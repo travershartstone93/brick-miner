@@ -152,7 +152,7 @@ class Lower {
   }
 public:
   explicit Lower(const J &p):proof(p) {}
-  std::string emit() {
+  std::string emit(const J *profile=nullptr) {
     check(proof["schema"]=="unllm.numeric-closed-formula/1" && proof["functions"].isObject() &&
       !proof["functions"].empty() && proof["functions"].size()<=32,"unsupported formula envelope");
     const auto &defs=proof["functions"];
@@ -174,7 +174,13 @@ public:
       code+=block(def["body"],"frame")+"return V{};\n}\n";
     }
     for(const auto &[name,id]:functions) acyclic(id);
-    code+="}\nint main(int argc,char** argv){return file_main(argc,argv,fn"+std::to_string(functions.at(proof["entry"].asString()))+");}\n";
+    code+="}\n";
+    const auto entry="fn"+std::to_string(functions.at(proof["entry"].asString()));
+    if(profile) {
+      const auto spec=dump(*profile,false);
+      check(spec.find(")numwire\"")==spec.npos,"unsafe embedded profile delimiter");
+      code+="#include \"closed_formula_standard.hpp\"\nextern \"C\" int unllm_standard_file_1(const char* input,const char* output){return standard_file(input,output,"+entry+",R\"numwire("+spec+")numwire\");}\n";
+    } else code+="int main(int argc,char** argv){return file_main(argc,argv,"+entry+");}\n";
     check(code.size()<=256*1024,"generated source bound");return code;
   }
 };
@@ -188,7 +194,7 @@ RunOptions limits(int ms,bool probe=false) {
   RunOptions opts;opts.wall_ms=ms;opts.max_output_bytes=128*1024;opts.own_process_group=true;opts.probe_limits=probe;return opts;
 }
 J pinned_file(const Path &p) {return object({{"path",p.string()},{"sha256",sha(bytes(p))}});}
-J invocation(const Path &program,const Path &dir,const std::string &input,const J *expected,bool existing) {
+J invocation(const Path &program,const Path &dir,const std::string &input,const J *expected,bool existing,const Path &service={}) {
   check(fs::create_directory(dir) && fs::create_directory(dir/"published"),"fresh case required");
   save(dir/"input.json",input);
   const auto destination=dir/"published"/"result.json";
@@ -196,6 +202,7 @@ J invocation(const Path &program,const Path &dir,const std::string &input,const 
   if(existing) save(destination,sentinel);
   auto cmd=sandbox(program);
   cmd.insert(cmd.end()-1,{"--ro-bind",(dir/"input.json").string(),"/input","--bind",(dir/"published").string(),"/out","--chdir","/out"});
+  if(!service.empty()) cmd.insert(cmd.end()-1,{"--ro-bind",service.string(),"/runtime/part.so"});
   append(cmd,{"/input","/out/result.json"});
   const auto r=execute(cmd,limits(10000,true));
   save(dir/"stdout",r.out);save(dir/"stderr",r.err);
@@ -216,12 +223,106 @@ J invocation(const Path &program,const Path &dir,const std::string &input,const 
   return result;
 }
 
+// Use the existing standard transport kinds. The additional nested type
+// contract is retained as development metadata; it is not a qualified
+// catalog signature or a new transport version.
+void wire_kinds(const J &type,std::set<std::string> &out,unsigned depth=0) {
+  check(depth<=8 && type.isObject() && type["type"].isString(),"unsupported observed type");
+  const auto k=type["type"].asString();
+  if(k=="integer") out.insert("integer");
+  else if(k=="boolean") {out.insert("nil");out.insert("truth");}
+  else if(k=="null") out.insert("nil");
+  else {
+    check((k=="list" || k=="tuple") && type["element_types"].isArray(),"unsupported observed sequence type");
+    out.insert(k=="list"?"list":"vector");if(k=="list") out.insert("nil");
+    for(const auto &element:type["element_types"]) {
+      std::set<std::string> nested;wire_kinds(element,nested,depth+1);
+    }
+  }
+}
+J profile_for(const J &claim,const J &proof) {
+  const auto &patterns=claim["argument_types_observed"],&results=claim["result_types_observed"];
+  const auto &def=proof["functions"][proof["entry"].asString()];
+  const auto arity=def["parameters"].size(),required=arity-def["defaults"].size();
+  check(patterns.isArray() && !patterns.empty() && results.isArray() && !results.empty() &&
+        arity<=8 && required<=arity,"missing observed contract");
+  std::vector<std::set<std::string>> kinds(arity);
+  for(const auto &pattern:patterns) {
+    check(pattern.isArray() && pattern.size()>=required && pattern.size()<=arity,"observed arity outside formula signature");
+    for(unsigned i=0;i<pattern.size();++i) wire_kinds(pattern[i],kinds[i]);
+  }
+  auto args=array();for(const auto &slot:kinds) {
+    check(!slot.empty(),"unobserved parameter");
+    args.append(string_array(Strings(slot.begin(),slot.end())));
+  }
+  std::set<std::string> result_kinds;
+  for(const auto &type:results) wire_kinds(type,result_kinds);
+  const auto &domain=claim["domain"];
+  check(domain["maximum_absolute_integer_atom"]==128 && domain["maximum_container_length"]==8 &&
+    domain["maximum_iteration_steps"]==8000 && domain["maximum_arguments"].asUInt()==arity,"unexpected numeric domain");
+  auto sig=object({{"arguments",args},{"required",required},{"values",array({string_array(Strings(result_kinds.begin(),result_kinds.end()))})},
+    {"nonzero_arguments",array()},{"input_limits",object({{"numeric_magnitude",128},{"sequence_length",8},
+      {"tree_nodes",12000},{"depth",8},{"text_bytes",4096},{"id_bytes",4096},{"tagged_integers",false}})}});
+  return object({{"signature",sig},{"argument_patterns",patterns},{"result_patterns",results}});
+}
+// Independent projection of frozen evidence: this code does not call the
+// service bridge, native formula or reference interpreter for expected values.
+J expected_wire(const J &value,unsigned depth=0) {
+  check(depth<=8,"frozen result depth");
+  if(value.isNull()) return {};
+  if(value.isBool()) return value.asBool()?J(true):J{};
+  if((value.type()==Json::intValue || value.type()==Json::uintValue) && value.isInt64()) return value;
+  check(value.isObject() && value.size()==1,"unsupported frozen result");
+  const auto key=value.getMemberNames().front();
+  check((key=="list" || key=="tuple") && value[key].isArray(),"unsupported frozen result collection");
+  auto items=array();for(const auto &item:value[key]) items.append(expected_wire(item,depth+1));
+  if(key=="list" && items.empty()) return {};
+  return object({{key=="list"?"list":"vector",items}});
+}
+J atom_wire(const J &a,unsigned depth=0) {
+  check(depth<=8 && a.isObject() && a["type"].isString(),"bad frozen atom");
+  const auto kind=a["type"].asString();
+  if(kind=="integer") {
+    const auto text=a["value"].asString();const auto n=std::stoll(text);
+    check(a.size()==2 && text==std::to_string(n) && n>=-128 && n<=128,"bad frozen integer");
+    return J(Json::Int64(n));
+  }
+  if(kind=="bool") {
+    check(a.size()==2 && a["value"].isBool(),"bad frozen Boolean");
+    return a["value"].asBool()?J(true):J{};
+  }
+  if(kind=="none") {check(a.size()==1,"bad frozen null");return {};}
+  check((kind=="List" || kind=="Tuple") && a.size()==2 && a["items"].isArray() && a["items"].size()<=8,"bad frozen sequence");
+  auto items=array();for(const auto &item:a["items"]) items.append(atom_wire(item,depth+1));
+  if(kind=="List" && items.empty()) return {};
+  return object({{kind=="List"?"list":"vector",items}});
+}
+J project_rows(const J &document,bool expected) {
+  const auto key=expected?"values":"arguments";
+  auto out=array();
+  for(const auto &row:document["rows"]) {
+    auto items=array();
+    for(const auto &item:row[key]) items.append(expected?expected_wire(item):atom_wire(item));
+    out.append(object({{"id",row["id"]},{key,items}}));
+  }
+  return object({{"schema",document["schema"]},{"rows",out}});
+}
+constexpr auto standard_driver=R"cpp(#include "standard_program_service.h"
+#include <iostream>
+int main(int argc,char **argv) {
+  if(argc!=3) return 3;
+  const auto result=unllm_standard_file_1(argv[1],argv[2]);
+  if(result==2) {std::cerr<<"numeric development refusal\n";return 2;}
+  return result==0?0:3;
+}
+)cpp";
 } // namespace
 int main(int argc,char **argv) {
   using namespace miner;
   try {
-    check(argc==6 && std::string(argv[1])=="--execute-development",
-      "usage: v5-numeric-source-lowering --execute-development MANIFEST SHA256 COMPILER_SHA256 NEW_OUTPUT");
+    const bool standard=argc==6 && std::string(argv[1])=="--execute-standard-development";
+    check(argc==6 && (standard || std::string(argv[1])=="--execute-development"),
+      "usage: v5-numeric-source-lowering --execute-development|--execute-standard-development MANIFEST SHA256 COMPILER_SHA256 NEW_OUTPUT");
     const auto manifest=fs::canonical(argv[2]),work=fs::absolute(argv[5]);
     check_corpus(work);
     check(fs::canonical(work.parent_path())==work.parent_path() && !fs::exists(work),"fresh output required");
@@ -238,18 +339,30 @@ int main(int argc,char **argv) {
     check(checked.status==0 && !checked.timed_out && !checked.output_exhausted,"source reference verification failed: "+checked.err);
     const auto preflight=parse(checked.out);
     check(preflight["preflight"]=="passed","source verification not passed");
-    const auto flags=run({"/usr/bin/pkg-config","--cflags","--libs","jsoncpp"},limits(10000));
+    const auto flags=run(standard?Strings{"/usr/bin/pkg-config","--cflags","--libs","Qt6Core","jsoncpp"}:
+      Strings{"/usr/bin/pkg-config","--cflags","--libs","jsoncpp"},limits(10000));
     Strings cppflags;
     std::istringstream words(flags);
     for(std::string token;words>>token;) {
-      check(std::regex_match(token,std::regex("(-I/usr/include(/[A-Za-z0-9_+./-]+)?|-L/usr/lib(/[A-Za-z0-9_+./-]+)?|-ljsoncpp)")),"unexpected jsoncpp compiler flag");
+      check(std::regex_match(token,std::regex("(-I/usr/include(/[A-Za-z0-9_+./-]+)?|-I/usr/lib/qt6/mkspecs/[A-Za-z0-9_+./-]+|-L/usr/lib(/[A-Za-z0-9_+./-]+)?|-ljsoncpp|-lQt6Core|-DQT_[A-Z0-9_]+|-pthread)")),"unexpected jsoncpp compiler flag");
       cppflags.push_back(token);
     }
     const auto header=bytes(root/"v5/numeric/closed_formula_native.hpp");
+    const auto bridge=standard?bytes(root/"v5/numeric/closed_formula_standard.hpp"):std::string{};
+    const auto transport=standard?bytes(root/"v5/fixtures/standard_program_transport.h"):std::string{};
+    const auto abi=standard?bytes(root/"v5/fixtures/standard_program_service.h"):std::string{};
+    if(standard) check(sha(transport)=="d1139f886b0b572c65bbf10427a54508cc39556042cf58b062b60f3f6aa5cc52" &&
+      sha(abi)=="d3c6b2d615dcb2da738085f3337ea66e2a3efdd43c22b76974e0bc459e338210","common transport or ABI changed");
+    const auto receipt=work/(standard?"e4e-results.json":"e4d-results.json");
     check(fs::create_directory(work),"fresh output required");
     auto report=object({{"schema","unllm.numeric-source-lowering-development/1"},{"scope","source-derived native development; numeric evidence wire only; zero qualification or novelty credit"},
       {"manifest",object({{"path",manifest.string()},{"sha256",argv[3]}})},{"reference",preflight},{"reference_worker",pinned_file(reference)},
       {"compiler",compiler_pin},{"worker",pinned_file(fs::canonical("/proc/self/exe"))},{"runtime_header_sha256",sha(header)},{"rows",array()}});
+    if(standard) {
+      report["schema"]="unllm.numeric-standard-service-development/1";
+      report["scope"]="standard ABI and common transport; nested observed numeric domain; development only";
+      report["bridge_sha256"]=sha(bridge);report["transport_sha256"]=sha(transport);report["service_header_sha256"]=sha(abi);
+    }
     unsigned total=0,emitted=0,compiled=0,verified=0,positives=0,refusals=0;
     std::set<std::string> identities;
     for(const auto &row:data["declarations"]) {
@@ -264,8 +377,17 @@ int main(int argc,char **argv) {
       try {
         const auto formula=parse(pinned_bytes(row["claim"]["closed_formula"],1024*1024));
         check(sha(dump(formula,false))==hash && formula["entry"]==id["qualified_symbol"],"formula identity mismatch");
-        const auto source=Lower(formula).emit();
-        check(source==Lower(formula).emit(),"nondeterministic lowering");
+        const auto profile=standard?profile_for(row["claim"],formula):J{};
+        const auto source=Lower(formula).emit(standard?&profile:nullptr);
+        check(source==Lower(formula).emit(standard?&profile:nullptr),"nondeterministic lowering");
+        if(standard) {
+          save(dir/"closed_formula_standard.hpp",bridge);
+          save(dir/"standard_program_transport.h",transport);
+          save(dir/"standard_program_service.h",abi);
+          save(dir/"driver.cpp",standard_driver);
+          result["profile"]=profile;
+          result["original_lowered_source_sha256"]=sha(Lower(formula).emit());
+        }
         save(dir/"program.cpp",source);save(dir/"closed_formula_native.hpp",header);
         result["source"]=pinned_file(dir/"program.cpp");++emitted;
         phase="compile";
@@ -277,24 +399,67 @@ int main(int argc,char **argv) {
           "--chdir","/work","--setenv","PATH","/usr/bin","--setenv","LANG","C.UTF-8","--",
           "/usr/bin/prlimit","--core=0:0","--as=2147483648:2147483648","--cpu=60:60","--fsize=16777216:16777216","--",
           "/usr/bin/g++","-std=c++20","-O1","-Wall","-Wextra","program.cpp","-o","program"};
+        if(standard) {
+          command.resize(command.size()-4);
+          append(command,{"-fPIC","-shared","-Wl,-soname,part.so","-Wl,-z,defs","program.cpp","-o","part.so"});
+        }
         append(command,cppflags);
         const auto build=execute(command,limits(120000));
         save(dir/"compile.stdout",build.out);save(dir/"compile.stderr",build.err);
-        check(build.status==0 && !build.timed_out && !build.output_exhausted && fs::is_regular_file(dir/"program"),"compile failed: "+build.err.substr(0,4096));
+        check(build.status==0 && !build.timed_out && !build.output_exhausted &&
+          fs::is_regular_file(dir/(standard?"part.so":"program")),"compile failed: "+build.err.substr(0,4096));
+        Path service;
+        if(standard) {
+          service=dir/"part.so";
+          const auto symbols=run({"/usr/bin/nm","-D","--defined-only",service.string()},limits(10000));
+          check(symbols.find(" T unllm_standard_file_1\n")!=symbols.npos,"standard service export absent");
+          const auto end=std::find(command.begin(),command.end(),"/usr/bin/g++");
+          check(end!=command.end(),"compiler command missing");
+          command.erase(end+1,command.end());
+          append(command,{"-std=c++20","-O1","driver.cpp","-L.","-l:part.so","-Wl,-rpath,/runtime","-o","program"});
+          const auto driver=execute(command,limits(120000));
+          save(dir/"driver.stdout",driver.out);save(dir/"driver.stderr",driver.err);
+          check(driver.status==0 && !driver.timed_out && !driver.output_exhausted &&
+            fs::is_regular_file(dir/"program"),"driver compile failed: "+driver.err.substr(0,4096));
+          const auto dynamic=run({"/usr/bin/readelf","-dW",(dir/"program").string()},limits(10000));
+          check(dynamic.find("Shared library: [part.so]")!=dynamic.npos && dynamic.find("[/runtime]")!=dynamic.npos,
+                "driver does not link the standard service");
+          result["service"]=pinned_file(service);
+        }
         result["program"]=pinned_file(dir/"program");++compiled;
         phase="execute";
-        const auto input=pinned_bytes(cases[0u]["input"],256*1024),bad=pinned_bytes(cases[1u]["input"],256*1024);
-        const auto expected=parse(pinned_bytes(cases[0u]["expected"],1024*1024));
+        auto input=pinned_bytes(cases[0u]["input"],256*1024),bad=pinned_bytes(cases[1u]["input"],256*1024);
+        auto expected=parse(pinned_bytes(cases[0u]["expected"],1024*1024));
+        if(standard) {
+          input=dump(project_rows(parse(input),false),false);
+          bad=dump(project_rows(parse(bad),false),false);
+          expected=project_rows(expected,true);
+        }
         check(cases.size()==2 && cases[0u]["kind"]=="positive" && cases[1u]["kind"]=="refusal","changed case envelope");
         auto tests=array();
-        const auto positive=invocation(dir/"program",dir/"positive",input,&expected,true);
+        const auto positive=invocation(dir/"program",dir/"positive",input,&expected,true,service);
         tests.append(positive);result["tests"]=tests;
         check(positive["status"]=="passed","positive invocation failed");
         positives+=positive["checked_rows"].asUInt();
         for(bool existing:{true,false}) {
-          const auto negative=invocation(dir/"program",dir/(existing?"refusal_existing":"refusal_absent"),bad,nullptr,existing);
+          const auto negative=invocation(dir/"program",dir/(existing?"refusal_existing":"refusal_absent"),bad,nullptr,existing,service);
           tests.append(negative);result["tests"]=tests;
           check(negative["status"]=="passed","refusal invocation failed");++refusals;
+        }
+        if(standard) {
+          const auto test=[&](const std::string &name,const std::string &payload) {
+            const auto verdict=invocation(dir/"program",dir/name,payload,nullptr,true,service);
+            tests.append(verdict);result["tests"]=tests;
+            check(verdict["status"]=="passed","additional refusal failed: "+name);++refusals;
+          };
+          test("malformed","{");
+          auto duplicate=parse(input);duplicate["rows"].append(duplicate["rows"][0u]);
+          test("duplicate_id",dump(duplicate,false));
+          auto wrong=parse(input);wrong["rows"][0u]["arguments"][0u]="not a numeric value";
+          test("wrong_type",dump(wrong,false));
+          auto late=parse(input);auto last=late["rows"][0u];last["id"]="late_invalid_domain_control";
+          last["arguments"][0u]=129;late["rows"].append(last);
+          test("late_outside_domain",dump(late,false));
         }
         result["status"]="verified_development_program";++verified;
       } catch(const std::exception &e) { result["first_blocker"]=phase;result["diagnostic"]=e.what(); }
@@ -303,14 +468,17 @@ int main(int argc,char **argv) {
       report["verified_development_programs"]=verified;report["checked_positive_rows"]=positives;
       report["passed_refusal_invocations"]=refusals;
       report["qualification_credit"]=0;report["production_activation"]=false;
-      write(work/"e4d-results.json",report);
+      write(receipt,report);
     }
     check(total==preflight["prepared_source_fragments"].asUInt(),"fragment denominator changed");
     check(sha(bytes(manifest))==argv[3] && pinned_file(compiler)==compiler_pin &&
       pinned_file(reference)==report["reference_worker"] && pinned_file(fs::canonical("/proc/self/exe"))==report["worker"] &&
       sha(bytes(root/"v5/numeric/closed_formula_native.hpp"))==report["runtime_header_sha256"].asString(),"input pin changed");
-    report["pins_preserved"]=true;write(work/"e4d-results.json",report);
+    if(standard) check(sha(bytes(root/"v5/numeric/closed_formula_standard.hpp"))==sha(bridge) &&
+      sha(bytes(root/"v5/fixtures/standard_program_transport.h"))==sha(transport) &&
+      sha(bytes(root/"v5/fixtures/standard_program_service.h"))==sha(abi),"bridge or transport pin changed");
+    report["pins_preserved"]=true;write(receipt,report);
     std::cout<<dump(object({{"prepared",total},{"emitted",emitted},{"compiled",compiled},{"verified",verified},{"positive_rows",positives},{"refusals",refusals}}));
-    return verified==total && positives==preflight["positive_rows"].asUInt() && refusals==2*total?0:1;
+    return verified==total && positives==preflight["positive_rows"].asUInt() && refusals==(standard?6:2)*total?0:1;
   } catch(const std::exception &e) {std::cerr<<e.what()<<'\n';return 1;}
 }
